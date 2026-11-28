@@ -15,7 +15,7 @@
 import { readDrain } from './drain.js';
 import { effectiveSlices, readHostingDoc } from './hosting-record.js';
 import { backstopUnitMemoryMaxMb, JIT_UNIT_MAX_SEC } from './ephemeral-slice.js';
-import { JOB_RESERVE_DEFAULT_MB, unitMemoryMaxMb, type RepoReserve } from '../lib/job-reserve.js';
+import { unitMemoryMaxMb, type RepoReserve } from '../lib/job-reserve.js';
 import { orderCandidates, type TrafficNode } from './traffic.js';
 import { isSchedulable } from './schedulable.js';
 import { nodeHome } from '../lib/node-users.js';
@@ -282,7 +282,6 @@ export async function dispatchEphemeral(
 			// match every node's declared unitMaxMb and so hid the fact that the
 			// declaration was read by nothing.
 			memoryMaxMbFor: (repo, node) => {
-				void repo;
 				// A BACKSTOP'S CAP IS ITS OWN, not a share of the claws' — see
 				// `backstopUnitMemoryMaxMb` for why the claw rule below would hand one
 				// job the whole backstop allowance.
@@ -290,31 +289,35 @@ export async function dispatchEphemeral(
 					const g = input.nodes[node]?.slice;
 					return backstopUnitMemoryMaxMb({ requestedMb: g?.unitMaxMb, sliceMaxMb: g?.maxMb });
 				}
-				// THE SLICE CEILING, not a flat number (issue #26). See
-				// `unitMemoryMaxMb`: a cap below the slice's own ceiling is a second,
-				// tighter bound that fires first and attributes the death to whatever
-				// was allocating — brave-quartet's `wasm-size` died that way on claw-2
-				// against 4 GiB while the node had 13.8 GiB of CI budget unspent.
+				// THIS NODE'S OWN SLICE CEILING (#26, #177) — the identical
+				// `unitMemoryMaxMb` call `buildNodeStates` makes for this node's
+				// `capMb`, which is what admission reserved this job against. See
+				// `unitMemoryMaxMb`: a cap below the slice's ceiling is a second,
+				// tighter bound that fires first, and the slice still bounds the SUM.
 				//
-				// STILL THE FLEET MIN FOR A CLAW, though the node is now known (#120
-				// passes it, for the backstop above). This used to be forced — the node
-				// was chosen after this was asked — and is now only unchanged: a claw
-				// cap read off its own ceiling is a separate decision from #120, and
-				// it would widen the cap on every larger claw at once. Claws only: a
-				// backstop's allowance is not a claw's ceiling and must not lower it.
-				// Every claw in `nodes` has a MEASURED ceiling, because the loop above
-				// refuses to admit a node without one, so this cannot silently fall
-				// back while any claw was admitted.
-				const ceilings = nodes
-					.filter((n) => !isBackstop(n.name))
-					.map((n) =>
-						unitMemoryMaxMb({
-							requestedMb: input.nodes[n.name]?.slice?.unitMaxMb,
-							sliceCeilingMb: sliceCeilingMbByNode.get(n.name),
-						})
-					)
-					.filter((v) => v > 0);
-				return ceilings.length ? Math.min(...ceilings) : JOB_RESERVE_DEFAULT_MB;
+				// It was the MINIMUM over every admitted claw until 2026-11-28 —
+				// claw-2's ~6336 MB on every claw — while admission placed
+				// cardtable's 8192 MB lower-bound reserve on claw-10's ~13.8 GB
+				// ceiling. The unit was then memcg-OOM-killed inside its own
+				// reservation (claw-10 19:06:23Z, `limit 6488064kB`; claw-4 the
+				// same day). The cap and the reservation must be read off the SAME
+				// node's ceiling, or admission promises room the kernel refuses.
+				//
+				// Every node reaching a mint has a measured ceiling: the node-state
+				// build refuses to admit one without it. If that ever stops holding,
+				// THROW — the mint loop turns it into one failed mint, before any
+				// registration exists — rather than cap the unit at a guess.
+				void repo;
+				const ceiling = sliceCeilingMbByNode.get(node);
+				if (ceiling === undefined) {
+					throw new Error(
+						`no measured slice ceiling for ${node}; refusing to cap its unit at a guess`
+					);
+				}
+				return unitMemoryMaxMb({
+					requestedMb: input.nodes[node]?.slice?.unitMaxMb,
+					sliceCeilingMb: ceiling,
+				});
 			},
 			// The node's own slice, now that the mint path carries it (#120). Only
 			// the backstop declares one today; every claw resolves to the default.

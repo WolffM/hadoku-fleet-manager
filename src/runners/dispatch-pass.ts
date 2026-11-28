@@ -485,7 +485,10 @@ export async function runDispatchPass(
 	// has still put a `jit-*` name in this repo.
 	for (const action of plan.mint) mintedAtMs.set(action.repo, nowMs);
 	const outcomes = await mapConcurrent(plan.mint, SWEEP_CONCURRENCY, (action, i) =>
-		withGhCaller('mint', () =>
+		// `async`, so a THROWING argument (memoryMaxMbFor refusing an unmeasured
+		// node, #177) is this mint's rejection and lands in the `.catch` below,
+		// rather than escaping synchronously and rejecting every mint's outcome.
+		withGhCaller('mint', async () =>
 			mintEphemeralRunner(
 				{
 					node: action.node,

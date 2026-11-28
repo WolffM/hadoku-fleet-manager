@@ -202,9 +202,9 @@ function nodeRig(node: Record<string, unknown>, repos: string[] = ['WolffM/hadok
 	const sh = async (_n: string, cmd: string) => (cmd.includes('$7, $2') ? '9000 16000' : '9000');
 	const run = async (i: {
 		nodes: { requiredMb: number; requiredMbByRepo?: ReadonlyMap<string, unknown> }[];
-		memoryMaxMbFor: (r: string) => number;
+		memoryMaxMbFor: (r: string, n: string) => number;
 	}) => {
-		seen.push({ nodes: i.nodes, cap: i.memoryMaxMbFor(repos[0]) });
+		seen.push({ nodes: i.nodes, cap: i.memoryMaxMbFor(repos[0], 'claw-3') });
 		return { minted: 0, failed: 0, skipped: 0, inFlight: 0, reaped: 0 };
 	};
 	return { input, sh, run, seen };
@@ -583,7 +583,8 @@ function backstopRig() {
 	const calls: {
 		order: string[];
 		labelsFor: (n: string) => string[];
-		cap: number;
+		/** `null` when hokon is not a mint target: nothing would ask its cap. */
+		cap: number | null;
 		slice: unknown;
 	}[] = [];
 	const run = async (i: {
@@ -595,7 +596,9 @@ function backstopRig() {
 		calls.push({
 			order: i.order,
 			labelsFor: i.labelsFor,
-			cap: i.memoryMaxMbFor('WolffM/hadoku_site', 'hokon'),
+			// Only a node the pass may mint on has a measured ceiling; asking
+			// any other node's cap throws (#177), so ask only a real target.
+			cap: i.order.includes('hokon') ? i.memoryMaxMbFor('WolffM/hadoku_site', 'hokon') : null,
 			slice: i.sliceNameFor?.('hokon'),
 		});
 		return { minted: 0, failed: 0, skipped: 0, inFlight: 0, reaped: 0 };
