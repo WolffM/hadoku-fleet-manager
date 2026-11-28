@@ -15,6 +15,7 @@
 #
 #   pm2-hadoku.service/        MemoryHigh/Low/Min as before (one writer each:
 #   ├── main/   memory.min=max memory.low=max   the floor is prod's first
+#   │           memory.swap.max=$MAIN_SWAP (0)  prod never swaps
 #   └── ppe/    memory.min=0   memory.low=0     no floor of its own
 #               memory.high=$PPE_HIGH           throttles itself before the unit
 #               memory.swap.max=$PPE_SWAP       cannot fill the unit's 4 G swap
@@ -45,6 +46,11 @@ UNIT_CG=${UNIT_CG:-system.slice/pm2-hadoku.service}
 PPE_APPS=${PPE_APPS:-cardtable-ppe}
 PPE_HIGH=${PPE_HIGH:-12G}
 PPE_SWAP=${PPE_SWAP:-1G}
+# 2026-11-28 20:07:37Z prod's loop froze 19 s faulting its own swapped pages
+# back, behind another slice's 17 GB swap storm on the same device. With 0,
+# what is already in swap comes back as it is touched and is never written
+# out again. Undo live: echo max > .../main/memory.swap.max (and set this).
+MAIN_SWAP=${MAIN_SWAP:-0}
 STATUS_FILE=${STATUS_FILE:-/run/pm2-split/status.json}
 INTERVAL=${INTERVAL:-1}
 
@@ -60,7 +66,7 @@ done
 U="$CG_ROOT/$UNIT_CG"
 bytes() { case "$1" in max | 0) echo "$1" ;; *) numfmt --from=iec "$1" ;; esac; }
 WANT=(
-	"main/memory.min=max" "main/memory.low=max"
+	"main/memory.min=max" "main/memory.low=max" "main/memory.swap.max=$(bytes "$MAIN_SWAP")"
 	"ppe/memory.min=0" "ppe/memory.low=0"
 	"ppe/memory.high=$(bytes "$PPE_HIGH")" "ppe/memory.swap.max=$(bytes "$PPE_SWAP")"
 )

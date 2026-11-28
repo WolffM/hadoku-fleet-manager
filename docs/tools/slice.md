@@ -292,11 +292,11 @@ cardtable-ppe's soaks exactly as much as prod. When the unit sat at its own
 prod's: prod's idle pool JVM had 1.67G in swap and 115MB resident while PPE's
 was fully resident. The unit is now split, and nothing restarts to do it:
 
-| cgroup                    | memory knobs                                                                                            | holds                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `pm2-hadoku.service`      | unchanged (`MemoryHigh` is `hokon-prod-guard/install.sh`'s); `Delegate=memory`, `DelegateSubgroup=main` | no process of its own                   |
-| `pm2-hadoku.service/main` | `memory.min=max`, `memory.low=max`: it takes the whole floor first                                      | pm2, every app, cloudflared, mgmt-api   |
-| `pm2-hadoku.service/ppe`  | `memory.min=0`, `memory.low=0`, `memory.high=12G`, `memory.swap.max=1G`                                 | every process PM2 named `cardtable-ppe` |
+| cgroup                    | memory knobs                                                                                              | holds                                   |
+| ------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `pm2-hadoku.service`      | unchanged (`MemoryHigh` is `hokon-prod-guard/install.sh`'s); `Delegate=memory`, `DelegateSubgroup=main`   | no process of its own                   |
+| `pm2-hadoku.service/main` | `memory.min=max`, `memory.low=max`: it takes the whole floor first; `memory.swap.max=0`: prod never swaps | pm2, every app, cloudflared, mgmt-api   |
+| `pm2-hadoku.service/ppe`  | `memory.min=0`, `memory.low=0`, `memory.high=12G`, `memory.swap.max=1G`                                   | every process PM2 named `cardtable-ppe` |
 
 `pm2-split.service` (root, `pm2-split.sh`) keeps it that way every second.
 It moves any process whose inherited `name=` environment is a PPE app into

@@ -125,7 +125,7 @@ if [ "$DRY" = 1 ]; then
 	moves=$(bash "$SRC/pm2-split.sh" --dry-run)
 	echo "   would move $(grep -c -- '-> main' <<<"$moves" || true) process(es) -> main/ and $(grep -c -- '-> ppe' <<<"$moves" || true) -> ppe/:"
 	grep -- '-> ppe' <<<"$moves" | sed 's/^/     /' || true
-	echo "   then: subtree_control +memory; main/ min=max low=max; ppe/ min=0 low=0 high=${PPE_HIGH:-12G} swap.max=${PPE_SWAP:-1G}"
+	echo "   then: subtree_control +memory; main/ min=max low=max swap.max=${MAIN_SWAP:-0}; ppe/ min=0 low=0 high=${PPE_HIGH:-12G} swap.max=${PPE_SWAP:-1G}"
 	echo; echo "dry run: nothing changed"; exit 0
 fi
 

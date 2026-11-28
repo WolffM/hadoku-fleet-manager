@@ -112,6 +112,9 @@ test('with the parent empty, memory is delegated and the knobs set: main claims 
 	assert.match(read(join(r.unit, 'cgroup.subtree_control')), /memory/);
 	assert.equal(read(join(r.unit, 'main', 'memory.min')), 'max');
 	assert.equal(read(join(r.unit, 'main', 'memory.low')), 'max');
+	// Prod never swaps (2026-11-28 20:07:37Z: prod's loop froze 19 s faulting
+	// its own swapped pages back behind another slice's swap storm).
+	assert.equal(read(join(r.unit, 'main', 'memory.swap.max')), '0');
 	assert.equal(read(join(r.unit, 'ppe', 'memory.min')), '0');
 	assert.equal(read(join(r.unit, 'ppe', 'memory.low')), '0');
 	assert.equal(read(join(r.unit, 'ppe', 'memory.high')), String(12 * GiB));
@@ -125,6 +128,7 @@ test('with the parent empty, memory is delegated and the knobs set: main claims 
 	assert.deepEqual(st.problems, []);
 	assert.equal(st.knobs['ppe/memory.high'], String(12 * GiB));
 	assert.equal(st.knobs['main/memory.low'], 'max');
+	assert.equal(st.knobs['main/memory.swap.max'], '0');
 });
 
 test('a second pass over a settled split writes nothing', () => {
