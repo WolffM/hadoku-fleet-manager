@@ -11,5 +11,5 @@
   "scripts/lib/toolchain-floor.test.mjs": 1440,
   "scripts/node-bootstrap.sh": 2703,
   "scripts/runners-slice-install.sh": 986,
-  "scripts/service-inventory.mjs": 956
+  "scripts/service-inventory.mjs": 950
 }

@@ -51,7 +51,7 @@ import {
 	validateResidentRow,
 } from './lib/service-inventory.mjs';
 import { createEmitter } from './lib/emit.mjs';
-import { descendantPids, ppidMap } from './lib/proc-tree.mjs';
+import { cgroupProcCount, descendantPids, ppidMap } from './lib/proc-tree.mjs';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { hubRepo } from '../dist/lib/fleet-config.js';
 
@@ -849,13 +849,7 @@ const slice = {
 	memoryCurrent: num(join(PM2_SLICE, 'memory.current')),
 	memoryPeak: num(join(PM2_SLICE, 'memory.peak')),
 	cpuUsageUsec: sliceCpu,
-	procs: (() => {
-		try {
-			return read(join(PM2_SLICE, 'cgroup.procs')).split('\n').filter(Boolean).length;
-		} catch {
-			return null;
-		}
-	})(),
+	procs: cgroupProcCount(PM2_SLICE),
 	io: (() => {
 		try {
 			return read(join(PM2_SLICE, 'io.stat')).trim().split('\n');
@@ -867,7 +861,7 @@ const slice = {
 	split:
 		childCgroupCount() === 0
 			? "NONE. The slice has no child cgroups, so memory.peak / cpu.stat / io.stat cannot be attributed per service BY THE CGROUP. Per-service figures in the rows come from /proc over each app's process subtree; the slice figures here are whole-slice totals and must not be summed with them."
-			: `${childCgroupCount()} child cgroup(s) exist — a per-service cgroup split is now POSSIBLE and this script does not yet use it. Re-read the schema doc before trusting the /proc figures as the best available.`,
+			: `${childCgroupCount()} child cgroup(s) exist (pm2-split: main/ for every app but cardtable-ppe, ppe/ for it). They split PPE from the rest, not per service, so the per-service figures in the rows still come from /proc.`,
 	subtreeCpuUsecSum: lifetimeCpuTotal,
 	sampleWindowMs: Math.round(wallMs),
 };

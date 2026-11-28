@@ -80,3 +80,21 @@ export function descendantCgroups(root, ppidByPid = ppidMap()) {
 		.filter((pid) => pid !== root)
 		.map((pid) => ({ pid, cgroup: cgroupOf(pid) }));
 }
+
+/**
+ * How many processes sit anywhere under a cgroup directory: its own
+ * cgroup.procs plus every descendant's. A delegated unit (pm2-hadoku since
+ * pm2-split) holds none of its own. Null when the directory cannot be read.
+ */
+export function cgroupProcCount(dir) {
+	try {
+		return readdirSync(dir, { recursive: true })
+			.filter((f) => /(^|\/)cgroup\.procs$/.test(f))
+			.reduce(
+				(n, f) => n + readFileSync(`${dir}/${f}`, 'utf8').split('\n').filter(Boolean).length,
+				0
+			);
+	} catch {
+		return null;
+	}
+}

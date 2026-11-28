@@ -284,6 +284,33 @@ What changed:
 | every minted unit    | `LimitNICE=+0`: a browser in a job cannot raise itself above the node                                                       | `ciUnitProperties`                                |
 | the reap             | stops a live JIT unit 10 min after GitHub's `workflow_job` `completed` names its runner                                     | `stopFinishedUnits`                               |
 
+### PPE outside prod's floor (2026-11-28)
+
+The floor above protected `pm2-hadoku.service` as ONE cgroup, so it protected
+cardtable-ppe's soaks exactly as much as prod. When the unit sat at its own
+`MemoryHigh`, the kernel reclaimed the coldest pages in it, and those were
+prod's: prod's idle pool JVM had 1.67G in swap and 115MB resident while PPE's
+was fully resident. The unit is now split, and nothing restarts to do it:
+
+| cgroup                    | memory knobs                                                                                            | holds                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `pm2-hadoku.service`      | unchanged (`MemoryHigh` is `hokon-prod-guard/install.sh`'s); `Delegate=memory`, `DelegateSubgroup=main` | no process of its own                   |
+| `pm2-hadoku.service/main` | `memory.min=max`, `memory.low=max`: it takes the whole floor first                                      | pm2, every app, cloudflared, mgmt-api   |
+| `pm2-hadoku.service/ppe`  | `memory.min=0`, `memory.low=0`, `memory.high=12G`, `memory.swap.max=1G`                                 | every process PM2 named `cardtable-ppe` |
+
+`pm2-split.service` (root, `pm2-split.sh`) keeps it that way every second.
+It moves any process whose inherited `name=` environment is a PPE app into
+`ppe/`, delegates `memory`, and rewrites any knob the kernel reads
+differently. It reports in `/run/pm2-split/status.json` (`ok`, `problems`),
+and a PPE pid it cannot move is a problem, not a skip. A cgroup move does not
+move charges: pages charged before the split stay on the unit itself until
+their process restarts. When the unit reclaims against its own `MemoryHigh`,
+its children are judged by their own `memory.low`, so `main/` goes last. In a
+host-wide reclaim `ppe/` gets only the part of the floor `main/` leaves
+unclaimed. Without `Delegate=`, systemd empties `cgroup.subtree_control` at
+the next `set-property` and the sub-cgroups' knobs vanish without a word
+(measured, systemd 257). Undo: `install.sh --undo-split`.
+
 Both installers take `--dry-run`. The perf row's `ciMemory` (ci.slice
 pressure plus its `high` count) is the data for tightening the oomd limit.
 Agent sessions' Chrome still self-raises: a scope cannot carry an rlimit, and

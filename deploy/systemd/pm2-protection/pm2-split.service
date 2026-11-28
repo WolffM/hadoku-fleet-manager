@@ -1,0 +1,26 @@
+# Installed to /etc/systemd/system/pm2-split.service by install.sh.
+[Unit]
+Description=pm2-hadoku split: cardtable-ppe in ppe/, outside prod's memory floor (main/)
+After=pm2-hadoku.service
+
+[Service]
+ExecStart=/usr/local/sbin/pm2-split
+Restart=always
+RestartSec=2
+# /run/pm2-split/status.json: ok, problems, the knobs as the kernel reads them.
+RuntimeDirectory=pm2-split
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# It must keep placing PPE while memory is what is scarce.
+OOMScoreAdjust=-1000
+MemoryMin=32M
+# Reading another user's /proc/<pid>/environ is a ptrace-read check
+# (CAP_SYS_PTRACE); writing root-owned cgroup files needs DAC override.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
