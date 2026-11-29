@@ -300,7 +300,10 @@ export const CLOCK_SKEW_TOLERANCE_SEC = 60;
  * `wedged` reasons were read and are EMPTY goes to `busyPool` instead of
  * `stranded`: every claw it waits on is running a job younger than its
  * timeout, which is capacity, not the fleet stopping (fleet-manager#75). An
- * unread `wedged` (undefined or null) stays `stranded`.
+ * unread `wedged` (undefined or null) stays `stranded`. A run carrying
+ * `drainHeld` (queue-drain-hold.mjs, #186) goes to `drainHeld` at any age short
+ * of a zombie: out of the percentile and never `stranded`, because every node
+ * that could take it is under a drain that ends by itself.
  *
  * TWO READS OF THE RUN'S JOBS CORRECT WHAT THE RUN LISTING SAYS, both measured
  * on 2026-10-11 against cardtable's Forge runs, and both only in the direction
@@ -343,6 +346,8 @@ export function summariseQueue(
 	const started = [];
 	/** Past the stuck ceiling behind claws all busy running live jobs — see wedgedClaws. */
 	const busyPool = [];
+	/** Every node that could take them is under a dated drain — queue-drain-hold.mjs. */
+	const drainHeld = [];
 	for (const r of runs) {
 		const since = Number.isFinite(Date.parse(r.queuedSince)) ? r.queuedSince : r.createdAt;
 		const rawAgeSec = Math.round((nowMs - Date.parse(since)) / 1000);
@@ -372,16 +377,20 @@ export function summariseQueue(
 		// `p50=-9s` beside `oldest=15s`.
 		if (rawAgeSec < -skewToleranceSec) skewed.push({ repo: r.repo, aheadSec: -rawAgeSec });
 		const ageSec = Math.max(0, rawAgeSec);
+		const held = r.drainHeld ? { repo: r.repo, id: r.id, ageSec, drainHeld: r.drainHeld } : null;
 		if (ageSec * 1000 > stuckMs) {
 			const entry = { repo: r.repo, ageSec };
 			stuck.push(entry);
 			if (ageSec > zombieSec) zombie.push(entry);
+			else if (held) drainHeld.push(held);
 			else if (r.saturated === true && Array.isArray(r.wedged) && r.wedged.length === 0)
 				busyPool.push(entry);
 			else
 				stranded.push(
 					r.saturated === true && Array.isArray(r.wedged) ? { ...entry, wedged: r.wedged } : entry
 				);
+		} else if (held) {
+			drainHeld.push(held);
 		} else if (r.saturated === true) {
 			saturated.push({ repo: r.repo, ageSec });
 		} else {
@@ -395,6 +404,7 @@ export function summariseQueue(
 	saturated.sort((a, b) => b.ageSec - a.ageSec);
 	started.sort((a, b) => b.ageSec - a.ageSec);
 	busyPool.sort((a, b) => b.ageSec - a.ageSec);
+	drainHeld.sort((a, b) => b.ageSec - a.ageSec);
 	const ages = waiting.map((w) => w.ageSec).sort((a, b) => a - b);
 	const pct = (q) =>
 		ages.length ? ages[Math.min(ages.length - 1, Math.floor(ages.length * q))] : 0;
@@ -408,6 +418,7 @@ export function summariseQueue(
 		saturated,
 		started,
 		busyPool,
+		drainHeld,
 		queued: waiting.length,
 		p50: pct(0.5),
 		p95: pct(0.95),

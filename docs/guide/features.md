@@ -38,7 +38,10 @@ report the command station renders.
 **What it does not do.** It does not run the jobs themselves — GitHub's own
 Actions runner does that, once this package has registered it and minted it
 a credential. A job that waits past a long ceiling is reported as queued, not
-silently retried.
+silently retried. A job whose every possible node is under a drain that ends
+by itself on a date is reported as held by that drain, with its reason and end
+time. It is not treated as a sign the fleet stopped serving, and it counts
+again once the drain ends.
 
 **Containment.** Every job runs in a memory-capped unit that may lower its
 CPU priority but never raise it. A unit still running ten minutes after

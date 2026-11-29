@@ -2700,6 +2700,13 @@
     "part": "core"
   },
   {
+    "glob": "scripts/lib/queue-drain-hold.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "#186: which queued runs a dated drain holds, for check-queue-health (observation). Reads the drain record through expected-down.mjs (observation) and the node offer and label match from config (capability-offer.ts, capability-labels.ts), never through the dispatcher it judges."
+  },
+  {
     "glob": "scripts/lib/runner-env-drift.mjs",
     "layer": "domain",
     "domain": "observation",

@@ -83,6 +83,7 @@ import { backstopNodeNames } from '../dist/lib/node-role.js';
 import { nodeOf } from '../dist/runners/census.js';
 import { readJobQueued } from '../dist/runners/job-queued-log.js';
 import { loadManifest } from './lib/fleet-exec.mjs';
+import { drainHoldContext, describeDrainHold } from './lib/queue-drain-hold.mjs';
 import { createEmitter } from './lib/emit.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
@@ -441,6 +442,8 @@ for (const repo of roster) {
 // Only a run old enough to move the verdict costs a jobs read: one call per
 // run past the floor, none on a healthy fleet.
 const sweptAt = Date.now();
+// A run every carrier of which is under a dated drain is HELD, not stranded (#186).
+const drainHold = drainHoldContext(log, sweptAt);
 for (const r of runs) {
 	const ageSec = (sweptAt - Date.parse(r.createdAt)) / 1000;
 	if (ageSec > FAIL_SECONDS) {
@@ -451,6 +454,7 @@ for (const r of runs) {
 		r.queuedJobs = jobs.queuedJobs;
 		r.runningJobs = jobs.runningJobs;
 		r.saturated = isSaturated(jobs.queuedJobs, repoRunners(r.repo), { isBackstop });
+		r.drainHeld = drainHold.holdOf(jobs.queuedJobs);
 	}
 }
 // Past the stuck ceiling, busy is capacity only if the pool is turning over
@@ -588,7 +592,8 @@ const now = Date.now();
 // The verdict is lib/queue-health.mjs's, so the rule that decides an outage is
 // the one the tests beside it exercise — not a second copy living here.
 const q = summariseQueue(runs, { stuckMs: MAX_QUEUED_MS, nowMs: now });
-const { waiting, stuck, stranded, zombie, unscheduled, saturated, started, busyPool } = q;
+const { waiting, stuck, stranded, zombie, unscheduled, saturated, started, busyPool, drainHeld } =
+	q;
 const { held, invisible } = summarisePending(pendingRuns, { nowMs: now });
 const unlisted = summariseUnlisted(
 	unfiltered,
@@ -609,6 +614,7 @@ const summary = {
 	unscheduled: unscheduled.length,
 	saturated: saturated.length,
 	busyPool: busyPool.length,
+	drainHeld: drainHeld.length,
 	started: started.length,
 	held: held.length,
 	groupHeld: groupHeldLog.length,
@@ -641,6 +647,13 @@ if (busyPool.length) {
 			'running a job younger than its timeout — capacity, not an outage; not a finding)'
 	);
 	for (const s of busyPool.slice(0, 5)) log(`    ${s.repo}  ${Math.round(s.ageSec / 60)}m`);
+}
+if (drainHeld.length) {
+	log(
+		`  drainHeld=${drainHeld.length} (every node that could take them is under a drain that ` +
+			'ends by itself — waiting on that drain, not on the fleet; not a finding until it ends)'
+	);
+	for (const h of drainHeld.slice(0, 5)) log(`    ${describeDrainHold(h)}`);
 }
 if (zombie.length) {
 	log(`  zombie=${zombie.length} (queued over a day — cannot be cancelled, cleared by hand)`);
@@ -743,6 +756,8 @@ if (JSON_OUT) {
 			saturated: busyPool.includes(r),
 		})),
 		busyPoolRuns: busyPool,
+		// Additive (#186): held by a dated drain on every node that could take them.
+		drainHeldRuns: drainHeld,
 		// Additive: runs GitHub never expanded into jobs. Reported, never a finding.
 		unscheduledRuns: unscheduled,
 		saturatedRuns: saturated,

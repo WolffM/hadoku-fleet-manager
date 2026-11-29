@@ -8,33 +8,17 @@
  * Every name here is re-exported from `placement.ts` so its existing
  * importers compile unchanged.
  */
-import {
-	IMPLICIT_LABELS as REGISTRY_IMPLICIT_LABELS,
-	isLaneLabel,
-} from '../lib/capability-labels.js';
 import type { AdmissionInput } from './ephemeral-admission.js';
 import type { SpeedModel } from './speed-tier.js';
 import type { HeavyModel } from './heavy-model.js';
 
-/**
- * Labels every self-hosted runner carries implicitly, lower-cased for matching.
- *
- * DERIVED from the capability registry's `IMPLICIT_LABELS`, which is the single
- * cased list — this was a third literal copy of it. Kept as an export because
- * `satisfiesLabels` below and two tests read it as a Set.
- */
-export const IMPLICIT_LABELS = new Set(REGISTRY_IMPLICIT_LABELS.map((l) => l.toLowerCase()));
-
-/**
- * Can this node serve a job asking for `wanted`? A lane label (`isLaneLabel`)
- * is met by every node: the mint adds it for the job that asked.
- */
-export function satisfiesLabels(nodeLabels: readonly string[], wanted: readonly string[]): boolean {
-	const have = new Set(nodeLabels.map((l) => l.toLowerCase()));
-	return wanted.every(
-		(w) => IMPLICIT_LABELS.has(w.toLowerCase()) || isLaneLabel(w) || have.has(w.toLowerCase())
-	);
-}
+// The capability check moved to `lib/capability-labels.ts` (config) so an
+// observation gate can ask it too (check-queue-health, fleet-manager#186).
+// Re-exported here so every ci-scheduling importer compiles unchanged.
+export {
+	IMPLICIT_LABEL_SET as IMPLICIT_LABELS,
+	satisfiesLabels,
+} from '../lib/capability-labels.js';
 
 export interface NodeState extends AdmissionInput {
 	name: string;

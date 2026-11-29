@@ -63,6 +63,24 @@ export function isLaneLabel(label: string): boolean {
 	return LANE_LABEL_RE.test(label);
 }
 
+/** `IMPLICIT_LABELS`, lower-cased, for matching. */
+export const IMPLICIT_LABEL_SET: ReadonlySet<string> = new Set(
+	IMPLICIT_LABELS.map((l) => l.toLowerCase())
+);
+
+/**
+ * Can a node offering `nodeLabels` serve a job asking for `wanted`? A lane
+ * label (`isLaneLabel`) is met by every node: the mint adds it for the job that
+ * asked. The one answer: placement refuses a node on it, and check-queue-health
+ * asks it to find the nodes a queued job could ever run on (#186).
+ */
+export function satisfiesLabels(nodeLabels: readonly string[], wanted: readonly string[]): boolean {
+	const have = new Set(nodeLabels.map((l) => l.toLowerCase()));
+	return wanted.every(
+		(w) => IMPLICIT_LABEL_SET.has(w.toLowerCase()) || isLaneLabel(w) || have.has(w.toLowerCase())
+	);
+}
+
 /** The lane labels in `labels`, in order, de-duplicated case-insensitively. */
 export function laneLabelsOf(labels: readonly string[]): string[] {
 	const seen = new Set<string>();
