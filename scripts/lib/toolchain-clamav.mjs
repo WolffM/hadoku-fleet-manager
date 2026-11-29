@@ -22,8 +22,17 @@
  * When the daemon is the loser it stays dead (`Restart=no`): no signature
  * updates, and the capability probe reads freshclam inactive. That is what
  * claw-1 did after the reboot cycle's kernel reboot on 2026-11-23. The daemon
- * already polls on its own schedule, so the repair disables the timer and the
- * detect refuses a node where it is still enabled.
+ * already polls on its own schedule, so the repair turns the -once pair off.
+ *
+ * THE PAIR, NOT THE TIMER. `clamav-freshclam-once.service` also carries
+ * `WantedBy=multi-user.target`, so it runs at every boot without its timer.
+ * The 1.4.6 upgrade (2026-11-23 04:07 PST, its dh_installsystemd rework)
+ * enabled both units on every clamav node. Disabling only the timer left
+ * claw-8's -once service failing each boot from 11-23 on, a failed unit that
+ * kept ci:qualify red (fleet-manager#178). So the repair disables AND masks
+ * both units, which a later upgrade's postinst cannot re-enable, and clears the
+ * service's failed state. The detect refuses either unit enabled, or the
+ * service still failed.
  */
 
 import { nodeOffer } from '../../dist/lib/capability-offer.js';
@@ -51,16 +60,27 @@ export const CLAMAV_REPAIRS = {
 		detect:
 			'clamscan --version >/dev/null 2>&1 && systemctl is-active -q clamav-freshclam && ' +
 			'systemctl is-enabled -q clamav-freshclam && ' +
-			'! systemctl is-enabled -q clamav-freshclam-once.timer && echo OK',
+			'! systemctl is-enabled -q clamav-freshclam-once.timer && ' +
+			'! systemctl is-enabled -q clamav-freshclam-once.service && ' +
+			'! systemctl is-failed -q clamav-freshclam-once.service && echo OK',
 		// `install` on an installed package moves it to apt's candidate, so the
 		// same text is the install and the refresh cycle's upgrade.
 		repair: [
 			'set -e',
 			'sudo -n apt-get update -qq',
 			'sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clamav clamav-freshclam',
-			// Only where the package ships it: an absent unit makes `disable` fail.
-			'if systemctl cat clamav-freshclam-once.timer >/dev/null 2>&1; then',
-			'\tsudo -n systemctl disable --now clamav-freshclam-once.timer',
+			// Only where the package ships them: an absent unit makes `disable`
+			// fail (`is-enabled` prints not-found, or nothing on an older systemd).
+			// A masked unit is already done.
+			'for u in clamav-freshclam-once.timer clamav-freshclam-once.service; do',
+			'\tcase "$(systemctl is-enabled "$u" 2>/dev/null || true)" in',
+			'\t\t""|not-found|masked) ;;',
+			'\t\t*) sudo -n systemctl disable --now "$u"; sudo -n systemctl mask "$u" ;;',
+			'\tesac',
+			'done',
+			// The failed state outlives the disable, and qualify reads it.
+			'if systemctl is-failed -q clamav-freshclam-once.service; then',
+			'\tsudo -n systemctl reset-failed clamav-freshclam-once.service',
 			'fi',
 			'sudo -n systemctl enable --now clamav-freshclam',
 		].join('\n'),
