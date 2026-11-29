@@ -136,7 +136,12 @@ for row in "${PLAN[@]}"; do
 	[ -n "$props" ] && systemctl set-property --runtime "$unit" $props
 done
 systemctl enable pm2-split.service
-systemctl restart pm2-split.service
+# The old placer's last status reads ok too: drop it between stop and start,
+# so only a pass by the new process can satisfy the check below (11-29 03:50Z
+# the check passed on the old one's file). Stopping it moves nothing back.
+systemctl stop pm2-split.service
+rm -f "$SPLIT_STATUS"
+systemctl start pm2-split.service
 
 # Verify from the kernel and the placer's own report, never from this script.
 ok=0
