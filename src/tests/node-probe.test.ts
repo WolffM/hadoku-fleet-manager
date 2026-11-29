@@ -180,6 +180,52 @@ test('probe: g=1 resolves, g=0 does not, and the repo list after it still parses
 	assert.equal(blind?.busyRepos?.size, 0, 'the tag is not a repo');
 });
 
+test('probe: g=t is NO ANSWER in 3 s, still blind, and told apart from a failed lookup', () => {
+	const slow = parseProbe('0 8 0 g=t ');
+	assert.equal(slow?.githubDns, false, 'no answer is not an answer: still DNS-blind');
+	assert.equal(slow?.githubDnsTimedOut, true);
+	assert.equal(slow?.busyRepos?.size, 0, 'the tag is not a repo');
+	assert.equal(parseProbe('0 8 0 g=0 ')?.githubDnsTimedOut, undefined);
+	assert.equal(parseProbe('0 8 0 g=1 ')?.githubDnsTimedOut, undefined);
+});
+
+/** The g= field the REAL probe prints when `getent` exits with `code`. */
+function probeDnsField(code: number): string | undefined {
+	const bin = tempDir('probe-getent-');
+	writeFileSync(join(bin, 'getent'), `#!/bin/sh\nexit ${code}\n`);
+	// A `timeout` that runs its command, so 124 is the stub's to return: a real
+	// 3 s wait per test case would buy nothing the exit code does not.
+	writeFileSync(join(bin, 'timeout'), '#!/bin/sh\nshift\nexec "$@"\n');
+	chmodSync(join(bin, 'getent'), 0o755);
+	chmodSync(join(bin, 'timeout'), 0o755);
+	const out = execFileSync('bash', ['-c', PROBE_CMD], {
+		env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+		encoding: 'utf8',
+	});
+	return /\bg=(\S+)/.exec(out)?.[1];
+}
+
+test('probe: the executed probe prints g=1 resolved, g=0 failed, g=t for timeout’s 124 (claw-1, #179)', () => {
+	assert.equal(probeDnsField(0), '1');
+	assert.equal(probeDnsField(2), '0', 'getent: key not found, the SERVFAIL case of 10-16');
+	assert.equal(probeDnsField(124), 't', 'timeout(1) killed it: no answer in 3 s');
+});
+
+test('probeFleet: a node whose lookup timed out is unreachable, and its reason says NO ANSWER, not "cannot resolve"', async () => {
+	const out = await probeFleet(['claw-1'], { 'claw-1': 4 }, async () => ({
+		workers: 0,
+		cores: 8,
+		githubDns: false,
+		githubDnsTimedOut: true,
+		busyRepos: new Map(),
+	}));
+	const slow = out.get('claw-1');
+	assert.equal(slow?.reachable, false, 'a starved node is no place for a listener either');
+	assert.equal(slow?.free, 0);
+	assert.match(slow?.unreachableWhy ?? '', /got no answer within 3 s/);
+	assert.doesNotMatch(slow?.unreachableWhy ?? '', /cannot resolve/);
+});
+
 test('probe: an untagged probe claims nothing about DNS and keeps its repo field', () => {
 	const p = parseProbe('1 8 0 WolffM/hadoku_site');
 	assert.equal(p?.githubDns, undefined);

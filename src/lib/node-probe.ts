@@ -81,7 +81,14 @@ export const PROBE_CMD =
 	// as in flight the whole time. The broker is the host a listener long-polls,
 	// so this executes the capability rather than inferring it. TAGGED, so it
 	// can never be mistaken for the repo field after it.
-	'g=0; timeout 3 getent ahosts broker.actions.githubusercontent.com >/dev/null 2>&1 && g=1; ' +
+	// `g=t` is NO ANSWER within the 3 s, told apart from `g=0`, an answer that
+	// was a failure. Both read unreachable, but they are different jobs: on
+	// 2026-11-28 claw-1 read "cannot resolve" 14 times in 8 h, and the issue
+	// filed from it chased a flapping resolver. tailscaled logged nothing.
+	// The node's one disk sat at 60-99% io pressure under an off-books cargo
+	// run, and getent itself took up to 2.6 s (fleet-manager#179).
+	'timeout 3 getent ahosts broker.actions.githubusercontent.com >/dev/null 2>&1; ' +
+	'case $? in 0) g=1 ;; 124) g=t ;; *) g=0 ;; esac; ' +
 	// THE OS AS RUNNING, tagged `o=<debian_version>,<kernel>` (comma, because Ubuntu's debian_version reads `trixie/sid`). The inventory read
 	// `$measured`, which enrollment writes once: claw-1..3 predate enrollment and
 	// showed no OS at all, and every other claw showed the release it joined
@@ -100,6 +107,12 @@ export interface ProbeResult {
 	 * nothing either way.
 	 */
 	githubDns?: boolean;
+	/**
+	 * `true` when `githubDns` is false because the lookup got NO ANSWER within
+	 * the probe's 3 s (`g=t`), rather than a failed one (`g=0`). A starved node
+	 * or a dead link, not a resolver that refuses.
+	 */
+	githubDnsTimedOut?: boolean;
 	/**
 	 * repo slug -> jobs of that repo running on this node right now.
 	 *
@@ -132,12 +145,15 @@ export function parseProbe(stdout: string): ProbeResult | null {
 	// the repo list exactly as it was before the tags existed.
 	let i = 3;
 	let githubDns: boolean | undefined;
+	let githubDnsTimedOut = false;
 	let os: ProbeResult['os'];
 	for (; i < fields.length; i++) {
-		const dnsTag = /^g=([01])$/.exec(fields[i]);
+		const dnsTag = /^g=([01t])$/.exec(fields[i]);
 		const osTag = /^o=([^,]*),(.*)$/.exec(fields[i]);
-		if (dnsTag) githubDns = dnsTag[1] === '1';
-		else if (osTag) {
+		if (dnsTag) {
+			githubDns = dnsTag[1] === '1';
+			githubDnsTimedOut = dnsTag[1] === 't';
+		} else if (osTag) {
 			const half = (v: string): string | null => (v && v !== '-' ? v : null);
 			os = { release: half(osTag[1]), kernel: half(osTag[2]) };
 		} else break;
@@ -164,6 +180,7 @@ export function parseProbe(stdout: string): ProbeResult | null {
 			cores,
 			sick,
 			githubDns,
+			...(githubDnsTimedOut ? { githubDnsTimedOut } : {}),
 			...(os ? { os } : {}),
 			busyRepos: workers === 0 ? new Map() : null,
 		};
@@ -173,7 +190,15 @@ export function parseProbe(stdout: string): ProbeResult | null {
 		if (!slug) continue; // trailing comma from `tr`
 		busyRepos.set(slug, (busyRepos.get(slug) ?? 0) + 1);
 	}
-	return { workers, cores, sick, githubDns, ...(os ? { os } : {}), busyRepos };
+	return {
+		workers,
+		cores,
+		sick,
+		githubDns,
+		...(githubDnsTimedOut ? { githubDnsTimedOut } : {}),
+		...(os ? { os } : {}),
+		busyRepos,
+	};
 }
 
 /**
@@ -222,6 +247,7 @@ export interface ProbeResultLike {
 	sick?: boolean;
 	busyRepos?: ReadonlyMap<string, number> | null;
 	githubDns?: boolean;
+	githubDnsTimedOut?: boolean;
 	os?: ProbeResult['os'];
 }
 
@@ -261,16 +287,25 @@ export interface NodeProbe {
 const DNS_BLIND_WHY =
 	'answers ssh but cannot resolve broker.actions.githubusercontent.com — ' +
 	'its listeners cannot reach GitHub';
+const DNS_SLOW_WHY =
+	'answers ssh but resolving broker.actions.githubusercontent.com got no answer within 3 s — ' +
+	'its listeners cannot reach GitHub';
+
+/** The check each kind of blindness sends an operator to first. */
+const DNS_CHECK = {
+	failed: 'getent hosts api.github.com; journalctl -u tailscaled | grep "no upstream"',
+	timeout: 'cat /proc/pressure/io; uptime; journalctl -u NetworkManager | grep -i "no lease"',
+};
 
 /** Nodes last seen DNS-blind, so the transition is logged once each way. */
 const dnsBlind = new Set<string>();
 
-function noteDnsBlind(node: string, blind: boolean): void {
+function noteDnsBlind(node: string, blind: boolean, timedOut = false): void {
 	if (blind && !dnsBlind.has(node)) {
 		dnsBlind.add(node);
 		logger.warn(
-			`[fleet-loop] ${node} ${DNS_BLIND_WHY}; treating it as unreachable until it resolves ` +
-				'(check: getent hosts api.github.com; journalctl -u tailscaled | grep "no upstream")'
+			`[fleet-loop] ${node} ${timedOut ? DNS_SLOW_WHY : DNS_BLIND_WHY}; treating it as ` +
+				`unreachable until it resolves (check: ${DNS_CHECK[timedOut ? 'timeout' : 'failed']})`
 		);
 	} else if (!blind && dnsBlind.delete(node)) {
 		logger.info(`[fleet-loop] ${node} resolves GitHub again — reachable`);
@@ -332,14 +367,15 @@ export async function probeFleet(
 		// operator to the wrong problem. A node that never sent the field claims
 		// nothing and stays reachable.
 		if (p.githubDns === false) {
-			noteDnsBlind(m, true);
+			const timedOut = p.githubDnsTimedOut === true;
+			noteDnsBlind(m, true, timedOut);
 			out.set(m, {
 				workers: p.workers,
 				cores: p.cores,
 				capacity: cap,
 				free: 0,
 				reachable: false,
-				unreachableWhy: DNS_BLIND_WHY,
+				unreachableWhy: timedOut ? DNS_SLOW_WHY : DNS_BLIND_WHY,
 				sick: p.sick === true,
 				busyRepos: new Map(),
 				...(p.os ? { os: p.os } : {}),
