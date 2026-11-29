@@ -2548,6 +2548,13 @@
     "why": "doctorFindings' cpu-load judgement (2026-11-05): a node's perf samples at its job limit against its maxConcurrent. Pure; doctor-run.mjs hands it the rows. Same bucket as doctor-findings-ops.mjs."
   },
   {
+    "glob": "scripts/lib/doctor-findings-offbooks.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "doctorFindings' offbooks-work judgement (fleet-manager#180, 2026-11-29): the admin user's ssh-session counters in a node's perf samples, read for work outside the fleet's accounting. Pure; doctor-run.mjs hands it the rows and the node's qualify results. Same bucket as doctor-findings-cpu.mjs."
+  },
+  {
     "glob": "scripts/lib/doctor-findings-ops.mjs",
     "layer": "domain",
     "domain": "observation",

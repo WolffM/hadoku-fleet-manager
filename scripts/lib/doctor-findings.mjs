@@ -80,6 +80,7 @@ import { ioWeightFindings } from './doctor-findings-io-weight.mjs';
 import { networkFindings } from './doctor-findings-network.mjs';
 import { opsFindings } from './doctor-findings-ops.mjs';
 import { cpuFindings } from './doctor-findings-cpu.mjs';
+import { offbooksFindings } from './doctor-findings-offbooks.mjs';
 import { clockFindings } from './doctor-findings-clock.mjs';
 import { qualifyFindings } from './doctor-findings-qualify.mjs';
 
@@ -158,6 +159,7 @@ export function doctorFindings(health, { nowMs = Date.now(), machine } = {}) {
 		...pm2LogFindings(health),
 		...ioWeightFindings(health),
 		...cpuFindings(health),
+		...offbooksFindings(health),
 		...qualifyFindings(health),
 	];
 }

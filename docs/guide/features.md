@@ -184,6 +184,16 @@ reboot cycle skip a node while a session runs there, and come back to it once
 it ends; a session more than a day old no longer counts, and the cycle says
 so when it goes ahead.
 
+Work that skipped the dev role is visible too, though nothing acts on it
+yet. A build run in a plain ssh session as the admin user is not a job and
+not a session, so the refresh, the reboot cycle and dispatch all see an idle
+node. The five-minute performance sample therefore also reads what the admin
+user's ssh sessions used, from the kernel's own per-group counters. When
+that work runs for 15 minutes or more, using at least half a core or
+stalling on the disk a quarter of the time, `fleet doctor` names the node,
+the hours and the process behind it as a warning (`offbooks-work`). It holds
+no job back and defers no reboot while its false alarms are counted.
+
 **What it does not do.** It stores no credential on the node. It never
 removes the home directory on undo (only the account), and it refuses to undo while anything
 still runs as that user.

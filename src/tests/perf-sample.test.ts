@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import {
+	ADMIN_SESSIONS_FN,
 	CI_WORKERS_FN,
 	parsePerfProbe,
 	PERF_PROBE_SCRIPT,
@@ -344,4 +345,76 @@ void test('the CI slice pressure is read when the node has one, and null (not ze
 	const none = parsePerfProbe(WIFI_PROBE);
 	assert.ok(none.ok);
 	assert.equal(none.fields.ciMemory, null);
+});
+
+/**
+ * Run `adm` over a fake cgroupfs: the admin slice with its manager, the
+ * probe's own session scope and one other session holding this test's own
+ * process (so `ps` can name it), shaped on claw-1's tree of 2026-11-29.
+ */
+function admWith(selfCgroup: string): string {
+	const root = mkdtempSync(join(tmpdir(), 'adm-'));
+	try {
+		const sl = join(root, 'user.slice', 'user-1000.slice');
+		const scope = (name: string, procs: string) => {
+			mkdirSync(join(sl, name), { recursive: true });
+			writeFileSync(join(sl, name, 'cgroup.procs'), procs);
+		};
+		scope('session-7.scope', '4242\n');
+		scope('session-9.scope', `${process.pid}\n`);
+		mkdirSync(join(sl, 'user@1000.service'), { recursive: true });
+		writeFileSync(join(sl, 'cpu.stat'), 'usage_usec 39083057838\nuser_usec 1\nsystem_usec 2\n');
+		writeFileSync(
+			join(sl, 'io.stat'),
+			'8:0 rbytes=600000000000 wbytes=30670692352 rios=1 wios=2 dbytes=0 dios=0\n259:0 rbytes=100 wbytes=0\n'
+		);
+		writeFileSync(
+			join(sl, 'io.pressure'),
+			'some avg10=70.00 avg60=69.00 avg300=68.00 total=22206789112\nfull avg10=69.00 avg60=68.00 avg300=67.00 total=21858889145\n'
+		);
+		writeFileSync(join(sl, 'user@1000.service', 'cpu.stat'), 'usage_usec 4204330938\n');
+		writeFileSync(join(sl, 'user@1000.service', 'io.stat'), '8:0 rbytes=706314240 wbytes=0\n');
+		const self = join(root, 'self-cgroup');
+		writeFileSync(self, selfCgroup);
+		return execFileSync('bash', ['-c', `${ADMIN_SESSIONS_FN}\nadm "$1" "$2"`, 'adm', root, self], {
+			encoding: 'utf8',
+		});
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}
+
+void test("the admin sessions' counters are read from the probe's own slice, manager subtracted (fleet-manager#180)", () => {
+	const out = admWith('0::/user.slice/user-1000.slice/session-7.scope\n');
+	assert.match(out, /^admSess\.scopes=1$/m, "the probe's own scope is not counted");
+	const r = parsePerfProbe(`${out}end=1\n`);
+	assert.ok(r.ok);
+	const a = r.fields.adminSessions;
+	assert.ok(a);
+	assert.equal(a.inSession, true);
+	assert.equal(a.cpuUsec, 39083057838 - 4204330938);
+	assert.equal(a.ioBytes, 600000000000 + 30670692352 + 100 - 706314240);
+	assert.equal(a.ioSomeUsec, 22206789112);
+	assert.equal(a.ioFullUsec, 21858889145);
+	assert.equal(a.scopes, 1);
+	assert.equal(typeof a.top?.comm, 'string', 'the other session holds this test, so ps names it');
+	assert.equal(typeof a.top?.cpuSec, 'number');
+	assert.ok(!ADMIN_SESSIONS_FN.includes('${'), 'no ${...} in the probe script');
+	assert.match(PERF_PROBE_SCRIPT, /^adm \/sys\/fs\/cgroup \/proc\/self\/cgroup$/m);
+});
+
+void test('a probe outside any session scope says so, and an older probe is unknown, not zero', () => {
+	assert.equal(admWith('0::/system.slice/pm2-hadoku.service\n'), 'admSess.outside=1\n');
+	const outside = parsePerfProbe('admSess.outside=1\nend=1\n');
+	assert.ok(outside.ok);
+	assert.equal(outside.fields.adminSessions?.inSession, false);
+	assert.equal(outside.fields.adminSessions?.cpuUsec, null);
+	const older = parsePerfProbe(WIFI_PROBE);
+	assert.ok(older.ok);
+	assert.equal(older.fields.adminSessions, null);
+	// A manager whose counter did not read: the sessions' figure is unknown, not over-counted.
+	const torn = parsePerfProbe('admSess.cpu=900\nadmSess.mgr=1\nadmSess.scopes=0\nend=1\n');
+	assert.ok(torn.ok);
+	assert.equal(torn.fields.adminSessions?.cpuUsec, null);
+	assert.equal(torn.fields.adminSessions?.top, null);
 });

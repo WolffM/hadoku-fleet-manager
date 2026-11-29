@@ -105,6 +105,7 @@ import { stateDir } from '../../dist/lib/fleet-paths.js';
 import { measuredFacets, writeFacet } from '../../dist/lib/measured.js';
 import { perfDir, readPerfRows } from '../../dist/perf-sample-store.js';
 import { CPU_WINDOW_HOURS, cpuLoadFacet } from './doctor-findings-cpu.mjs';
+import { OFFBOOKS_WINDOW_HOURS, offbooksFacet } from './doctor-findings-offbooks.mjs';
 import { PRODUCTION_DAYS, qualifiedCapacity, rampEntry } from './doctor-findings-qualify.mjs';
 import { readQualifyResults } from './qualify-results.mjs';
 import { DIE_UNTRUSTED, judgeDoctor } from './doctor-baseline.mjs';
@@ -408,6 +409,27 @@ for (const [name, h] of Object.entries(health)) {
 // Joined here from the qualification ledger and a WEEK of perf samples, never
 // stored. An unreadable ledger or perf week is said on every node, not skipped.
 const qualifyRead = readQualifyResults(stateDir());
+
+// ── work outside the fleet's accounting (fleet-manager#180, ADVISORY) ────────
+// The same day of perf rows as cpu-load. Qualify results recorded on the node
+// in that day ride along, since qualify's own disk tests run as admin too.
+const offbooksSince = Date.now() - OFFBOOKS_WINDOW_HOURS * 3_600_000;
+for (const [name, h] of Object.entries(health)) {
+	if (h.reachable === false) continue;
+	const qualified = qualifyRead.ok
+		? Object.entries(qualifyRead.results ?? {})
+				.filter(([k, v]) => k.startsWith(`${name}::`) && Date.parse(v?.last?.at) >= offbooksSince)
+				.map(([k, v]) => ({ check: k.slice(name.length + 2), at: v.last.at }))
+		: [];
+	h.offbooksWork = offbooksFacet(
+		perfRead.rows.filter((r) => r.node === name && Date.parse(r.at) >= offbooksSince),
+		{
+			unreadable: perfRead.unreadable,
+			backstop: manifest.machines?.[name]?.role === 'backstop',
+			qualified,
+		}
+	);
+}
 const perfWeek = (() => {
 	try {
 		const r = readPerfRows(perfDir(stateDir()), {
@@ -619,6 +641,14 @@ for (const [name, h] of Object.entries(health).sort()) {
 					`${C(c.p50AtLimit, '%')} (avg300, ${CPU_WINDOW_HOURS} h)`
 			: `   ci load   not judged: ${c?.why ?? 'no perf join'}`
 	);
+	const ob = h.offbooksWork;
+	if (ob?.applies)
+		log(
+			ob.judged
+				? `   off-books ${ob.episodes.length} stretch(es) in the admin's ssh sessions, ` +
+						`${ob.hotTicks}/${ob.ticks} hot ticks (${OFFBOOKS_WINDOW_HOURS} h)`
+				: `   off-books not judged: ${ob.why}`
+		);
 	const qc = h.qualifiedCapacity;
 	if (qc)
 		log(

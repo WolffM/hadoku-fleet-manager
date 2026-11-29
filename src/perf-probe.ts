@@ -4,7 +4,8 @@
  *
  * Everything here is OBSERVED on the node, never read from a record the fleet
  * wrote: the default route's interface and its kernel counters, the radio's
- * signal, /proc/pressure (avg10 and avg300), the CI jobs running, /proc/loadavg, /proc/meminfo, /proc/diskstats for
+ * signal, /proc/pressure (avg10 and avg300), the CI jobs running, the admin
+ * user's ssh sessions' own cgroup counters, /proc/loadavg, /proc/meminfo, /proc/diskstats for
  * the disk under `/`, the CPU sensor, and a 20-packet ping to the node's own
  * gateway (its link, apart from the controller's). The script is read-only
  * and costs the node ~4 s of an idle ping; nothing in it loads the disk or
@@ -32,7 +33,48 @@ import type { PerfSampleRow, PingStats, PsiReading } from './lib/perf-row.js';
  */
 export const CI_WORKERS_FN = String.raw`ciw() { command -v pgrep >/dev/null 2>&1 && sudo -n true 2>/dev/null || return 0; sudo -n pgrep -ax Runner.Worker 2>/dev/null | grep -c " spawnclient "; }`;
 
+/**
+ * `adm <cgroupfs root> <own cgroup file>` prints what the ssh sessions of the
+ * user this probe runs as (the admin role) have used: the cumulative CPU,
+ * bytes read and written, and io stall time of that user's slice and of its
+ * systemd --user manager (the reader subtracts the manager), how many OTHER
+ * session scopes are open, and which of their processes has used the most
+ * CPU. It is how work that skipped the dev role shows up (fleet-manager#180):
+ * not a Runner.Worker, not a dev session, not a hosted tenant or Garage, all
+ * of which live in other cgroups.
+ *
+ * The slice is found from the probe's OWN cgroup, never from a user name. A
+ * probe that does not run in a session scope (the controller sampling itself
+ * locally) prints `admSess.outside=1`: there is no ssh session to read there.
+ * Counters are raw since the slice was created; a reader takes deltas.
+ */
+export const ADMIN_SESSIONS_FN = String.raw`adm() {
+  sc=$(awk -F: '$1=="0"{print $3}' "$2" 2>/dev/null)
+  case "$sc" in */user-*.slice/session-*.scope) ;; *) echo "admSess.outside=1"; return 0;; esac
+  me="$1$sc"; sl=$(dirname "$me")
+  [ -r "$sl/cpu.stat" ] && awk '$1=="usage_usec"{print "admSess.cpu="$2}' "$sl/cpu.stat"
+  [ -r "$sl/io.stat" ] && awk '{for(k=2;k<=NF;k++){split($k,a,"="); if(a[1]=="rbytes"||a[1]=="wbytes") t+=a[2]}} END{print "admSess.io="t+0}' "$sl/io.stat"
+  [ -r "$sl/io.pressure" ] && awk '{split($5,a,"="); print "admSess.io"$1"="a[2]}' "$sl/io.pressure"
+  for m in "$sl"/user@*.service; do
+    [ -d "$m" ] || continue
+    echo "admSess.mgr=1"
+    [ -r "$m/cpu.stat" ] && awk '$1=="usage_usec"{print "admSess.mgrCpu="$2}' "$m/cpu.stat"
+    [ -r "$m/io.stat" ] && awk '{for(k=2;k<=NF;k++){split($k,a,"="); if(a[1]=="rbytes"||a[1]=="wbytes") t+=a[2]}} END{print "admSess.mgrIo="t+0}' "$m/io.stat"
+  done
+  n=0; p=""
+  for s in "$sl"/session-*.scope; do
+    [ "$s" = "$me" ] && continue
+    [ -r "$s/cgroup.procs" ] || continue
+    n=$((n+1)); p="$p $(cat "$s/cgroup.procs" 2>/dev/null)"
+  done
+  echo "admSess.scopes=$n"
+  p=$(echo $p | tr ' ' ',')
+  [ -n "$p" ] && ps -o times=,comm= -p "$p" 2>/dev/null | sort -rn | awk 'NR==1{print "admSess.top="$2":"$1}'
+  return 0
+}`;
+
 export const PERF_PROBE_SCRIPT = String.raw`${CI_WORKERS_FN}
+${ADMIN_SESSIONS_FN}
 r=$(ip -o route show default 2>/dev/null | head -n1)
 i=$(printf '%s\n' "$r" | awk '{for(k=1;k<NF;k++) if($k=="dev"){print $(k+1); exit}}')
 g=$(printf '%s\n' "$r" | awk '{for(k=1;k<NF;k++) if($k=="via"){print $(k+1); exit}}')
@@ -61,6 +103,7 @@ for c in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/ci.slice; do
   break
 done
 echo "workers=$(ciw)"
+adm /sys/fs/cgroup /proc/self/cgroup
 echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"; echo "cores=$(nproc)"
 awk '/^MemTotal:/{print "memTotalKb="$2} /^MemAvailable:/{print "memAvailKb="$2} /^SwapTotal:/{st=$2} /^SwapFree:/{print "swapUsedKb="st-$2}' /proc/meminfo
 s=$(findmnt -no SOURCE / 2>/dev/null)
@@ -115,6 +158,44 @@ export function pingTimesOf(pingOutput: string): number[] {
 	return [...String(pingOutput).matchAll(/time=([\d.]+)/g)]
 		.map((m) => Number(m[1]))
 		.filter(Number.isFinite);
+}
+
+/**
+ * The admin sessions' counters, manager subtracted. null: the probe printed
+ * none of them (an older probe, or a node it could not read): unknown.
+ * A manager that exists but whose counter did not read leaves the figure
+ * null rather than over-counting the sessions by the manager's share.
+ */
+function adminSessionsOf(kv: Map<string, string>): PerfSampleRow['adminSessions'] {
+	if (kv.get('admSess.outside') === '1')
+		return {
+			inSession: false,
+			cpuUsec: null,
+			ioBytes: null,
+			ioSomeUsec: null,
+			ioFullUsec: null,
+			scopes: null,
+			top: null,
+		};
+	if (![...kv.keys()].some((k) => k.startsWith('admSess.'))) return null;
+	const hasMgr = kv.get('admSess.mgr') === '1';
+	const less = (total: string, mgr: string): number | null => {
+		const t = num(kv.get(total));
+		if (t === null) return null;
+		if (!hasMgr) return t;
+		const m = num(kv.get(mgr));
+		return m === null ? null : Math.max(0, t - m);
+	};
+	const top = /^(.+):(\d+)$/.exec(kv.get('admSess.top') ?? '');
+	return {
+		inSession: true,
+		cpuUsec: less('admSess.cpu', 'admSess.mgrCpu'),
+		ioBytes: less('admSess.io', 'admSess.mgrIo'),
+		ioSomeUsec: num(kv.get('admSess.iosome')),
+		ioFullUsec: num(kv.get('admSess.iofull')),
+		scopes: num(kv.get('admSess.scopes')),
+		top: top ? { comm: top[1], cpuSec: Number(top[2]) } : null,
+	};
 }
 
 /** The node-side half of a row, or `{ why }` when the output is not a whole probe. */
@@ -186,6 +267,7 @@ export function parsePerfProbe(
 					}
 				: null,
 			workers: num(kv.get('workers')),
+			adminSessions: adminSessionsOf(kv),
 			load: { one: num(one), five: num(five), fifteen: num(fifteen), cores: num(kv.get('cores')) },
 			memory: {
 				totalMb: kb('memTotalKb'),

@@ -81,6 +81,27 @@ export interface PerfSampleRow {
 	} | null;
 	/** CI jobs running on the node at the tick (Runner.Worker processes). null: could not count. */
 	workers?: number | null;
+	/**
+	 * The admin user's ssh session scopes (its `user-<uid>.slice` minus its
+	 * systemd --user manager), read from cgroupfs: raw counters since the slice
+	 * was created, so a reader takes deltas within one boot. Work that skipped
+	 * the dev role lands here, where busyCount cannot see it (fleet-manager#180;
+	 * judged by doctor's `offbooks-work`, advisory). `inSession: false`: the
+	 * probe did not run in a session scope (the controller sampling itself).
+	 * null or absent: not read (rows before 2026-11-29, or an unreadable node).
+	 * `ioSomeUsec`/`ioFullUsec` are the slice's io.pressure totals, manager
+	 * included (stall time does not subtract). `top` is the open sessions'
+	 * process with the most CPU over its life, the probe's own scope excluded.
+	 */
+	adminSessions?: {
+		inSession: boolean;
+		cpuUsec: number | null;
+		ioBytes: number | null;
+		ioSomeUsec: number | null;
+		ioFullUsec: number | null;
+		scopes: number | null;
+		top: { comm: string; cpuSec: number } | null;
+	} | null;
 	load?: { one: number | null; five: number | null; fifteen: number | null; cores: number | null };
 	memory?: { totalMb: number | null; availableMb: number | null; swapUsedMb: number | null };
 	/** The disk under `/`, from /proc/diskstats: counters since boot. */
