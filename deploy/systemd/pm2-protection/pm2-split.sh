@@ -13,17 +13,29 @@
 #
 # The shape, under the unit (Delegate=memory, DelegateSubgroup=main):
 #
-#   pm2-hadoku.service/        MemoryHigh/Low/Min as before (one writer each:
+#   pm2-hadoku.service/        MemoryLow/Min/Max (systemd's); NO MemoryHigh
 #   ├── main/   memory.min=max memory.low=max   the floor is prod's first
+#   │           memory.high=max                 prod is never throttled
 #   │           memory.swap.max=$MAIN_SWAP (0)  prod never swaps
 #   └── ppe/    memory.min=0   memory.low=0     no floor of its own
-#               memory.high=$PPE_HIGH           throttles itself before the unit
+#               memory.high=$PPE_HIGH           throttles itself, not prod
 #               memory.swap.max=$PPE_SWAP       cannot fill the unit's 4 G swap
 #
-# When the unit reclaims against its own memory.high, its direct children are
-# judged by their OWN memory.low, so main/ (max) is reclaimed last. In a
-# host-wide reclaim, main/ takes the unit's floor first; ppe/ gets only what
-# main/ leaves unclaimed (memory_recursiveprot).
+# In a host-wide reclaim, main/ takes the unit's floor first; ppe/ gets only
+# what main/ leaves unclaimed (memory_recursiveprot).
+#
+# NO memory.high ON PROD, at either level. A memory.high above main/ throttles
+# every task under it (the PM2 God daemon, mgmt-api, cloudflared, prod
+# cardtable) in mem_cgroup_handle_over_high until reclaim brings the cgroup
+# back under it, and with main/ swap.max=0 that reclaim can come only out of
+# page cache. 2026-11-28 09:33Z at 20G and 2026-11-29 12:06-17:50Z at 26G it
+# never caught up: production stalled 5h44m at memory PSI full 99% with 10 GB
+# of inactive file cache unreclaimed (hadoku-fleet-manager#183). Prod's
+# protection is the floor plus MemoryMax: a runaway is an OOM kill of one app,
+# not a silent stall of all of them. main/memory.high is this script's to set;
+# the unit's is systemd's, so a cap there is reported as a problem every pass
+# (ok:false) rather than fought over, with the unit's own throttle count
+# (memory.events.local `high`) in the status beside it.
 #
 # Which process is PPE: PM2 puts `name=<app>` in each app's environment and
 # every descendant inherits it (the Forge JVMs and anything reparented to init
@@ -66,7 +78,7 @@ done
 U="$CG_ROOT/$UNIT_CG"
 bytes() { case "$1" in max | 0) echo "$1" ;; *) numfmt --from=iec "$1" ;; esac; }
 WANT=(
-	"main/memory.min=max" "main/memory.low=max" "main/memory.swap.max=$(bytes "$MAIN_SWAP")"
+	"main/memory.min=max" "main/memory.low=max" "main/memory.high=max" "main/memory.swap.max=$(bytes "$MAIN_SWAP")"
 	"ppe/memory.min=0" "ppe/memory.low=0"
 	"ppe/memory.high=$(bytes "$PPE_HIGH")" "ppe/memory.swap.max=$(bytes "$PPE_SWAP")"
 )
@@ -97,9 +109,9 @@ json_list() { # args -> ["a","b"]
 	echo "[$out]"
 }
 
-status() { # delegated unitProcs mainProcs ppe-pids...
-	local delegated=$1 unit_n=$2 main_n=$3 knobs="" kv f
-	shift 3
+status() { # delegated unitProcs mainProcs unitHigh unitHighEvents ppe-pids...
+	local delegated=$1 unit_n=$2 main_n=$3 unit_high=$4 unit_events=$5 knobs="" kv f
+	shift 5
 	[ "$dry" = 1 ] && return
 	for kv in "${WANT[@]}"; do
 		f=${kv%%=*}
@@ -108,8 +120,9 @@ status() { # delegated unitProcs mainProcs ppe-pids...
 	local ok=true
 	[ "${#PROBLEMS[@]}" = 0 ] || ok=false
 	mkdir -p "$(dirname "$STATUS_FILE")"
-	printf '{"at":"%s","ok":%s,"unit":"%s","memoryDelegated":%s,"unitProcs":%s,"mainProcs":%s,"ppe":%s,"knobs":{%s},"problems":%s}\n' \
-		"$(date -u +%FT%TZ)" "$ok" "$UNIT_CG" "$delegated" "$unit_n" "$main_n" "$(json_list "$@")" "$knobs" \
+	printf '{"at":"%s","ok":%s,"unit":"%s","memoryDelegated":%s,"unitProcs":%s,"mainProcs":%s,"unitMemoryHigh":"%s","unitHighEvents":"%s","ppe":%s,"knobs":{%s},"problems":%s}\n' \
+		"$(date -u +%FT%TZ)" "$ok" "$UNIT_CG" "$delegated" "$unit_n" "$main_n" "$unit_high" "$unit_events" \
+		"$(json_list "$@")" "$knobs" \
 		"$(json_list "${PROBLEMS[@]}")" >"$STATUS_FILE.tmp" && mv "$STATUS_FILE.tmp" "$STATUS_FILE"
 }
 
@@ -117,7 +130,7 @@ pass() {
 	PROBLEMS=()
 	if [ ! -r "$U/cgroup.procs" ]; then
 		PROBLEMS+=("$UNIT_CG is not running (no $U/cgroup.procs)")
-		status false 0 0
+		status false 0 0 unreadable unreadable
 		echo "pm2-split: ${PROBLEMS[0]}" >&2
 		return 1
 	fi
@@ -157,14 +170,26 @@ pass() {
 		done
 	fi
 
-	# 4. Report what the kernel holds now.
+	# 4. A throttle on the unit itself is systemd's knob, not ours: report it
+	#    every pass. An unreadable one is a problem too, never "no cap".
+	local unit_high unit_events
+	unit_high=$(cat "$U/memory.high" 2>/dev/null) || unit_high=""
+	unit_events=$(awk '$1=="high"{print $2}' "$U/memory.events.local" 2>/dev/null)
+	if [ -z "$unit_high" ]; then
+		PROBLEMS+=("could not read $UNIT_CG/memory.high")
+		unit_high=unreadable
+	elif [ "$unit_high" != max ]; then
+		PROBLEMS+=("$UNIT_CG memory.high=$unit_high throttles all of prod (hadoku-fleet-manager#183): set MemoryHigh=infinity and remove the drop-in that sets it")
+	fi
+
+	# 5. Report what the kernel holds now.
 	local ppe=() main_n
 	mapfile -t ppe < <(procs ppe/)
 	main_n=$(procs main/ | wc -l)
 	for pid in $(procs main/); do
 		is_ppe "$pid" && PROBLEMS+=("PPE pid $pid still in main/")
 	done
-	status "$delegated" "$(procs "" | wc -l)" "$main_n" "${ppe[@]}"
+	status "$delegated" "$(procs "" | wc -l)" "$main_n" "$unit_high" "${unit_events:-unreadable}" "${ppe[@]}"
 	[ "${#PROBLEMS[@]}" = 0 ] || { printf 'pm2-split: %s\n' "${PROBLEMS[@]}" >&2; return 1; }
 }
 

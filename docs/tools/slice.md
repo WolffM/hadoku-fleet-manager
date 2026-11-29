@@ -199,8 +199,30 @@ commit contention that no per-cgroup cap reaches. No IOPS cap ships.
 its own slice, and total swap stays under swap-black's 32 GB, so nothing
 spills onto `/swapfile-invoke` on the root btrfs (1-9 GB did on 2026-11-27).
 
-The root half (pm2's `MemoryHigh` 20G → 26G, tailscaled's logs on tmpfs) is
+The root half (tailscaled's logs on tmpfs, and no `MemoryHigh` on pm2) is
 `deploy/systemd/hokon-prod-guard/install.sh`, run by the operator.
+
+### No `MemoryHigh` on prod (2026-11-29, fleet-manager#183)
+
+`pm2-hadoku.service` had one: 20G, raised to 26G on 2026-11-28 20:06Z. Both
+times production stalled inside it. At 26G, 2026-11-29 12:06-17:50Z, every
+task in the unit (the PM2 God daemon, mgmt-api, cloudflared, prod cardtable)
+slept in `mem_cgroup_handle_over_high` for 5h44m: memory PSI full 99%, 77.5M
+`high` events, 10 GB of inactive file cache never reclaimed. With
+`main/memory.swap.max=0` the only reclaim left was page cache, and it never
+caught up. Raising the number had moved the stall, not removed it.
+
+Prod is protected by its floor (`MemoryMin` 12G, `MemoryLow` 16G) and its
+`MemoryMax` (32G): a runaway is an OOM kill of one app, not a silent stall of
+all of them. Three things hold that:
+
+- `hokon-prod-guard/install.sh --apply` removes the persistent drop-in, sets
+  `MemoryHigh=infinity` live, and refuses while any drop-in still sets one.
+- `pm2-split` keeps `main/memory.high=max` and fails its pass (`ok: false`,
+  `unitMemoryHigh`, `unitHighEvents` in its status) while the unit has one.
+- mgmt-api's host-pressure early warning reads every cgroup above it. Any
+  rise in one's own `memory.events.local` `high` count posts `prod throttled
+by memory.high=…` within two samples (4 s), at any PSI.
 
 ## Dev slices: the shadow week (hokon, 2026-11-24)
 
@@ -294,7 +316,7 @@ was fully resident. The unit is now split, and nothing restarts to do it:
 
 | cgroup                    | memory knobs                                                                                              | holds                                   |
 | ------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `pm2-hadoku.service`      | unchanged (`MemoryHigh` is `hokon-prod-guard/install.sh`'s); `Delegate=memory`, `DelegateSubgroup=main`   | no process of its own                   |
+| `pm2-hadoku.service`      | no `MemoryHigh` (see above); `Delegate=memory`, `DelegateSubgroup=main`                                   | no process of its own                   |
 | `pm2-hadoku.service/main` | `memory.min=max`, `memory.low=max`: it takes the whole floor first; `memory.swap.max=0`: prod never swaps | pm2, every app, cloudflared, mgmt-api   |
 | `pm2-hadoku.service/ppe`  | `memory.min=0`, `memory.low=0`, `memory.high=12G`, `memory.swap.max=1G`                                   | every process PM2 named `cardtable-ppe` |
 
@@ -304,8 +326,8 @@ It moves any process whose inherited `name=` environment is a PPE app into
 differently. It reports in `/run/pm2-split/status.json` (`ok`, `problems`),
 and a PPE pid it cannot move is a problem, not a skip. A cgroup move does not
 move charges: pages charged before the split stay on the unit itself until
-their process restarts. When the unit reclaims against its own `MemoryHigh`,
-its children are judged by their own `memory.low`, so `main/` goes last. In a
+their process restarts. The unit has no `MemoryHigh` (see above) and
+`main/memory.high` is kept at `max`, so prod is never throttled. In a
 host-wide reclaim `ppe/` gets only the part of the floor `main/` leaves
 unclaimed. Without `Delegate=`, systemd empties `cgroup.subtree_control` at
 the next `set-property` and the sub-cgroups' knobs vanish without a word

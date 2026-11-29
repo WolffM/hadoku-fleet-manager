@@ -30,8 +30,11 @@ const SCRIPT = join(
 const UNIT = 'system.slice/pm2-hadoku.service';
 const GiB = 1024 ** 3;
 
-/** procs: { pid: pm2AppName | null }; layout: { '': [pids], main: [pids], ppe: [pids] } */
-function rig({ procs, layout, subtree = '' }) {
+/**
+ * procs: { pid: pm2AppName | null }; layout: { '': [pids], main: [pids], ppe: [pids] }.
+ * unitHigh: the unit's memory.high as the kernel would read it (systemd's knob).
+ */
+function rig({ procs, layout, subtree = '', unitHigh = 'max', unitHighEvents = 0 }) {
 	const root = mkdtempSync(join(tmpdir(), 'pm2-split-'));
 	const cg = join(root, 'cg');
 	const proc = join(root, 'proc');
@@ -42,7 +45,11 @@ function rig({ procs, layout, subtree = '' }) {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, 'cgroup.procs'), pids.map((p) => `${p}\n`).join(''));
 	}
-	if (existsSync(unit)) writeFileSync(join(unit, 'cgroup.subtree_control'), subtree);
+	if (existsSync(unit)) {
+		writeFileSync(join(unit, 'cgroup.subtree_control'), subtree);
+		if (unitHigh !== null) writeFileSync(join(unit, 'memory.high'), `${unitHigh}\n`);
+		writeFileSync(join(unit, 'memory.events.local'), `low 0\nhigh ${unitHighEvents}\nmax 0\n`);
+	}
 	for (const [pid, name] of Object.entries(procs)) {
 		mkdirSync(join(proc, pid), { recursive: true });
 		const env = ['PATH=/usr/bin', ...(name ? [`name=${name}`, 'pm_id=7'] : [])];
@@ -115,6 +122,8 @@ test('with the parent empty, memory is delegated and the knobs set: main claims 
 	// Prod never swaps (2026-11-28 20:07:37Z: prod's loop froze 19 s faulting
 	// its own swapped pages back behind another slice's swap storm).
 	assert.equal(read(join(r.unit, 'main', 'memory.swap.max')), '0');
+	// Prod is never throttled (hadoku-fleet-manager#183: 5h44m at a 26G cap).
+	assert.equal(read(join(r.unit, 'main', 'memory.high')), 'max');
 	assert.equal(read(join(r.unit, 'ppe', 'memory.min')), '0');
 	assert.equal(read(join(r.unit, 'ppe', 'memory.low')), '0');
 	assert.equal(read(join(r.unit, 'ppe', 'memory.high')), String(12 * GiB));
@@ -129,6 +138,42 @@ test('with the parent empty, memory is delegated and the knobs set: main claims 
 	assert.equal(st.knobs['ppe/memory.high'], String(12 * GiB));
 	assert.equal(st.knobs['main/memory.low'], 'max');
 	assert.equal(st.knobs['main/memory.swap.max'], '0');
+	assert.equal(st.knobs['main/memory.high'], 'max');
+	assert.equal(st.unitMemoryHigh, 'max');
+	assert.equal(st.unitHighEvents, '0');
+});
+
+test('a memory.high on the unit fails every pass, with its own throttle count, and is not rewritten', () => {
+	const r = rig({
+		procs: { 10: null, 12: 'cardtable-ppe' },
+		layout: { '': [], main: [10], ppe: [12] },
+		subtree: 'memory',
+		unitHigh: '27917287424',
+		unitHighEvents: 77540386,
+	});
+	const { st, code } = run(r);
+	assert.notEqual(code, 0);
+	assert.equal(st.ok, false);
+	assert.match(st.problems.join('; '), /memory\.high=27917287424 throttles all of prod/);
+	assert.equal(st.unitMemoryHigh, '27917287424');
+	assert.equal(st.unitHighEvents, '77540386');
+	assert.equal(read(join(r.unit, 'memory.high')), '27917287424', "systemd's knob, not ours");
+	// The split itself still converged: the cap is the only problem.
+	assert.equal(st.problems.length, 1, st.problems.join('; '));
+	assert.equal(read(join(r.unit, 'main', 'memory.high')), 'max');
+});
+
+test('an unreadable unit memory.high is a problem, never read as no cap', () => {
+	const r = rig({
+		procs: { 10: null },
+		layout: { '': [], main: [10], ppe: [] },
+		subtree: 'memory',
+		unitHigh: null,
+	});
+	const { st } = run(r);
+	assert.equal(st.ok, false);
+	assert.equal(st.unitMemoryHigh, 'unreadable');
+	assert.match(st.problems.join('; '), /could not read .*memory\.high/);
 });
 
 test('a second pass over a settled split writes nothing', () => {

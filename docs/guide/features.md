@@ -277,6 +277,10 @@ memory ceiling, so a runaway test dies in its own slice instead of pushing
 production out of memory. Every 2 seconds the controller reads the
 production host's pressure and its own, and warns (one post, no page) when
 the host looks about to stall, before the claws lose their coordinator.
+Production itself carries no soft memory cap. One once put every production
+app to sleep at once for almost six hours. Its limit is now a hard one that
+kills a single runaway app instead, and the same 2-second read warns the
+moment any cap above production starts to bite.
 
 **What it does not do.** It never guesses which node is best for a tenant
 that has not opted into automatic placement (`placement.auto: true`) — for

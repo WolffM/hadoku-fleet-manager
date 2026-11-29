@@ -9,8 +9,10 @@
 #
 # Why each file exists is in its own header. The user-manager half (ci.slice
 # oomd kill, app.slice claim) is deploy/systemd/user-priority/install.sh and
-# needs no root. pm2-hadoku's MemoryHigh is NOT written here: its one writer is
-# deploy/systemd/hokon-prod-guard/install.sh. Idempotent. Nothing restarts:
+# needs no root. pm2-hadoku carries NO MemoryHigh (hadoku-fleet-manager#183);
+# deploy/systemd/hokon-prod-guard/install.sh removes one, and pm2-split fails
+# its pass while the unit has one, so this installer's check below fails with
+# it. Idempotent. Nothing restarts:
 # the drop-ins apply at daemon-reload and pm2-split moves running processes.
 set -euo pipefail
 
@@ -125,7 +127,7 @@ if [ "$DRY" = 1 ]; then
 	moves=$(bash "$SRC/pm2-split.sh" --dry-run)
 	echo "   would move $(grep -c -- '-> main' <<<"$moves" || true) process(es) -> main/ and $(grep -c -- '-> ppe' <<<"$moves" || true) -> ppe/:"
 	grep -- '-> ppe' <<<"$moves" | sed 's/^/     /' || true
-	echo "   then: subtree_control +memory; main/ min=max low=max swap.max=${MAIN_SWAP:-0}; ppe/ min=0 low=0 high=${PPE_HIGH:-12G} swap.max=${PPE_SWAP:-1G}"
+	echo "   then: subtree_control +memory; main/ min=max low=max high=max swap.max=${MAIN_SWAP:-0}; unit memory.high must read max; ppe/ min=0 low=0 high=${PPE_HIGH:-12G} swap.max=${PPE_SWAP:-1G}"
 	echo; echo "dry run: nothing changed"; exit 0
 fi
 

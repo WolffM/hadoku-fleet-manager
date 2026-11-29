@@ -19,6 +19,17 @@
  * every real event. avg10 lags onset by ~10 s; every event above built over
  * minutes, so the post lands ahead of the claws fencing.
  *
+ * PLUS A THROTTLE LINE, which needs no PSI at all. A `memory.high` on any
+ * cgroup above this process puts every task under it to sleep in
+ * mem_cgroup_handle_over_high once it is crossed. On 2026-11-29 12:06-17:50Z a
+ * 26G one on the PM2 unit stalled production for 5h44m (77.5M high events,
+ * PSI full 99%; hadoku-fleet-manager#183), and the heartbeat outage was the
+ * first page. Prod carries no `memory.high` since, so ANY rise in one of its
+ * ancestors' own breach counts (memory.events.local `high`, not the
+ * hierarchical count, which also carries ppe/'s own throttle) means a cap is
+ * back and biting. The first sample only records the counts: a cap that bit
+ * yesterday is history, not a throttle now.
+ *
  * "I COULD NOT LOOK" IS NOT CALM: an unreadable PSI file is reported in the
  * state file as `unreadable`, never as level `ok`.
  *
@@ -47,6 +58,8 @@ export const PRESSURE_LINES = {
 	prodMemSome: 10,
 	hostIoFull: 50,
 	hostMemSome: 20,
+	/** memory.high breaches of a cgroup above prod, per sample. */
+	prodHighEvents: 1,
 } as const;
 
 export interface Psi {
@@ -54,10 +67,23 @@ export interface Psi {
 	full10: number;
 }
 
+/** One cgroup on this process's path: its memory.high and its OWN breach count. */
+export interface Throttle {
+	cgroup: string;
+	/** memory.high as the kernel reads it: bytes or `max`. */
+	high: string;
+	/** memory.events.local `high`: cumulative breaches of this cgroup's own memory.high. */
+	events: number;
+}
+
 export interface PressureSample {
 	host: { io: Psi | null; mem: Psi | null };
-	/** This process's own cgroup; null when it could not be read. */
-	prod: { cgroup: string | null; io: Psi | null; mem: Psi | null };
+	/**
+	 * This process's own cgroup; null when it could not be read. `throttles`
+	 * runs from it up to (not including) the root; null when any of it could
+	 * not be read.
+	 */
+	prod: { cgroup: string | null; io: Psi | null; mem: Psi | null; throttles: Throttle[] | null };
 }
 
 export interface PressureState {
@@ -66,6 +92,8 @@ export interface PressureState {
 	calm: number;
 	since: string | null;
 	lastPostMs: number;
+	/** The last sample's `Throttle.events`, by cgroup. */
+	highEvents: Record<string, number>;
 }
 
 export const initialPressureState = (): PressureState => ({
@@ -74,6 +102,7 @@ export const initialPressureState = (): PressureState => ({
 	calm: 0,
 	since: null,
 	lastPostMs: 0,
+	highEvents: {},
 });
 
 /** `some avg10=1.76 avg60=… total=…\nfull avg10=…` → avg10 of each line. */
@@ -88,10 +117,24 @@ export function parsePsi(text: string): Psi | null {
 	return { some10, full10: full10 ?? 0 };
 }
 
+/** `27917287424` → `26.0G`; `max` stays `max`. */
+const gib = (high: string): string =>
+	/^\d+$/.test(high) ? `${(Number(high) / 1024 ** 3).toFixed(1)}G` : high;
+
 /** Which lines this sample crosses, as phrases; [] when calm. */
-export function pressureReasons(s: PressureSample): string[] {
+export function pressureReasons(
+	s: PressureSample,
+	prevHighEvents: Record<string, number> = {}
+): string[] {
 	const out: string[] = [];
 	const L = PRESSURE_LINES;
+	for (const t of s.prod.throttles ?? []) {
+		const prev = prevHighEvents[t.cgroup];
+		if (prev !== undefined && t.events - prev >= L.prodHighEvents)
+			out.push(
+				`prod throttled by memory.high=${gib(t.high)} on ${t.cgroup} (+${t.events - prev} high events)`
+			);
+	}
 	if (s.prod.io && s.prod.io.some10 >= L.prodIoSome)
 		out.push(`prod io some ${s.prod.io.some10}% (line ${L.prodIoSome})`);
 	if (s.prod.mem && s.prod.mem.some10 >= L.prodMemSome)
@@ -110,6 +153,7 @@ export function unreadableParts(s: PressureSample): string[] {
 	if (!s.host.mem) out.push('host memory');
 	if (!s.prod.io) out.push('prod io');
 	if (!s.prod.mem) out.push('prod memory');
+	if (!s.prod.throttles) out.push('prod throttle');
 	return out;
 }
 
@@ -127,9 +171,14 @@ export function stepPressure(
 	sample: PressureSample,
 	nowMs: number
 ): PressureStep {
-	const reasons = pressureReasons(sample);
+	const reasons = pressureReasons(sample, s.highEvents);
 	const over = reasons.length > 0 ? s.over + 1 : 0;
 	const calm = reasons.length > 0 ? 0 : s.calm + 1;
+	// An unreadable sample keeps the last counts, so the next readable one
+	// still sees a rise across the gap.
+	const highEvents = sample.prod.throttles
+		? Object.fromEntries(sample.prod.throttles.map((t) => [t.cgroup, t.events]))
+		: s.highEvents;
 	if (s.level === 'ok' && over >= PRESSURE_ENTER_SAMPLES) {
 		const post = nowMs - s.lastPostMs >= PRESSURE_REPOST_MS;
 		return {
@@ -139,6 +188,7 @@ export function stepPressure(
 				calm,
 				since: new Date(nowMs).toISOString(),
 				lastPostMs: post ? nowMs : s.lastPostMs,
+				highEvents,
 			},
 			reasons,
 			event: 'enter',
@@ -147,13 +197,13 @@ export function stepPressure(
 	}
 	if (s.level === 'warn' && calm >= PRESSURE_CLEAR_SAMPLES) {
 		return {
-			next: { level: 'ok', over, calm, since: null, lastPostMs: s.lastPostMs },
+			next: { level: 'ok', over, calm, since: null, lastPostMs: s.lastPostMs, highEvents },
 			reasons,
 			event: 'clear',
 			post: false,
 		};
 	}
-	return { next: { ...s, over, calm }, reasons, event: null, post: false };
+	return { next: { ...s, over, calm, highEvents }, reasons, event: null, post: false };
 }
 
 async function readPsiFile(path: string): Promise<Psi | null> {
@@ -170,6 +220,40 @@ export function ownCgroup(procSelfCgroup: string): string | null {
 	return line ? line.slice(3).trim() || null : null;
 }
 
+/** `/a/b/c` → [`/a/b/c`, `/a/b`, `/a`]: every cgroup whose memory.high can throttle it. */
+export function cgroupAncestry(cgroup: string): string[] {
+	const parts = cgroup.split('/').filter(Boolean);
+	return parts.map((_, i) => `/${parts.slice(0, parts.length - i).join('/')}`);
+}
+
+/** `high 123` out of memory.events(.local); null when absent. */
+export function parseHighEvents(text: string): number | null {
+	const m = /^high (\d+)$/m.exec(text);
+	return m ? Number(m[1]) : null;
+}
+
+/** Exported for its test, which points `root` at a fake cgroupfs. */
+export async function readThrottles(
+	cgroup: string,
+	root = '/sys/fs/cgroup'
+): Promise<Throttle[] | null> {
+	try {
+		return await Promise.all(
+			cgroupAncestry(cgroup).map(async (c) => {
+				const [high, events] = await Promise.all([
+					readFile(join(root, c, 'memory.high'), 'utf8'),
+					readFile(join(root, c, 'memory.events.local'), 'utf8'),
+				]);
+				const n = parseHighEvents(events);
+				if (n === null) throw new Error(`${c}/memory.events.local has no high line`);
+				return { cgroup: c, high: high.trim(), events: n };
+			})
+		);
+	} catch {
+		return null;
+	}
+}
+
 export async function readPressureSample(): Promise<PressureSample> {
 	let cgroup: string | null = null;
 	try {
@@ -178,13 +262,17 @@ export async function readPressureSample(): Promise<PressureSample> {
 		cgroup = null;
 	}
 	const base = cgroup ? join('/sys/fs/cgroup', cgroup) : null;
-	const [hio, hmem, pio, pmem] = await Promise.all([
+	const [hio, hmem, pio, pmem, throttles] = await Promise.all([
 		readPsiFile('/proc/pressure/io'),
 		readPsiFile('/proc/pressure/memory'),
 		base ? readPsiFile(join(base, 'io.pressure')) : Promise.resolve(null),
 		base ? readPsiFile(join(base, 'memory.pressure')) : Promise.resolve(null),
+		cgroup ? readThrottles(cgroup) : Promise.resolve(null),
 	]);
-	return { host: { io: hio, mem: hmem }, prod: { cgroup, io: pio, mem: pmem } };
+	return {
+		host: { io: hio, mem: hmem },
+		prod: { cgroup, io: pio, mem: pmem, throttles },
+	};
 }
 
 /** Where the state file goes: tmpfs, so writing it never waits on the root disk. */
@@ -220,9 +308,12 @@ export async function hostPressureTick(nowMs: number = Date.now()): Promise<Pres
 	const step = stepPressure(state, sample, nowMs);
 	state = step.next;
 	if (step.event === 'enter') {
+		const throttled = step.reasons.some((r) => r.startsWith('prod throttled'));
 		const msg =
 			`⚠️ **production host pressure** (early warning, not a page): ${step.reasons.join('; ')}. ` +
-			'Claws fence after 10 s without the coordinator; look for a build, test or swap storm on this host now.';
+			(throttled
+				? 'A memory.high above prod puts every PM2 app to sleep until reclaim catches up, and it stalled prod 5h44m on 2026-11-29 (fleet-manager#183). Set `MemoryHigh=infinity` on that unit (`systemctl set-property --runtime`), then remove the drop-in that set it.'
+				: 'Claws fence after 10 s without the coordinator; look for a build, test or swap storm on this host now.');
 		logger.warn(`[host-pressure] WARN ${step.reasons.join('; ')}`);
 		if (step.post) await postDiscord(msg, 'host-pressure');
 	} else if (step.event === 'clear') {
