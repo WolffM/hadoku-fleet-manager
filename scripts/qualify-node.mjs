@@ -53,8 +53,17 @@ import { fileURLToPath } from 'node:url';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { createEmitter } from './lib/emit.mjs';
 import { runAbortHooks } from './lib/qualify-abort.mjs';
-import { deferralFor, readDrains } from './lib/expected-down.mjs';
-import { busyCount, drain, isDrained, undrain, waitUntilDrained } from './lib/drain-wait.mjs';
+import { deferralFor, readDrainDoc, readDrains } from './lib/expected-down.mjs';
+import {
+	busyCount,
+	DRAIN_TIMEOUT_MS,
+	drain,
+	isDrained,
+	undrain,
+	waitUntilDrained,
+} from './lib/drain-wait.mjs';
+import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
+import { HOSTING_PROBE_SCRIPT, judgeHostingProbe, prodHoldOf } from './lib/qualify-prod-guard.mjs';
 import { loadManifest, machineArg, runOn } from './lib/fleet-exec.mjs';
 import { QUALIFY_TESTS } from './lib/qualify-playlist.mjs';
 import { readDiskRejections, recordDiskRejections } from './lib/disk-rejections.mjs';
@@ -121,6 +130,31 @@ if (process.argv.includes('--seed-baselines')) {
 
 const manifest = loadManifest();
 const NEXT = process.argv.includes('--next');
+
+/**
+ * Prod work on `n` by the fleet's own data, through the longest this run can
+ * hold it: the wait for quiet plus the window (qualify-prod-guard.mjs).
+ */
+const HOLD_MS = DRAIN_TIMEOUT_MS + QUALIFY_WINDOW_MINUTES * 60_000;
+const drainDoc = readDrainDoc();
+const hostingDoc = readHostingDoc(stateDir());
+const prodOf = (n) =>
+	prodHoldOf({
+		node: n,
+		hostings: hostingsOn(n, drainDoc, hostingDoc, Date.now()),
+		planned: drainDoc.planned,
+		nowMs: Date.now(),
+		windowMs: HOLD_MS,
+	});
+/** Prod work on `n` by the node itself: live processes under its hosting.slice. */
+const observeHosting = async (n) =>
+	judgeHostingProbe(
+		n,
+		await runOn(n, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch((e) => ({
+			ok: false,
+			stderr: e instanceof Error ? e.message : String(e),
+		}))
+	);
 let node = machineArg(process.argv.slice(2), { valueFlags: DISK_VALUE_FLAGS });
 if (NEXT && node) {
 	log('fleet qualify: --next and --machine are exclusive; --next picks the node');
@@ -148,15 +182,31 @@ if (NEXT) {
 		drains: readDrains(),
 		tests: [...QUALIFY_TESTS],
 		nowMs: Date.now(),
+		prod: Object.fromEntries(Object.keys(manifest.machines ?? {}).map((n) => [n, prodOf(n)])),
 	});
-	if (!pick.node) {
-		log(`fleet qualify --next: nothing to do — ${pick.why}`);
+	// The fleet's data cleared the due nodes; the node itself has the last word.
+	// A skip is not a finding: the scheduled form ships quiet (2026-11-29).
+	const skipped = [...pick.skipped];
+	let chosen = null;
+	for (const cand of pick.node ? pick.due : []) {
+		const seen = await observeHosting(cand);
+		if (seen.prod === false) {
+			chosen = cand;
+			break;
+		}
+		skipped.push({ node: cand, why: seen.why });
+	}
+	for (const s of skipped) log(`fleet qualify --next: skipped ${s.node} — ${s.why}`);
+	if (!chosen) {
+		const why = pick.node ? 'every due node carries prod work or could not be read' : pick.why;
+		log(`fleet qualify --next: nothing to do — ${why}`);
 		finish(
 			{
 				ok: true,
 				status: 'none-due',
 				node: null,
-				reason: pick.why,
+				reason: why,
+				skipped,
 				results: [],
 				findings: [],
 				unreadable: [],
@@ -164,8 +214,10 @@ if (NEXT) {
 			0
 		);
 	}
-	log(`fleet qualify --next: ${pick.node} (${pick.why}; due: ${pick.due.join(', ')})`);
-	node = pick.node;
+	log(
+		`fleet qualify --next: ${chosen} (${chosen === pick.node ? pick.why : 'next clear due node'}; due: ${pick.due.join(', ')})`
+	);
+	node = chosen;
 }
 if (!node) {
 	log(
@@ -222,6 +274,7 @@ const out = await runQualification({
 	tests,
 	windowMinutes: QUALIFY_WINDOW_MINUTES,
 	dryRun: DRY_RUN,
+	prod: prodOf(node),
 	log,
 	state,
 	deps: {
@@ -247,6 +300,7 @@ const out = await runQualification({
 		},
 		proveJob: (args) =>
 			spawnJsonToFile(process.execPath, [PROVE_JOB, ...args], { timeoutMs: 60 * 60_000 }),
+		observeHosting,
 		now: Date.now,
 	},
 });

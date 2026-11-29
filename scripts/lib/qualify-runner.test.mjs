@@ -8,8 +8,14 @@ const NODE = 'claw-fixture';
 const CLAW = { role: 'claw', maxConcurrent: 2 };
 
 /** A fleet of fakes: drains in memory, a settable clock, every remote call logged. */
-function rig({ drains = {}, quiet = true, runOnReply = null } = {}) {
+function rig({
+	drains = {},
+	quiet = true,
+	runOnReply = null,
+	hosting = { prod: false, why: 'no hosting.slice' },
+} = {}) {
 	const calls = [];
+	const observed = [];
 	let clock = 1_000_000;
 	const deps = {
 		readDrains: () => ({ ...drains }),
@@ -51,9 +57,16 @@ function rig({ drains = {}, quiet = true, runOnReply = null } = {}) {
 				},
 			};
 		},
+		// The node's own hosting.slice read; kept out of `calls` so the sequence
+		// assertions below read only what touched the node's service state.
+		observeHosting: async (n) => {
+			observed.push(n);
+			if (hosting instanceof Error) throw hosting;
+			return hosting;
+		},
 		now: () => clock,
 	};
-	return { deps, calls, drains, advance: (min) => (clock += min * 60_000) };
+	return { deps, calls, drains, observed, advance: (min) => (clock += min * 60_000) };
 }
 
 const T = (id, run, extra = {}) => ({
@@ -366,7 +379,7 @@ void test('--next: a node inside its 21 days is not due; none due is said', () =
 	};
 	assert.deepEqual(
 		nextNode({ manifest: FLEET_N, results, drains: {}, tests: RAMP, nowMs: NOW_N }),
-		{ node: null, why: 'no node is due', due: [] }
+		{ node: null, why: 'no node is due', due: [], skipped: [] }
 	);
 });
 
@@ -422,4 +435,123 @@ void test('a window of read-only tests drains nothing and still runs them', asyn
 		}
 	);
 	assert.equal(b.status, 'refused');
+});
+
+// ── prod work is never qualified (2026-11-29: claw-9, cardtable's tournament) ──
+
+const REBOOT = (ran) =>
+	T('reboot-requalify', async () => {
+		ran.push('reboot-requalify');
+		return { status: 'pass', reason: 'rebooted' };
+	});
+
+void test('a node the fleet data names as prod work is refused before anything drains', async () => {
+	const r = rig();
+	const ran = [];
+	const out = await go(r, [REBOOT(ran)], {
+		prod: 'claw-fixture hosts prod work (cardtable; shared); a qualification never drains or reboots a hosting node',
+	});
+	assert.equal(out.status, 'refused');
+	assert.match(out.reason, /hosts prod work \(cardtable/);
+	assert.deepEqual(r.calls, [], 'it drained or ran something anyway');
+	assert.deepEqual(ran, [], 'the reboot step ran');
+});
+
+void test("a live process under the node's hosting.slice refuses the window, dry run included", async () => {
+	for (const dryRun of [false, true]) {
+		const ran = [];
+		const r = rig({
+			hosting: {
+				prod: true,
+				why: 'claw-fixture runs prod work: 4 live process(es) under hosting.slice',
+			},
+		});
+		const out = await go(r, [REBOOT(ran)], { dryRun });
+		assert.equal(out.status, 'refused', `dryRun=${dryRun}`);
+		assert.match(out.reason, /never drains or reboots a hosting node/);
+		assert.deepEqual(r.observed, [NODE]);
+		assert.deepEqual(r.calls, []);
+		assert.deepEqual(ran, []);
+	}
+});
+
+void test('could not look at the hosting.slice refuses: null, a throw, or no dep wired', async () => {
+	const cases = [
+		{
+			hosting: { prod: null, why: 'could not look at claw-fixture: timed out' },
+			re: /timed out; refusing/,
+		},
+		{ hosting: new Error('ssh exploded'), re: /threw: ssh exploded/ },
+	];
+	for (const c of cases) {
+		const r = rig({ hosting: c.hosting });
+		const out = await go(r, [REBOOT([])]);
+		assert.equal(out.status, 'refused');
+		assert.match(out.reason, c.re);
+		assert.deepEqual(r.calls, []);
+	}
+	const r = rig();
+	delete r.deps.observeHosting;
+	const out = await go(r, [REBOOT([])]);
+	assert.equal(out.status, 'refused');
+	assert.match(out.reason, /no observeHosting dep is wired/);
+	assert.deepEqual(r.calls, []);
+});
+
+void test('a clear node is observed once and then drained as before', async () => {
+	const r = rig();
+	const out = await go(r, [T('a', async () => ({ status: 'pass', reason: 'x' }))]);
+	assert.equal(out.status, 'ran', out.reason);
+	assert.deepEqual(r.observed, [NODE]);
+	assert.equal(r.calls[0][0], 'drain');
+});
+
+void test('a read-only window on a prod node still runs: it loads and drains nothing', async () => {
+	const r = rig({ hosting: { prod: true, why: 'live tenant' } });
+	const out = await go(
+		r,
+		[T('disk-smr', async () => ({ status: 'pass', reason: 'cmr' }), { needsDrain: false })],
+		{ prod: 'claw-fixture hosts prod work (cardtable; shared)' }
+	);
+	assert.equal(out.status, 'ran', out.reason);
+	assert.deepEqual(r.observed, [], 'a read-only window has no reason to look');
+	assert.ok(!r.calls.some(([c]) => c === 'drain'));
+	assert.equal(
+		refusal({ node: NODE, machine: CLAW, drains: {}, drainsNode: false, prod: 'x' }),
+		null
+	);
+	assert.equal(
+		refusal({ node: NODE, machine: CLAW, drains: {}, drainsNode: true, prod: 'x' }),
+		'x'
+	);
+});
+
+void test('--next skips a node the fleet data names as prod work, and says so', () => {
+	const r = nextNode({
+		manifest: FLEET_N,
+		results: {},
+		drains: {},
+		tests: RAMP,
+		nowMs: NOW_N,
+		prod: { 'claw-a': 'claw-a hosts prod work (cardtable; shared)', 'claw-b': null },
+	});
+	assert.equal(r.node, 'claw-b');
+	assert.deepEqual(r.due, ['claw-b']);
+	assert.deepEqual(r.skipped, [
+		{ node: 'claw-a', why: 'claw-a hosts prod work (cardtable; shared)' },
+	]);
+	const all = nextNode({
+		manifest: FLEET_N,
+		results: {},
+		drains: {},
+		tests: RAMP,
+		nowMs: NOW_N,
+		prod: { 'claw-a': 'a', 'claw-b': 'b' },
+	});
+	assert.equal(all.node, null);
+	assert.equal(all.why, 'no node is due');
+	assert.deepEqual(
+		all.skipped.map((s) => s.node),
+		['claw-a', 'claw-b']
+	);
 });

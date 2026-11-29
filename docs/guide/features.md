@@ -79,7 +79,11 @@ should have, `fleet qualify` to run a one-node playlist of load tests
 judges each node against its own learned range, not one bar for every box.
 A bar the hardware cannot meet is recorded as that node's weak point. A
 reading outside the node's usual range is a drift finding, and the range
-re-learns at the new reading. The nightly health check judges each node's
+re-learns at the new reading. A node that carries prod work is never
+qualified: one with a tenant declared on it, a drain planned inside the
+window, or a live process under its `hosting.slice`. The nightly
+`qualify --next` skips it, and a run naming it is refused before anything
+is drained, so a qualification never loads or reboots a hosting node. The nightly health check judges each node's
 CPU temperature and clock under load the same way.
 
 `fleet qualify --disks` checks every disk other than the root disk for the

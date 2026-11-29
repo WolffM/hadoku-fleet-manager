@@ -16,6 +16,9 @@
  *
  * REFUSED, before anything is drained:
  *   - the backstop. "hokon remains the backstop" (operator, 2026-11-11).
+ *   - a node that carries PROD WORK, when the window drains (operator,
+ *     2026-11-29): a declared tenant, a drain planned inside the window, or a
+ *     live process under its hosting.slice. qualify-prod-guard.mjs says why.
  *   - a node someone else already holds. A qualification measures a node it
  *     emptied itself; a maintenance or reboot drain is a human's, not ours.
  *   - a second qualification anywhere in the fleet, when this window DRAINS.
@@ -40,11 +43,13 @@ const reasonOf = (e) => (e instanceof Error ? e.message : String(e));
 /**
  * Why `node` may not be qualified right now, or null. Pure.
  * `drainsNode` false (no test in the window needsDrain) skips the fleet-wide
- * one-at-a-time lock; the backstop and own-node refusals hold either way.
+ * one-at-a-time lock and the prod-work refusal; the backstop and own-node
+ * refusals hold either way. `prod` is `prodHoldOf`'s reason (or null).
  */
-export function refusal({ node, machine, drains, drainsNode = true }) {
+export function refusal({ node, machine, drains, drainsNode = true, prod = null }) {
 	if (machine?.role === 'backstop')
 		return `${node} is the backstop and is never qualified ("hokon remains the backstop", operator 2026-11-11)`;
+	if (drainsNode && prod) return prod;
 	const own = drains?.[node];
 	if (own)
 		return (
@@ -67,26 +72,36 @@ export function refusal({ node, machine, drains, drainsNode = true }) {
  *
  * A node is DUE when any playlist test has never passed on it or last passed
  * longer ago than that test's `ttlDays`. Never the backstop; never a node
- * someone holds (any drain); never anything while another qualification
- * runs. Among the due nodes the one whose LAST ATTEMPT is oldest goes first,
+ * someone holds (any drain); never a node `prod` names (prod work, from the
+ * fleet's own data: qualify-prod-guard.mjs `prodHoldOf`); never anything while
+ * another qualification runs. Among the due nodes the one whose LAST ATTEMPT is oldest goes first,
  * a never-attempted node before any attempted one, so a node that was too
  * busy to open its window last night waits behind the rest instead of
  * taking every night.
  *
+ * `due` is every due node in that order, so a caller that refuses the first on
+ * what the node itself shows (its hosting.slice) can take the next.
+ *
  * @param {{ manifest: object, results: Record<string, any>, drains: Record<string, any>,
- *   tests: {id: string, ttlDays: number}[], nowMs: number }} a
- * @returns {{ node: string|null, why: string, due: string[] }}
+ *   tests: {id: string, ttlDays: number}[], nowMs: number,
+ *   prod?: Record<string, string | null> }} a
+ * @returns {{ node: string|null, why: string, due: string[], skipped: {node: string, why: string}[] }}
  */
-export function nextNode({ manifest, results, drains, tests, nowMs }) {
+export function nextNode({ manifest, results, drains, tests, nowMs, prod = {} }) {
 	const machines = Object.entries(manifest?.machines ?? {});
 	const busy = Object.entries(drains ?? {}).find(
 		([, row]) =>
 			typeof row?.reason === 'string' && row.reason.startsWith(QUALIFY_DRAIN_REASON_PREFIX)
 	);
-	if (busy) return { node: null, why: `${busy[0]} is being qualified now`, due: [] };
+	if (busy) return { node: null, why: `${busy[0]} is being qualified now`, due: [], skipped: [] };
 	const due = [];
+	const skipped = [];
 	for (const [name, m] of machines) {
 		if (m?.role === 'backstop' || drains?.[name]) continue;
+		if (prod?.[name]) {
+			skipped.push({ node: name, why: prod[name] });
+			continue;
+		}
 		let lastAttempt = null;
 		let isDue = false;
 		for (const t of tests) {
@@ -98,7 +113,7 @@ export function nextNode({ manifest, results, drains, tests, nowMs }) {
 		}
 		if (isDue) due.push({ name, lastAttempt });
 	}
-	if (!due.length) return { node: null, why: 'no node is due', due: [] };
+	if (!due.length) return { node: null, why: 'no node is due', due: [], skipped };
 	due.sort((a, b) => (a.lastAttempt ?? -1) - (b.lastAttempt ?? -1) || a.name.localeCompare(b.name));
 	const pick = due[0];
 	return {
@@ -108,6 +123,7 @@ export function nextNode({ manifest, results, drains, tests, nowMs }) {
 				? 'never attempted'
 				: `last attempted ${new Date(pick.lastAttempt).toISOString()}`,
 		due: due.map((d) => d.name),
+		skipped,
 	};
 }
 
@@ -121,10 +137,13 @@ export function nextNode({ manifest, results, drains, tests, nowMs }) {
  * @param {object[]} a.tests the playlist (qualify-playlist.mjs QUALIFY_TESTS, or a test's own)
  * @param {number} a.windowMinutes
  * @param {boolean} [a.dryRun] report what would run; drain nothing, run nothing
+ * @param {string|null} [a.prod] `prodHoldOf`'s reason from the fleet's own data
  * @param {(m: string) => void} a.log
  * @param {{ held?: string|null }} [a.state] `held` names the node while drained, for a signal handler
  * @param {object} a.deps
  *   readDrains() → node → row; isDrained/drain/undrain/waitQuiet (underIdleHold's);
+ *   observeHosting(node) → {prod: boolean|null, why} (qualify-prod-guard.mjs, read
+ *   from the node; REQUIRED for a window that drains, and null refuses);
  *   runOn(node, script, {as, timeoutMs}) → {ok, stdout, stderr} (a test reaches it only as ctx.exec); proveJob(args) → doc|null with why;
  *   now() → ms
  * @returns {Promise<{ status: 'ran'|'refused'|'could-not-look'|'dry-run', reason: string|null,
@@ -144,13 +163,32 @@ export async function runQualification(a) {
 		const reason = `could not read the drain state: ${reasonOf(e)}`;
 		return { status: 'could-not-look', reason, results: notRun(reason) };
 	}
-	const refused = refusal({
-		node,
-		machine,
-		drains,
-		drainsNode: tests.some((t) => t?.needsDrain !== false),
-	});
+	const drainsNode = tests.some((t) => t?.needsDrain !== false);
+	const refused = refusal({ node, machine, drains, drainsNode, prod: a.prod ?? null });
 	if (refused) return { status: 'refused', reason: refused, results: [] };
+	// THE NODE ITSELF, before anything drains (a dry run reads it too, so it
+	// says what a real run would do). "Could not look" refuses.
+	if (drainsNode) {
+		let seen;
+		try {
+			seen = deps.observeHosting
+				? await deps.observeHosting(node)
+				: {
+						prod: null,
+						why: 'no observeHosting dep is wired, so the hosting.slice was never read',
+					};
+		} catch (e) {
+			seen = { prod: null, why: `the hosting.slice read threw: ${reasonOf(e)}` };
+		}
+		if (seen?.prod !== false)
+			return {
+				status: 'refused',
+				reason: seen?.prod
+					? `${seen.why}; a qualification never drains or reboots a hosting node`
+					: `${seen?.why ?? 'the hosting.slice read returned nothing'}; refusing rather than drain a node that may carry prod work`,
+				results: [],
+			};
+	}
 
 	const invalid = tests
 		.map((t) => [t?.id ?? '(no id)', validateTest(t)])

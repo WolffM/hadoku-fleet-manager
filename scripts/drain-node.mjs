@@ -52,6 +52,7 @@
  *   fleet drain claw-8 --at 2026-10-30T18:00Z --for 2h --reason "reseat RAM"
  *   fleet drain --status
  *   fleet drain claw-3 --undo
+ *   fleet drain claw-3 --undo --keep-planned   (what an automated hold lifts with)
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -395,8 +396,33 @@ if (!node) {
 }
 
 if (parsed.has('--undo')) {
-	const plannedHere = doc.planned.filter((p) => p.node === node);
 	const current = doc.nodes[node];
+	// --keep-planned: lift the drain in force and nothing else. An automated
+	// hold (qualify, bootcamp, refresh) lifts what it set; a lease somebody
+	// planned for later is not its to cancel. Until 2026-11-29 every such hold
+	// lifted with a bare --undo, so a qualify window on claw-9 would have erased
+	// the tournament lease planned inside it when it ended.
+	if (parsed.has('--keep-planned')) {
+		if (!current) {
+			console.log(`${node} has no drain in force; its planned drains stay.`);
+			process.exit(0);
+		}
+		if (current.kind === 'hosting') {
+			console.error(
+				`drain: ${node} is a hosting node. End it with \`fleet hosting ${node} --end --in 30m\`.`
+			);
+			process.exit(1);
+		}
+		const kept = { ...doc.nodes };
+		delete kept[node];
+		write({ nodes: kept, planned: doc.planned });
+		const left = doc.planned.filter((p) => p.node === node).length;
+		console.log(
+			`${G}✓ lifted ${node}'s ${current.kind ?? 'maintenance'} drain${left ? `; ${left} planned drain(s) kept` : ''}.${N}`
+		);
+		process.exit(0);
+	}
+	const plannedHere = doc.planned.filter((p) => p.node === node);
 	if (current?.kind === 'hosting') {
 		// A hosting record carries a promise to a tenant and units on the node;
 		// lifting it here would put CI back beside a live tenant with no notice.

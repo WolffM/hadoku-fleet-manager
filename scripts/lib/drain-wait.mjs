@@ -147,9 +147,14 @@ export function drain(node, { kind, reason }) {
 	return r;
 }
 
-/** `fleet drain <node> --undo`. */
+/**
+ * `fleet drain <node> --undo --keep-planned`: lift the hold in force, never a
+ * drain someone planned. Every caller (qualify, bootcamp, refresh, storage)
+ * lifts a hold it set itself; a bare `--undo` also cancelled the node's
+ * planned leases (2026-11-29, claw-9's tournament lease).
+ */
 export function undrain(node) {
-	return drainCli([node, '--undo']);
+	return drainCli([node, '--undo', '--keep-planned']);
 }
 
 /**

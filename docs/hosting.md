@@ -23,8 +23,13 @@ The first tenant is hadoku-cardtable, which hosts Forge matches. Its request is
 ```sh
 fleet drain claw-8 --kind lease --for 48h --reason "cardtable stress lease"
 fleet drain claw-3 --kind lease --for 20m --reason "cardtable calibration"
-fleet drain claw-3 --undo                     # end it early
+fleet drain claw-3 --undo                     # end it early (cancels planned drains too)
+fleet drain claw-3 --undo --keep-planned      # lift only the drain in force
 ```
+
+A bare `--undo` also cancels every drain planned for the node. An automated
+hold (qualify, bootcamp, the refresh cycle) lifts what it set with
+`--keep-planned`, so a lease someone planned for later survives it.
 
 A lease is a drain that **ends by the clock**. Every reader treats a record past
 its `until` as absent, through one function (`effectiveDrains`), so the

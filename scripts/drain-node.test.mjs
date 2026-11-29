@@ -170,3 +170,67 @@ test('on a whole-box host the notice goes over the hosting record, and --undo ca
 	assert.equal(rebootNotice(undo.doc, 'claw-6'), undefined);
 	assert.equal(undo.doc.nodes['claw-6'].kind, 'hosting', "the tenant's record survives");
 });
+
+// 2026-11-29: a qualify window on claw-9 lifted its hold with a bare --undo,
+// which also cancels the node's PLANNED drains; the tournament lease planned
+// inside that window would have gone with it. An automated hold lifts with
+// --keep-planned (drain-wait.mjs `undrain`).
+const LEASE = {
+	node: 'claw-6',
+	from: new Date(Date.now() + 3 * 3600_000).toISOString(),
+	until: new Date(Date.now() + 24 * 3600_000).toISOString(),
+	since: new Date().toISOString(),
+	kind: 'lease',
+	reason: 'tournament hold',
+	by: 'fixture',
+};
+const TRAINING = {
+	since: new Date().toISOString(),
+	kind: 'training',
+	reason: 'fleet qualify: busy-counters (returns when the window ends)',
+	by: 'fixture',
+};
+
+test('--undo --keep-planned lifts the drain in force and keeps every planned drain', () => {
+	const r = runIn(
+		{ doc: { nodes: { 'claw-6': TRAINING }, planned: [LEASE] } },
+		'claw-6',
+		'--undo',
+		'--keep-planned'
+	);
+	assert.equal(r.status, 0, r.out);
+	assert.equal(r.doc.nodes['claw-6'], undefined, 'the training hold is lifted');
+	assert.deepEqual(r.doc.planned, [LEASE], 'the planned lease is untouched');
+	assert.match(r.out, /1 planned drain\(s\) kept/);
+});
+
+test('a bare --undo still cancels the planned drains (the human form is unchanged)', () => {
+	const r = runIn({ doc: { nodes: { 'claw-6': TRAINING }, planned: [LEASE] } }, 'claw-6', '--undo');
+	assert.equal(r.status, 0, r.out);
+	assert.equal(r.doc.nodes['claw-6'], undefined);
+	assert.deepEqual(r.doc.planned, []);
+});
+
+test('--undo --keep-planned on a node with only a planned drain changes nothing', () => {
+	const r = runIn({ doc: { nodes: {}, planned: [LEASE] } }, 'claw-6', '--undo', '--keep-planned');
+	assert.equal(r.status, 0, r.out);
+	assert.deepEqual(r.doc.planned, [LEASE]);
+	assert.match(r.out, /no drain in force; its planned drains stay/);
+});
+
+test('--undo --keep-planned refuses to lift a whole-box hosting record', () => {
+	const hosting = {
+		kind: 'hosting',
+		reason: 'cardtable forge',
+		since: new Date().toISOString(),
+		hosting: { tenant: 'cardtable', memoryMb: 4096, cores: 2, port: 25565 },
+	};
+	const r = runIn(
+		{ doc: { nodes: { 'claw-6': hosting }, planned: [] } },
+		'claw-6',
+		'--undo',
+		'--keep-planned'
+	);
+	assert.equal(r.status, 1, r.out);
+	assert.equal(r.doc.nodes['claw-6'].kind, 'hosting');
+});

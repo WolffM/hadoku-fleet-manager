@@ -156,18 +156,34 @@ void test('stopSamplerScript refuses a directory it did not make', () => {
 
 // ── the CLI's refusals (no ssh, no drain) ──────────────────────────────────
 
-function cli(args, machines) {
+/**
+ * `hosting` is what the stand-in `ssh` on PATH prints for the node's
+ * hosting.slice read (qualify-prod-guard.mjs), the one remote call a dry run
+ * makes; every ssh it receives is logged to `ssh`, so a test can assert that
+ * nothing else reached the node.
+ */
+function cli(args, machines, { hosting = 'HOSTING-SLICE absent\nHOSTING-END', hostingDoc } = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'qualify-cli-'));
 	const manifests = join(root, 'manifests');
 	const state = join(root, 'state');
+	const bin = join(root, 'bin');
 	mkdirSync(manifests);
 	mkdirSync(state);
+	mkdirSync(bin);
 	writeFileSync(join(manifests, 'fleet-runner-manifest.json'), JSON.stringify({ machines }));
 	writeFileSync(join(state, 'fleet-drain.json'), JSON.stringify({ nodes: {} }));
+	if (hostingDoc) writeFileSync(join(state, 'fleet-hosting.json'), JSON.stringify(hostingDoc));
+	writeFileSync(join(root, 'hosting.out'), `${hosting}\n`);
+	writeFileSync(
+		join(bin, 'ssh'),
+		`#!/bin/sh\nscript=$(cat)\nprintf '%s\\n' "$script" | head -1 >> ${JSON.stringify(join(root, 'ssh.log'))}\ncat ${JSON.stringify(join(root, 'hosting.out'))}\n`,
+		{ mode: 0o755 }
+	);
 	try {
 		const r = spawnSync(process.execPath, [CLI, ...args], {
 			env: {
 				...process.env,
+				PATH: `${bin}:${process.env.PATH}`,
 				FLEET_MANIFEST_DIR: manifests,
 				HADOKU_STATE_DIR: state,
 				HADOKU_SITE_ROOT: root,
@@ -175,11 +191,13 @@ function cli(args, machines) {
 			encoding: 'utf8',
 			timeout: 60_000,
 		});
+		const sshLog = join(root, 'ssh.log');
 		return {
 			code: r.status,
 			doc: r.stdout ? JSON.parse(r.stdout) : null,
 			err: r.stderr,
 			drain: readFileSync(join(state, 'fleet-drain.json'), 'utf8'),
+			ssh: existsSync(sshLog) ? readFileSync(sshLog, 'utf8').trim().split('\n') : [],
 		};
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -216,6 +234,70 @@ void test('--dry-run lists the real playlist with budgets, exit 0, and drains no
 	for (const x of r.doc.results)
 		assert.match(x.reason, /^dry run: would run as (ci|admin), up to \d+ min$/);
 	assert.deepEqual(JSON.parse(r.drain), { nodes: {} });
+	assert.deepEqual(
+		r.ssh,
+		['d=/sys/fs/cgroup/hosting.slice'],
+		'a dry run reads only the hosting.slice'
+	);
+});
+
+void test('a node with live processes under hosting.slice is refused, exit 2, nothing drained (claw-9, 2026-11-29)', () => {
+	for (const extra of [['--dry-run'], []]) {
+		const r = cli(
+			['--machine', 'claw-fixture', ...extra, '--json'],
+			{ 'claw-fixture': { role: 'claw' } },
+			{
+				hosting: [
+					'HOSTING-SLICE present',
+					'UNREADABLE-DIRS 0',
+					'LIVE hosting-cardtable.slice/cardtable-agent.service/agent/cgroup.procs 1',
+					'HOSTING-END',
+				].join('\n'),
+			}
+		);
+		assert.equal(r.code, 2, r.err);
+		assert.equal(r.doc.status, 'refused');
+		assert.match(
+			r.doc.reason,
+			/runs prod work: 1 live process\(es\) under hosting\.slice \(hosting-cardtable\.slice\)/
+		);
+		assert.deepEqual(JSON.parse(r.drain), { nodes: {} });
+		assert.deepEqual(
+			r.ssh,
+			['d=/sys/fs/cgroup/hosting.slice'],
+			'it reached the node for more than the read'
+		);
+	}
+});
+
+void test('a node the hosting record names is refused without reaching it', () => {
+	// The record alone refuses: the live read is the second answer, not the only one.
+	const r = cli(
+		['--machine', 'claw-fixture', '--json'],
+		{ 'claw-fixture': { role: 'claw' } },
+		{
+			hostingDoc: {
+				nodes: {
+					'claw-fixture': [
+						{
+							since: new Date().toISOString(),
+							reason: 'fixture tenant',
+							by: 'fixture',
+							tenant: 'cardtable',
+							memoryMb: 4096,
+							cores: 4,
+							port: 7621,
+						},
+					],
+				},
+			},
+		}
+	);
+	assert.equal(r.code, 2, r.err);
+	assert.equal(r.doc.status, 'refused');
+	assert.match(r.doc.reason, /claw-fixture hosts prod work \(cardtable; shared\)/);
+	assert.deepEqual(JSON.parse(r.drain), { nodes: {} });
+	assert.deepEqual(r.ssh, [], 'it reached the node');
 });
 
 void test('a node with NO live job still reports every field: pgrep -c prints 0 AND exits 1', async () => {
