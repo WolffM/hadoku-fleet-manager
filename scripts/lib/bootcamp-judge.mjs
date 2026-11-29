@@ -77,6 +77,9 @@ export async function runPass3(ctx) {
 			/** idle-only ids judged on a quiet node this run, for the record. */
 			const judgedIdle = {};
 			const heldOut = idleHolds[name]?.status === 'inconclusive' ? idleHolds[name].reason : null;
+			// A node skipped for prod work is not "too busy to measure": no retry,
+			// so no streak, and the report says it as a warning (2026-11-29).
+			const prodSkip = idleHolds[name]?.prodSkip === true;
 			for (const [id, v] of Object.entries(caps)) {
 				const verdict = judgeMeasurement(capability(id), v.ok, v.detail ?? '', load[id]);
 				barReason[id] = verdict.reason;
@@ -88,7 +91,11 @@ export async function runPass3(ctx) {
 						// A measurement the node was too busy to take quietly. Retried
 						// nightly, so one miss is a warning and a streak is the finding
 						// (fleet-manager#109, lib/bootcamp-schedule.mjs).
-						...(measuredIdleOnly(capability(id)) ? { retry: true } : {}),
+						...(prodSkip
+							? { prodSkip: true }
+							: measuredIdleOnly(capability(id))
+								? { retry: true }
+								: {}),
 					});
 					if (prevEarned.has(id)) proven.add(id);
 					continue;

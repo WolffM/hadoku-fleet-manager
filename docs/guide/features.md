@@ -83,7 +83,10 @@ re-learns at the new reading. A node that carries prod work is never
 qualified: one with a tenant declared on it, a drain planned inside the
 window, or a live process under its `hosting.slice`. The nightly
 `qualify --next` skips it, and a run naming it is refused before anything
-is drained, so a qualification never loads or reboots a hosting node. The nightly health check judges each node's
+is drained, so a qualification never loads or reboots a hosting node.
+Bootcamp's nightly idle re-measure asks the same question, and also skips
+a leased node. The previous record stands, and the skip is reported as a
+warning, never a finding. The nightly health check judges each node's
 CPU temperature and clock under load the same way.
 
 `fleet qualify --disks` checks every disk other than the root disk for the

@@ -68,6 +68,8 @@ function idleFixture({
 	labels = [],
 	extraClaw = false,
 	shimPre = () => [],
+	// What every node's hosting.slice read answers (qualify-prod-guard.mjs).
+	hosting = 'HOSTING-SLICE absent\nHOSTING-END\n',
 } = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'fleet-bootcamp-idle-'));
 	const manifestDir = join(root, 'manifests');
@@ -116,8 +118,10 @@ function idleFixture({
 		busy: join(root, 'busy.txt'),
 		calls: join(root, 'calls.log'),
 		drainAtMeasure: join(root, 'drain-at-measure.json'),
+		hosting: join(root, 'hosting.txt'),
 	};
 	writeFileSync(files.all, all);
+	writeFileSync(files.hosting, hosting);
 	writeFileSync(files.presence, PRESENCE_ANSWER);
 	writeFileSync(files.measured, measured);
 	writeFileSync(files.busy, `${busy}\n`);
@@ -133,6 +137,9 @@ function idleFixture({
 			`case "$*" in *pgrep*) [ -n "$BUSY_NOW" ] && echo "$BUSY_NOW" || cat ${q(files.busy)}; exit 0 ;; esac`,
 			'script="$(cat)"',
 			'case "$script" in',
+			'  "d=/sys/fs/cgroup/hosting.slice"*)',
+			`    echo HOSTING >>${q(files.calls)}`,
+			`    exec cat ${q(files.hosting)} ;;`,
 			JDK_PRESENT_CASE,
 			DOCKER_PRESENT_CASE,
 			BACKSTOP_TOOLS_PRESENT_CASE,
@@ -211,7 +218,8 @@ test('busy in the first pass: --write DRAINS, waits out, re-measures idle, UNDRA
 		const doc = JSON.parse(r.out);
 		assert.deepEqual(
 			f.calls().filter((c) => c !== 'BUSY'),
-			['PROBE', 'MEASURED']
+			// The hosting.slice read comes before the hold (qualify-prod-guard.mjs).
+			['PROBE', 'HOSTING', 'MEASURED']
 		);
 		// THE HOLD WAS REAL: the measurement ran under bootcamp's own drain row…
 		const atMeasure = f.drainAtMeasure();
@@ -468,7 +476,8 @@ test('the backstop is drained for its idle measurement like a claw', () => {
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
 		assert.deepEqual(
 			f.calls().filter((c) => c !== 'BUSY'),
-			['PROBE', 'MEASURED']
+			// The hosting.slice read comes before the hold (qualify-prod-guard.mjs).
+			['PROBE', 'HOSTING', 'MEASURED']
 		);
 		assert.equal(f.drainAtMeasure()?.[BACKSTOP]?.kind, 'training');
 		assert.deepEqual(f.drains(), {}, 'bootcamp left its drain behind');
@@ -577,7 +586,8 @@ test('on its weekday the benchmark runs, drains when busy, and judges as before'
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
 		assert.deepEqual(
 			f.calls().filter((c) => c !== 'BUSY'),
-			['PROBE', 'MEASURED']
+			// The hosting.slice read comes before the hold (qualify-prod-guard.mjs).
+			['PROBE', 'HOSTING', 'MEASURED']
 		);
 		assert.deepEqual(JSON.parse(r.out).report[CLAW].deferred, []);
 	} finally {
@@ -725,6 +735,37 @@ test('a ledger that cannot count a streak pages the first miss, as before', () =
 		const doc = JSON.parse(r.out);
 		assert.equal(doc.findings[0].kind, 'inconclusive');
 		assert.match(doc.benchmarkLedgerError, /torn|JSON/);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
+
+test('a node with a live tenant under hosting.slice is NOT held: no drain, no measurement, a warning (2026-11-29)', () => {
+	const f = idleFixture({
+		prevEarned: { [CLAW]: ['cargo-bevy', 'ffmpeg'] },
+		hosting: [
+			'HOSTING-SLICE present',
+			'UNREADABLE-DIRS 0',
+			'LIVE hosting-cardtable.slice/cardtable-agent.service/agent/cgroup.procs 1',
+			'HOSTING-END',
+			'',
+		].join('\n'),
+	});
+	try {
+		const r = run(writeArgs, f.env);
+		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
+		const doc = JSON.parse(r.out);
+		assert.ok(!f.calls().includes('MEASURED'), `it measured anyway: ${f.calls()}`);
+		assert.equal(f.drainAtMeasure(), null, 'it measured under a drain');
+		assert.deepEqual(f.drains(), {}, 'it drained the prod node');
+		assert.equal(doc.report[CLAW].idleHold.prodSkip, true);
+		assert.match(doc.report[CLAW].idleHold.reason, /runs prod work: 1 live process/);
+		assert.deepEqual(doc.findings, [], 'a prod skip paged');
+		assert.ok(
+			doc.warnings.some((w) => /cargo-bevy: .*prod work/.test(w.reason)),
+			JSON.stringify(doc.warnings)
+		);
+		assert.ok(f.record().earned.includes('cargo-bevy'), 'the previous earn did not stand');
 	} finally {
 		rmSync(f.root, { recursive: true, force: true });
 	}

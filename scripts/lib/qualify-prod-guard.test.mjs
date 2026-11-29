@@ -15,6 +15,7 @@ import {
 	judgeHostingProbe,
 	parseHostingProbe,
 	prodHoldOf,
+	prodWorkReason,
 } from './qualify-prod-guard.mjs';
 import { tempDir, cleanupTempDirs } from './test-tmpdir.mjs';
 
@@ -178,5 +179,64 @@ test('prodHoldOf: an unparseable `from` counts as inside the window (fail safe)'
 			nowMs: NOW,
 			windowMs: HOLD,
 		})
+	);
+});
+
+test('prodWorkReason: a lease in force, then the data, then the node; only a clear read is null', async () => {
+	const base = {
+		node: 'claw-9',
+		drains: {},
+		hostings: [],
+		planned: [],
+		nowMs: NOW,
+		windowMs: HOLD,
+	};
+	const clear = async () => ({ prod: false, why: 'no hosting.slice' });
+	assert.match(
+		await prodWorkReason({
+			...base,
+			drains: { 'claw-9': { kind: 'lease', reason: 'tournament' } },
+			observe: clear,
+		}),
+		/leased \(tournament\)/
+	);
+	assert.match(
+		await prodWorkReason({
+			...base,
+			hostings: [{ tenant: 'cardtable', mode: 'shared' }],
+			observe: clear,
+		}),
+		/hosts prod work \(cardtable/
+	);
+	assert.match(
+		await prodWorkReason({ ...base, planned: [lease(at(30))], observe: clear }),
+		/planned lease drain/
+	);
+	assert.match(
+		await prodWorkReason({ ...base, observe: async () => ({ prod: true, why: 'live tenant' }) }),
+		/live tenant/
+	);
+	assert.match(
+		await prodWorkReason({ ...base, observe: async () => ({ prod: null, why: 'ssh timed out' }) }),
+		/ssh timed out/
+	);
+	assert.match(
+		await prodWorkReason({
+			...base,
+			observe: async () => {
+				throw new Error('boom');
+			},
+		}),
+		/threw: boom/
+	);
+	assert.equal(await prodWorkReason({ ...base, observe: clear }), null);
+	// A maintenance drain is not a lease: the node itself still decides.
+	assert.equal(
+		await prodWorkReason({
+			...base,
+			drains: { 'claw-9': { kind: 'maintenance' } },
+			observe: clear,
+		}),
+		null
 	);
 });

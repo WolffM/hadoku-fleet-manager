@@ -13,6 +13,8 @@ import { INCONCLUSIVE_PAGE_AFTER } from './bootcamp-schedule.mjs';
  * threshold. A ledger that could not count (`streaks` null) pages, as before.
  */
 function graceFor(ctx, name, i) {
+	// Skipped for prod work (bootcamp-idle): policy, not a busy node. Never pages.
+	if (i.prodSkip) return { prodSkip: true };
 	const streak = i.retry ? ctx.inconclusiveStreaks?.[name]?.[i.id] : null;
 	return streak && streak.nights < INCONCLUSIVE_PAGE_AFTER ? streak : null;
 }
@@ -108,7 +110,11 @@ export function printReport(ctx) {
 			// LOUD, and never a verdict: the record on disk stands for this capability.
 			const kept = `previous record kept (${i.kept})`;
 			const grace = WRITE ? graceFor(ctx, name, i) : null;
-			if (grace) {
+			if (grace?.prodSkip) {
+				const why = `${i.id}: ${i.reason}; ${kept}`;
+				ctx.warn(name, 'inconclusive', why);
+				log(`   NOT RE-MEASURED (prod work): ${why}`);
+			} else if (grace) {
 				const why = `${i.id}: ${i.reason}; ${kept}; night ${grace.nights} of ${INCONCLUSIVE_PAGE_AFTER} before it is a finding, retried tomorrow`;
 				ctx.warn(name, 'inconclusive', why);
 				log(`   INCONCLUSIVE (warning): ${why}`);

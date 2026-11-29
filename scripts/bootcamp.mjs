@@ -161,7 +161,13 @@ import { probeableIds } from '../dist/lib/capability-labels.js';
 import { WORKLOAD_PROOF_DUE_DAYS } from '../dist/lib/workload-gate.js';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { readProofs } from './lib/job-proof-record.mjs';
-import { deferralFor, deferralNote, readDrains } from './lib/expected-down.mjs';
+import { deferralFor, deferralNote, readDrainDoc, readDrains } from './lib/expected-down.mjs';
+import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
+import {
+	HOSTING_PROBE_SCRIPT,
+	judgeHostingProbe,
+	prodWorkReason,
+} from './lib/qualify-prod-guard.mjs';
 import { dataEndpointUrl, probeScript, serviceStateRoot, unprobed } from './lib/probe-script.mjs';
 import { createEmitter, keepStdoutWhole } from './lib/emit.mjs';
 import {
@@ -525,6 +531,30 @@ const ctx = {
 	seedResultsByNode,
 	probed,
 	idleHolds,
+	/**
+	 * Why PASS 2 may not hold `n` (prod work or a lease), or null: the one
+	 * predicate qualify uses (qualify-prod-guard.mjs), over the hold's longest
+	 * wait plus an hour of measuring.
+	 */
+	prodWorkOn: (n) => {
+		const doc = readDrainDoc();
+		const now = Date.now();
+		return prodWorkReason({
+			node: n,
+			drains: readDrains(now),
+			hostings: hostingsOn(n, doc, readHostingDoc(stateDir()), now),
+			planned: doc.planned,
+			nowMs: now,
+			windowMs: IDLE_TIMING.timeoutMs + 60 * 60_000,
+			observe: async (node) =>
+				judgeHostingProbe(
+					node,
+					await runOn(node, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch(
+						(e) => ({ ok: false, stderr: e instanceof Error ? e.message : String(e) })
+					)
+				),
+		});
+	},
 	benchPlans,
 	proofLedger,
 	seedDeps,

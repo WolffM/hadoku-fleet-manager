@@ -45,6 +45,7 @@ export const IDLE_HOLD_CONCURRENCY = 2;
 export async function runIdlePass2(ctx) {
 	if (!ctx.WRITE) return;
 	const { nodes, probed, IDLE_ONLY, IDLE_TIMING, idleHolds, log, probe } = ctx;
+	const { prodWorkOn } = ctx;
 	const holds = [];
 	const live = createLiveDeps();
 	const deps = {
@@ -75,6 +76,24 @@ export async function runIdlePass2(ctx) {
 		if (busyIds.length) pending.push({ name, got, busyIds });
 	}
 	const holdOne = async ({ name, got, busyIds }) => {
+		// PROD WORK IS NEVER MEASURED ON (cardtable, 2026-11-29): a tenant on the
+		// node, a lease in force or planned inside the hold, or a live process
+		// under its hosting.slice. Measuring "under someone else's drain" ran the
+		// benchmark on a leased prod host. Said, kept, never a finding
+		// (bootcamp-judge `prodSkip`); could-not-look skips too.
+		const prod = prodWorkOn ? await prodWorkOn(name) : 'no prod-work check is wired';
+		if (prod) {
+			log(
+				`── ${name}  ${busyIds.join(', ')} measured beside a live job — NOT re-measured: ${prod}`
+			);
+			idleHolds[name] = {
+				status: 'inconclusive',
+				reason: `not re-measured idle: ${prod}`,
+				prodSkip: true,
+				capabilities: busyIds,
+			};
+			return;
+		}
 		const hold = { held: null };
 		holds.push(hold);
 		log(

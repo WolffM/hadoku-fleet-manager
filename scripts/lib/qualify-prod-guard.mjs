@@ -122,7 +122,7 @@ export function judgeHostingProbe(node, res) {
 export function prodHoldOf({ node, hostings, planned, nowMs, windowMs }) {
 	if (hostings?.length) {
 		const tenants = [...new Set(hostings.map((h) => h.tenant))].join(', ');
-		return `${node} hosts prod work (${tenants}; ${hostings[0].mode}); a qualification never drains or reboots a hosting node`;
+		return `${node} hosts prod work (${tenants}; ${hostings[0].mode}); it is never drained, loaded or rebooted to measure it`;
 	}
 	const ends = nowMs + windowMs;
 	for (const p of planned ?? []) {
@@ -138,4 +138,45 @@ export function prodHoldOf({ node, hostings, planned, nowMs, windowMs }) {
 		);
 	}
 	return null;
+}
+
+/**
+ * THE ONE PREDICATE, for every reader that would load a node it borrowed
+ * (`fleet qualify`, bootcamp's idle re-measure): why `node` carries prod work
+ * through the next `windowMs`, or null when it is clear. A lease in force,
+ * then the fleet's data ({@link prodHoldOf}), then the node itself
+ * (`observe` → {@link judgeHostingProbe}'s `{prod, why}`); could-not-look is a
+ * reason, never clear.
+ *
+ * @param {{ node: string, drains: Record<string, {kind?: string, reason?: string}>,
+ *   hostings: {tenant: string, mode: string}[], planned: object[], nowMs: number,
+ *   windowMs: number, observe: (node: string) => Promise<{prod: boolean|null, why: string}> }} a
+ * @returns {Promise<string|null>}
+ */
+export async function prodWorkReason({
+	node,
+	drains,
+	hostings,
+	planned,
+	nowMs,
+	windowMs,
+	observe,
+}) {
+	const held = drains?.[node];
+	if (held?.kind === 'lease')
+		return `${node} is leased (${held.reason ?? 'no reason given'}); a borrowed node is never loaded`;
+	const data = prodHoldOf({ node, hostings, planned, nowMs, windowMs });
+	if (data) return data;
+	let seen;
+	try {
+		seen = await observe(node);
+	} catch (e) {
+		seen = {
+			prod: null,
+			why: `the hosting.slice read threw: ${e instanceof Error ? e.message : String(e)}`,
+		};
+	}
+	return seen?.prod === false
+		? null
+		: (seen?.why ?? `${node}'s hosting.slice read returned nothing`);
 }
