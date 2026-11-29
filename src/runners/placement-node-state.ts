@@ -8,6 +8,7 @@
  * Every name here is re-exported from `placement.ts` so its existing
  * importers compile unchanged.
  */
+import type { RepoFloor } from '../lib/job-reserve.js';
 import type { AdmissionInput } from './ephemeral-admission.js';
 import type { SpeedModel } from './speed-tier.js';
 import type { HeavyModel } from './heavy-model.js';
@@ -109,7 +110,7 @@ export interface NodeState extends AdmissionInput {
 	 * supplies `repo` to `choosePlacement` either: both fall straight through to
 	 * the plain `requiredMb`/`requiredIsLowerBound` already on `m`.
 	 */
-	requiredMbByRepo?: ReadonlyMap<string, { mb: number; lowerBound: boolean }>;
+	requiredMbByRepo?: ReadonlyMap<string, RepoFloor>;
 
 	/**
 	 * The fleet's speed model (#83), shared by reference across every

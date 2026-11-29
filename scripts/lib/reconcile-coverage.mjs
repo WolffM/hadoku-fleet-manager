@@ -150,7 +150,10 @@ export function buildCoverageDoc(ctx) {
 			'is the fleet figure). `lowerBound: true` (additive; absent means false) means at ' +
 			'least one contributing run was itself capped — OOM-killed, or pinned at a node ' +
 			'ceiling — so `mb` is a FLOOR raised to the highest cap seen, never an exact ' +
-			'measurement; admission must not treat it as a number the job will stay under (#76).',
+			'measurement; admission must not treat it as a number the job will stay under (#76). ' +
+			'Beside it, `jobFloorsMb` names each capped job (by GITHUB_JOB) and its own floor, and ' +
+			'`unclippedJobs` the jobs never capped: placement holds a job to its own floor, none ' +
+			"for an uncapped job, and the repo's `mb` for a job name it has not seen (fleet-manager#187).",
 		repos: repoList,
 		...(facets ? { facets } : {}),
 	};

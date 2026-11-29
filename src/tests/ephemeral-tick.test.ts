@@ -443,6 +443,29 @@ test('dispatchEphemeral: a LOWER-BOUND repo reserve DOES enter requiredMbByRepo,
 	assert.deepEqual(entry, { mb: 6313, lowerBound: true });
 });
 
+test('#187: dispatchEphemeral carries a repo floor’s per-job split to placement', async () => {
+	const r = nodeRig(
+		{ labels: ['hadoku-builder'], maxConcurrent: 3, minFreeMb: 2048, jobP95Mb: 2970 },
+		['WolffM/hadoku-bomberman']
+	);
+	const split = { jobFloorsMb: { 'game-check': 13596 }, unclippedJobs: ['update'] };
+	await dispatchEphemeral(
+		r.input as never,
+		'tok',
+		GH,
+		r.sh as never,
+		r.run as never,
+		new Map([
+			[
+				'WolffM/hadoku-bomberman',
+				{ mb: 13596, basis: 'measured', runs: 1252, lowerBound: true, ...split },
+			],
+		])
+	);
+	const entry = r.seen[0].nodes?.[0].requiredMbByRepo?.get('WolffM/hadoku-bomberman');
+	assert.deepEqual(entry, { mb: 13596, lowerBound: true, ...split });
+});
+
 test('loadRepoReserves reads facets[repo].jobP95Mb and nothing else', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'reserves-'));
 	try {
@@ -505,6 +528,44 @@ test('#76: loadRepoReserves reads lowerBound, and false is explicit rather than 
 			false,
 			'absent in the file reads as false, not undefined'
 		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('#187: loadRepoReserves reads the per-job split, and drops a malformed one whole', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'reserves-split-'));
+	const lb = { mb: 13596, basis: 'measured', runs: 1252, lowerBound: true };
+	try {
+		const path = join(dir, 'fleet-runner-coverage.json');
+		writeFileSync(
+			path,
+			JSON.stringify({
+				facets: {
+					'WolffM/ok': {
+						jobP95Mb: {
+							...lb,
+							jobFloorsMb: { 'game-check': 13596 },
+							unclippedJobs: ['update'],
+						},
+					},
+					'WolffM/bad-floor': {
+						jobP95Mb: { ...lb, jobFloorsMb: { 'game-check': 'big' }, unclippedJobs: ['update'] },
+					},
+					'WolffM/no-list': { jobP95Mb: { ...lb, jobFloorsMb: { 'game-check': 13596 } } },
+					'WolffM/empty': { jobP95Mb: { ...lb, jobFloorsMb: {}, unclippedJobs: [] } },
+				},
+			})
+		);
+		const m = loadRepoReserves(path);
+		assert.deepEqual(m.get('WolffM/ok')?.jobFloorsMb, { 'game-check': 13596 });
+		assert.deepEqual(m.get('WolffM/ok')?.unclippedJobs, ['update']);
+		for (const repo of ['WolffM/bad-floor', 'WolffM/no-list', 'WolffM/empty']) {
+			const r = m.get(repo);
+			assert.equal(r?.lowerBound, true, `${repo} keeps its repo floor`);
+			assert.equal(r?.jobFloorsMb, undefined, `${repo}: no half split`);
+			assert.equal(r?.unclippedJobs, undefined, `${repo}: no half split`);
+		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

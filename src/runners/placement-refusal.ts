@@ -9,6 +9,7 @@
  * module boundary. `SpillContext` is re-exported from `placement.ts` so its
  * existing importers compile unchanged.
  */
+import { floorForJob } from '../lib/job-reserve.js';
 import { admitMint } from './ephemeral-admission.js';
 import type { NodeState } from './placement-node-state.js';
 import { satisfiesLabels } from './placement-node-state.js';
@@ -98,13 +99,20 @@ export function refusalFor(
 	// never `own.mb` alone: a floor PROVEN on another node (or this one, at a
 	// smaller cap) can only RAISE what this node reserves, never shrink it
 	// below what every other job already reserves here today.
+	//
+	// THE JOB'S floor, not the repo's (#187): `floorForJob` gives a capped job
+	// its own floor, a job known to be uncapped none, and a job name it cannot
+	// match the repo's, so an unmatched name never loosens anything.
 	const own = repo ? m.requiredMbByRepo?.get(repo) : undefined;
+	const floor = floorForJob(own, spill?.jobName);
 	// `undefined` unless the lower-bound clause actually raises the number —
 	// the SAME condition that builds the override below, so this can never
 	// disagree with what `admitMint` was actually asked about.
-	const requiredMb = own?.lowerBound ? Math.max(m.requiredMb, own.mb) : undefined;
+	const requiredMb = floor ? Math.max(m.requiredMb, floor.mb) : undefined;
 	const admit = admitMint(
-		requiredMb !== undefined ? { ...m, requiredMb, requiredIsLowerBound: true } : m
+		requiredMb !== undefined
+			? { ...m, requiredMb, requiredIsLowerBound: true, floorOfJob: floor?.job }
+			: m
 	);
 	if (!admit.ok) return { reason: admit.reason ?? 'refused' };
 

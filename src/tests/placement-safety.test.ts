@@ -145,6 +145,84 @@ test('requiredMbByRepo overrides the node-level requiredMb for the repo it names
 	);
 });
 
+// --- the floor is the JOB's, not the repo's (fleet-manager#187) -------------
+
+/**
+ * bomberman as it stood on 2026-11-29: `game-check` capped at 13,596 of a
+ * 13,830 MB slice on claw-5, `update` never capped (p95 2,219 MB). The node
+ * below has claw-5's 13,830 MB slice ceiling. `update` sat queued 53 minutes on the repo
+ * floor while claw-1..5 were idle.
+ */
+function bombermanNode(): ReturnType<typeof m> {
+	return m('claw-2', {
+		freeMb: 13830 + 1536,
+		sliceCeilingMb: 13830,
+		requiredMbByRepo: new Map([
+			[
+				'WolffM/hadoku-bomberman',
+				{
+					mb: 13596,
+					lowerBound: true,
+					jobFloorsMb: { 'game-check': 13596, 'publish-game': 6336 },
+					unclippedJobs: ['changes', 'check', 'update'],
+				},
+			],
+		]),
+	});
+}
+
+test('#187: a job never capped is not held to its sibling job’s floor', () => {
+	const p = choosePlacement(ORDER, [bombermanNode()], [], 'WolffM/hadoku-bomberman', {
+		jobName: 'update',
+	});
+	assert.equal(p.node, 'claw-2', `update must place: ${JSON.stringify(p.passed)}`);
+});
+
+test('#187: the capped job itself is still refused on a slice its floor does not clear', () => {
+	const p = choosePlacement(ORDER, [bombermanNode()], [], 'WolffM/hadoku-bomberman', {
+		jobName: 'game-check',
+	});
+	assert.equal(p.node, undefined);
+	assert.match(p.passed[0].reason, /^placement: job game-check's known floor is 13596MB/);
+});
+
+test('#187: a job name the metrics never saw keeps the repo floor', () => {
+	// GitHub's display name (`name:`, a matrix suffix) is not GITHUB_JOB. An
+	// unmatched name must never loosen the floor.
+	for (const jobName of ['Game check', 'check (22)', undefined]) {
+		const p = choosePlacement(ORDER, [bombermanNode()], [], 'WolffM/hadoku-bomberman', {
+			jobName,
+		});
+		assert.equal(p.node, undefined, `jobName ${String(jobName)}`);
+		assert.match(p.passed[0].reason, /^placement: this repo's known floor is 13596MB/);
+	}
+});
+
+test('#187: a roster without the split applies the repo floor to every job, as before', () => {
+	const node = m('claw-2', {
+		freeMb: 13830 + 1536,
+		sliceCeilingMb: 13830,
+		requiredMbByRepo: new Map([['WolffM/hadoku-bomberman', { mb: 13596, lowerBound: true }]]),
+	});
+	const p = choosePlacement(ORDER, [node], [], 'WolffM/hadoku-bomberman', { jobName: 'update' });
+	assert.equal(p.node, undefined);
+});
+
+test('#187: a smaller job floor is still a floor', () => {
+	// publish-game's own 6,336 MB floor does not clear a 6,336 MB slice with
+	// 10% headroom, while game-check's larger figure is not what refused it.
+	const node = m('claw-2', {
+		freeMb: 6336 + 1536,
+		sliceCeilingMb: 6336,
+		requiredMbByRepo: bombermanNode().requiredMbByRepo,
+	});
+	const p = choosePlacement(ORDER, [node], [], 'WolffM/hadoku-bomberman', {
+		jobName: 'publish-game',
+	});
+	assert.equal(p.node, undefined);
+	assert.match(p.passed[0].reason, /job publish-game's known floor is 6336MB/);
+});
+
 test('requiredMbByRepo does nothing when no `repo` is supplied to choosePlacement', () => {
 	const node = m('claw-2', {
 		freeMb: 6313 + 1536,

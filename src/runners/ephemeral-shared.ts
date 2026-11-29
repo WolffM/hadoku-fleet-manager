@@ -134,7 +134,7 @@ export function withoutBackstops(input: EphemeralTickInput): EphemeralTickInput 
  * `admitMint` (ci-scheduling) does. Re-exported here under their original
  * path for every existing importer.
  */
-import { type RepoReserve } from '../lib/job-reserve.js';
+import { jobSplitOf, type RepoReserve } from '../lib/job-reserve.js';
 
 /**
  * `facets[repo].jobP95Mb` for every covered repo, read fresh.
@@ -148,7 +148,9 @@ export function loadRepoReserves(
 	path: string = manifest('fleet-runner-coverage.json')
 ): ReadonlyMap<string, RepoReserve> {
 	const out = new Map<string, RepoReserve>();
-	let parsed: { facets?: Record<string, { jobP95Mb?: Partial<RepoReserve> } | undefined> };
+	let parsed: {
+		facets?: Record<string, { jobP95Mb?: Partial<Record<keyof RepoReserve, unknown>> } | undefined>;
+	};
 	try {
 		parsed = JSON.parse(readFileSync(path, 'utf8')) as typeof parsed;
 	} catch (err) {
@@ -168,6 +170,7 @@ export function loadRepoReserves(
 			// ADDITIVE (#76): absent on every roster written before this reads as
 			// `false` here too, via `=== true` rather than a bare truthy check.
 			lowerBound: r.lowerBound === true,
+			...jobSplitOf(r),
 		});
 	}
 	return out;

@@ -403,7 +403,12 @@ export function deriveJobReserves(
 			continue;
 		}
 		if (at < since) continue;
-		usable.push({ repo: r.repo, mb: mb(r.peakBytes), clipped: isClippedRow(r) });
+		usable.push({
+			repo: r.repo,
+			job: typeof r.job === 'string' && r.job ? r.job : null,
+			mb: mb(r.peakBytes),
+			clipped: isClippedRow(r),
+		});
 	}
 	const fleetP95Mb = percentile(
 		usable.map((r) => r.mb),
@@ -465,9 +470,76 @@ export function deriveJobReserves(
 			entry.lowerBound = true;
 			entry.measuredAt = measuredAtToday;
 		}
+		if (entry.lowerBound) {
+			const split = jobFloorSplit(
+				own,
+				entry.basis === 'kept-last-measured' ? previousByRepo[repo] : null,
+				minRuns
+			);
+			if (split) Object.assign(entry, split);
+		}
 		byRepo[repo] = entry;
 	}
 	return { ...summary, byRepo, reason: null };
+}
+
+/**
+ * WHICH JOB a repo's floor belongs to (fleet-manager#187), keyed by
+ * `GITHUB_JOB`, the name job-metrics writes.
+ *
+ * A capped run proves something about the job that ran, not about its
+ * siblings. bomberman's `game-check` hit a 13,830 MB ceiling on 2026-11-29;
+ * with the floor kept per repo, its ~2.2 GB `update` job was refused on five
+ * claws for "needing" 13.6 GB. So beside the repo's `mb` this returns:
+ *
+ *   - `jobFloorsMb`: each capped job's floor, its highest capped peak, raised
+ *     to its own p95 once it has `minRuns` rows (the repo rule, per job);
+ *   - `unclippedJobs`: the jobs seen in the window that were never capped.
+ *
+ * NULL, and so the repo floor for every job, when the split cannot be
+ * trusted: a capped row with no job name (which job does that floor belong
+ * to?), or a repo kept quiet on a previous floor that recorded no split.
+ *
+ * A KEPT floor carries its split forward (`prev`), merged with this window's
+ * rows: a floor only rises, and a job capped now leaves `unclippedJobs`.
+ *
+ * @param {Array<{job: string|null, mb: number, clipped: boolean}>} own
+ * @param {{lowerBound?: boolean, jobFloorsMb?: Record<string, number>, unclippedJobs?: string[]}|null|undefined} prev
+ * @param {number} minRuns
+ */
+export function jobFloorSplit(own, prev, minRuns) {
+	if (own.some((r) => r.clipped && r.job === null)) return null;
+	const floors = new Map();
+	const seen = new Set();
+	if (prev?.lowerBound) {
+		if (!prev.jobFloorsMb || !Array.isArray(prev.unclippedJobs)) return null;
+		for (const [j, floorMb] of Object.entries(prev.jobFloorsMb)) floors.set(j, floorMb);
+		for (const j of prev.unclippedJobs) seen.add(j);
+	}
+	const byJob = new Map();
+	for (const r of own) {
+		if (r.job === null) continue;
+		if (!byJob.has(r.job)) byJob.set(r.job, []);
+		byJob.get(r.job).push(r);
+	}
+	for (const [job, rows] of byJob) {
+		seen.add(job);
+		const capped = rows.filter((r) => r.clipped).map((r) => r.mb);
+		if (!capped.length) continue;
+		const p95 =
+			rows.length >= minRuns
+				? percentile(
+						rows.map((r) => r.mb),
+						0.95
+					)
+				: 0;
+		floors.set(job, Math.max(floors.get(job) ?? 0, ...capped, p95 ?? 0));
+	}
+	if (!floors.size) return null;
+	return {
+		jobFloorsMb: Object.fromEntries([...floors].sort(([a], [b]) => a.localeCompare(b))),
+		unclippedJobs: [...seen].filter((j) => !floors.has(j)).sort(),
+	};
 }
 
 /**

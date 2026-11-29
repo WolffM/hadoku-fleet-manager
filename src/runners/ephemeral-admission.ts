@@ -64,6 +64,12 @@ export interface AdmissionInput {
 	 */
 	requiredIsLowerBound?: boolean;
 	/**
+	 * The job a lower-bound `requiredMb` belongs to, when the floor is that
+	 * job's own (#187). Wording only: the refusal says whose floor it is.
+	 * Absent, the floor is the repo's, as it was for every job before #187.
+	 */
+	floorOfJob?: string;
+	/**
 	 * This node's own per-unit ceiling — the slice's ceiling (`MemTotal −
 	 * minFreeMb`), or wider if the manifest says so. See {@link unitMemoryMaxMb},
 	 * which derives the same number for the unit's `MemoryMax`.
@@ -213,7 +219,8 @@ export function admitMint(i: AdmissionInput): AdmissionResult {
 			return {
 				ok: false,
 				reason:
-					`placement: this repo's known floor is ${i.requiredMb}MB — every run that produced ` +
+					`placement: ${i.floorOfJob ? `job ${i.floorOfJob}'s` : "this repo's"} known floor is ` +
+					`${i.requiredMb}MB — every run that produced ` +
 					`it was itself capped (OOM-killed, or pinned at a node's own ceiling), so the true ` +
 					`need is above it — and this node's slice tops out at ${i.sliceCeilingMb}MB, under ` +
 					`the ${floorWithHeadroom}MB (${Math.round(LOWER_BOUND_HEADROOM * 100)}% headroom) ` +

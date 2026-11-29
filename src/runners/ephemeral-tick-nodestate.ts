@@ -10,7 +10,12 @@ import { logger } from '../host.js';
 import { mintBudget, warmListenersHeld } from './ephemeral.js';
 import { backstopUnitMemoryMaxMb } from './ephemeral-slice.js';
 import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
-import { unitMemoryMaxMb, jobReserve, type RepoReserve } from '../lib/job-reserve.js';
+import {
+	unitMemoryMaxMb,
+	jobReserve,
+	type RepoFloor,
+	type RepoReserve,
+} from '../lib/job-reserve.js';
 import { WORK_FREE_FLOOR_MB, type HostingHold } from './ephemeral-admission.js';
 import { isSchedulable } from './schedulable.js';
 import { offerFor, type EphemeralTickInput } from './ephemeral-shared.js';
@@ -140,15 +145,19 @@ export function buildNodeStates(args: {
 		// floor is in this map, and even then the stored figure is the RAW
 		// floor — `refusalFor` takes `max(requiredMb, floor)` at the point of
 		// use, so the override can only RAISE the reservation, never lower it.
-		const requiredMbByRepo = new Map<string, { mb: number; lowerBound: boolean }>();
+		const requiredMbByRepo = new Map<string, RepoFloor>();
 		for (const repo of input.repos) {
-			const r = jobReserve({
-				repoReserve: repoReserves.get(repo),
-				nodeJobP95Mb: m.jobP95Mb,
-				capMb,
-			});
+			const rr = repoReserves.get(repo);
+			const r = jobReserve({ repoReserve: rr, nodeJobP95Mb: m.jobP95Mb, capMb });
 			if (!r.lowerBound) continue;
-			requiredMbByRepo.set(repo, { mb: r.mb, lowerBound: true });
+			// The per-job split rides along (#187); `floorForJob` reads it.
+			requiredMbByRepo.set(repo, {
+				mb: r.mb,
+				lowerBound: true,
+				...(rr?.jobFloorsMb
+					? { jobFloorsMb: rr.jobFloorsMb, unclippedJobs: rr.unclippedJobs ?? [] }
+					: {}),
+			});
 		}
 		// THE WARM RESERVATION — the other half of the warm placement decision
 		// `dispatchWarmCache` made a few lines above, in the unit THIS pass spends.

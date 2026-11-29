@@ -814,3 +814,107 @@ test('shrinkRefusal: no previous baseline never refuses — nothing to have shru
 test('shrinkRefusal: growth is always fine', () => {
 	assert.equal(shrinkRefusal(10, 50), null);
 });
+
+// ── deriveJobReserves: the floor is per JOB (fleet-manager#187) ──────────────
+
+/** A per-job row named by `GITHUB_JOB`, optionally capped at its ceiling. */
+const named = (repo, jobName, peakMb, { capped = false, daysAgo = 1 } = {}) => ({
+	...job(repo, peakMb, daysAgo),
+	job: jobName,
+	limitBytes: (capped ? peakMb : peakMb * 4) * MiB,
+});
+
+test('#187: a capped job carries its own floor, and the uncapped jobs are listed', () => {
+	// bomberman on 2026-11-29: game-check capped at 13,596 MB, update never.
+	const rows = [
+		named('WolffM/b', 'game-check', 13596, { capped: true }),
+		named('WolffM/b', 'game-check', 160),
+		named('WolffM/b', 'publish-game', 6336, { capped: true }),
+		...[1900, 2000, 2100, 2200, 2219].map((v) => named('WolffM/b', 'update', v)),
+	];
+	const r = deriveJobReserves(rows, { repos: ['WolffM/b'], nowMs: NOW, windowDays: 14 });
+	const e = r.byRepo['WolffM/b'];
+	assert.equal(e.mb, 13596, 'the repo figure is unchanged');
+	assert.equal(e.lowerBound, true);
+	assert.deepEqual(e.jobFloorsMb, { 'game-check': 13596, 'publish-game': 6336 });
+	assert.deepEqual(e.unclippedJobs, ['update']);
+});
+
+test('#187: a capped row with no job name gives no split, so every job keeps the repo floor', () => {
+	const rows = [
+		{ ...job('WolffM/b', 8000), limitBytes: 8000 * MiB },
+		named('WolffM/b', 'update', 2000),
+	];
+	const e = deriveJobReserves(rows, { repos: ['WolffM/b'], nowMs: NOW, windowDays: 14 }).byRepo[
+		'WolffM/b'
+	];
+	assert.equal(e.lowerBound, true);
+	assert.equal(e.jobFloorsMb, undefined);
+	assert.equal(e.unclippedJobs, undefined);
+});
+
+test('#187: a repo with no capped run carries no split at all', () => {
+	const rows = [1000, 1100, 1200, 1300, 1400].map((v) => named('WolffM/b', 'check', v));
+	const e = deriveJobReserves(rows, { repos: ['WolffM/b'], nowMs: NOW, windowDays: 14 }).byRepo[
+		'WolffM/b'
+	];
+	assert.equal(e.lowerBound, undefined);
+	assert.equal(e.jobFloorsMb, undefined);
+});
+
+test('#187: a quiet repo keeps its split, and a floor only rises', () => {
+	const previousByRepo = {
+		'WolffM/b': {
+			mb: 13596,
+			basis: 'measured',
+			runs: 40,
+			lowerBound: true,
+			jobFloorsMb: { 'game-check': 13596 },
+			unclippedJobs: ['check', 'update'],
+		},
+	};
+	// One run in the window (under RESERVE_MIN_RUNS): `check` capped this time.
+	const rows = [
+		named('WolffM/b', 'check', 3000, { capped: true }),
+		...[1000, 1000, 1000, 1000, 1000].map((v) => job('WolffM/other', v)),
+	];
+	const e = deriveJobReserves(rows, {
+		repos: ['WolffM/b', 'WolffM/other'],
+		nowMs: NOW,
+		windowDays: 14,
+		previousByRepo,
+	}).byRepo['WolffM/b'];
+	assert.equal(e.basis, 'kept-last-measured');
+	assert.deepEqual(e.jobFloorsMb, { check: 3000, 'game-check': 13596 });
+	assert.deepEqual(e.unclippedJobs, ['update'], 'a job capped now leaves the uncapped list');
+});
+
+test('#187: a quiet repo whose kept floor recorded no split keeps the repo floor for every job', () => {
+	const previousByRepo = {
+		'WolffM/b': { mb: 6313, basis: 'measured', runs: 40, lowerBound: true },
+	};
+	const rows = [
+		named('WolffM/b', 'update', 2000),
+		...[1000, 1000, 1000, 1000, 1000].map((v) => job('WolffM/other', v)),
+	];
+	const e = deriveJobReserves(rows, {
+		repos: ['WolffM/b', 'WolffM/other'],
+		nowMs: NOW,
+		windowDays: 14,
+		previousByRepo,
+	}).byRepo['WolffM/b'];
+	assert.equal(e.lowerBound, true);
+	assert.equal(e.jobFloorsMb, undefined, 'which job the old floor belonged to is unknown');
+});
+
+test('#187: a job named like an Object.prototype key is still just a job', () => {
+	const rows = [
+		named('WolffM/b', 'constructor', 2000),
+		named('WolffM/b', 'game-check', 9000, { capped: true }),
+	];
+	const e = deriveJobReserves(rows, { repos: ['WolffM/b'], nowMs: NOW, windowDays: 14 }).byRepo[
+		'WolffM/b'
+	];
+	assert.deepEqual(e.jobFloorsMb, { 'game-check': 9000 });
+	assert.deepEqual(e.unclippedJobs, ['constructor']);
+});

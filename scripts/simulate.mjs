@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 
 import { manifest, stateDir } from '../dist/lib/fleet-paths.js';
+import { jobSplitOf } from '../dist/lib/job-reserve.js';
 import { buildSpeedModel } from '../dist/runners/speed-tier.js';
 import { buildHeavyModel } from '../dist/runners/heavy-model.js';
 import { buildCorpus } from '../dist/runners/sim-corpus.js';
@@ -189,7 +190,13 @@ try {
 	for (const [repo, f] of Object.entries(cov.facets ?? {})) {
 		const r = f?.jobP95Mb;
 		if (typeof r?.mb === 'number' && r.mb > 0)
-			reserves.set(repo, { mb: r.mb, lowerBound: r.lowerBound === true });
+			// The per-job split (#187) rides along so replays place a job against
+			// its own floor, the way live placement now does.
+			reserves.set(repo, {
+				mb: r.mb,
+				lowerBound: r.lowerBound === true,
+				...jobSplitOf(r),
+			});
 	}
 } catch (err) {
 	out.warn(

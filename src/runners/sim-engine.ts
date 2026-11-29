@@ -53,6 +53,7 @@ import { SATURATION_QUEUE_SECONDS } from './backstop.js';
 import type { Corpus, SimJob } from './sim-corpus.js';
 import { capacityAt, PROMOTION_LABEL, type SimNodeSpec } from './sim-fleet.js';
 import type { JobOutcome } from './sim-metrics.js';
+import type { RepoFloor } from '../lib/job-reserve.js';
 
 export interface SimOptions {
 	/** The dispatcher's cadence. */
@@ -86,7 +87,7 @@ export interface SimModels {
 	 * ADMISSION demands (lower-bound repos). What a running job CONSUMES is the
 	 * node's observed `mbPerJob` (sim-fleet.ts), never this.
 	 */
-	reserves: ReadonlyMap<string, { mb: number; lowerBound: boolean }>;
+	reserves: ReadonlyMap<string, RepoFloor>;
 }
 
 /** What a policy sees each tick; the same inputs the live `planTick` gets. */

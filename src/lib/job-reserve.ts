@@ -46,6 +46,77 @@ export interface RepoReserve {
 	 * `admitMint`'s placement clause both read it.
 	 */
 	lowerBound?: boolean;
+	/**
+	 * WHICH JOB the floor belongs to (fleet-manager#187). Keyed by the job's
+	 * `GITHUB_JOB`, the name job-metrics records: each capped job's own floor.
+	 * Written only beside `lowerBound: true`, and only when every capped row
+	 * named its job. See {@link floorForJob} for how placement reads it.
+	 */
+	jobFloorsMb?: Readonly<Record<string, number>>;
+	/** Jobs of this repo seen in the window and never capped (#187). */
+	unclippedJobs?: readonly string[];
+}
+
+/** One repo's proven floor, as placement holds it (`NodeState.requiredMbByRepo`). */
+export interface RepoFloor {
+	mb: number;
+	lowerBound: boolean;
+	jobFloorsMb?: Readonly<Record<string, number>>;
+	unclippedJobs?: readonly string[];
+}
+
+/**
+ * The floor ONE queued job must clear, from its repo's proven floor
+ * (fleet-manager#187). `undefined` means this job carries no floor at all.
+ *
+ * A repo floor used to gate every job of the repo: bomberman's `game-check`
+ * ran into a 13,830 MB ceiling on 2026-11-29, and its ~2.2 GB `update` job was
+ * then refused on five claws for "needing" over 13.6 GB. A capped run proves
+ * something about the job that ran, not about its siblings. So:
+ *
+ *   - a job with its own floor clears that floor;
+ *   - a job seen in the window and never capped carries none, like a job
+ *     of any ordinary repo;
+ *   - a job name the metrics have never seen keeps the repo floor. The
+ *     dispatcher holds GitHub's display name and job-metrics holds
+ *     `GITHUB_JOB`; they differ for a job with `name:` or a matrix, and
+ *     "I could not match it" must never admit a job a slice cannot hold.
+ */
+export function floorForJob(
+	own: RepoFloor | undefined,
+	jobName: string | undefined
+): { mb: number; job?: string } | undefined {
+	if (!own?.lowerBound) return undefined;
+	const floors = own.jobFloorsMb;
+	if (jobName !== undefined && floors) {
+		const jobMb = Object.hasOwn(floors, jobName) ? floors[jobName] : undefined;
+		if (typeof jobMb === 'number') return { mb: jobMb, job: jobName };
+		if (own.unclippedJobs?.includes(jobName)) return undefined;
+	}
+	return { mb: own.mb };
+}
+
+/**
+ * The per-job floor split (#187), or nothing when it is absent or malformed.
+ * Nothing means placement applies the repo floor to every job: the shape
+ * every roster before #187 had, and the safe answer to a split it cannot
+ * trust. Never half a split: a floor map without its unclipped list would
+ * still be safe, but a list without its map is meaningless.
+ */
+export function jobSplitOf(r: {
+	jobFloorsMb?: unknown;
+	unclippedJobs?: unknown;
+}): Pick<RepoReserve, 'jobFloorsMb' | 'unclippedJobs'> {
+	const f = r.jobFloorsMb;
+	if (typeof f !== 'object' || f === null || Array.isArray(f)) return {};
+	const floors = Object.entries(f as Record<string, unknown>);
+	if (!floors.length || !floors.every(([, mb]) => typeof mb === 'number' && mb > 0)) return {};
+	const u = r.unclippedJobs;
+	if (!Array.isArray(u) || !u.every((j) => typeof j === 'string')) return {};
+	return {
+		jobFloorsMb: Object.fromEntries(floors) as Record<string, number>,
+		unclippedJobs: u,
+	};
 }
 
 /** Which answer admission used. The log line carries it as `from=`. */
