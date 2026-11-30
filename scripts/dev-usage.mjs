@@ -9,13 +9,16 @@
  *   fleet dev-usage --sample               record one interval (the user timer
  *                                          deploy/systemd/user-priority/dev-usage.timer)
  *
- * --sample reads the user manager's cgroups: every tmux pane scope under
- * app.slice, any other app.slice cgroup holding a `claude` process (a session
- * started in Konsole), and every unit under ci.slice/ci-runner.slice. It moves
- * nothing and sets nothing. The first sample after a gap only seeds the
- * counters; a row needs two.
+ * --sample reads the user manager's cgroups: every session scope in
+ * agents.slice (tmux panes and adopted Konsole sessions, since 2026-11-30;
+ * deploy/systemd/user-priority), every tmux pane scope still under app.slice,
+ * any other app.slice cgroup holding a `claude` process (a session started in
+ * Konsole), and every unit under ci.slice/ci-runner.slice. It moves nothing
+ * and sets nothing. The first sample after a gap only seeds the counters; a
+ * row needs two.
  *
  * Unreadable app.slice FAILS (exit 1): no cgroup tree is not "no sessions".
+ * A missing agents.slice is a host on the layout before it, not a failure.
  * A report with no rows in the window fails too.
  */
 import {
@@ -112,21 +115,37 @@ function knownRepos() {
 	return names;
 }
 
-function snapshot() {
+/** Session cgroups: every scope in agents.slice, then app.slice's panes and Konsole sessions. */
+function sessionCgroups() {
 	const app = join(USER, 'app.slice');
-	let children;
+	let appChildren;
 	try {
-		children = lsDirs(app);
+		appChildren = lsDirs(app);
 	} catch (err) {
 		throw new Error(`cannot list ${app}: ${err.message}`);
 	}
+	const agents = join(USER, 'agents.slice');
+	let agentChildren = [];
+	try {
+		agentChildren = lsDirs(agents).filter((n) => n.endsWith('.scope'));
+	} catch (err) {
+		if (err.code !== 'ENOENT') throw new Error(`cannot list ${agents}: ${err.message}`);
+	}
+	return [
+		...agentChildren.map((name) => ({ name, cg: join(agents, name), inTier: true })),
+		...appChildren.map((name) => ({ name, cg: join(app, name), inTier: false })),
+	];
+}
+
+function snapshot() {
 	const ctx = { home: HOME, repos: knownRepos() };
 	const groups = [];
-	for (const name of children) {
-		const cg = join(app, name);
+	for (const { name, cg, inTier } of sessionCgroups()) {
 		const pids = pidsOf(cg);
 		const claudePid = pids.find((p) => tryRead(`/proc/${p}/comm`)?.trim() === 'claude');
-		if (!name.startsWith('tmux-spawn-') && !claudePid) continue;
+		// agents.slice holds the tmux server's own scope beside the sessions.
+		if (name.startsWith('tmux-server-')) continue;
+		if (!inTier && !name.startsWith('tmux-spawn-') && !claudePid) continue;
 		const c = counters(cg);
 		if (!Number.isFinite(c.usageUsec)) continue;
 		const where = cwdOf(claudePid ?? pids[0]);

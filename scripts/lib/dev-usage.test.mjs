@@ -124,12 +124,14 @@ const row = (t, dev, ci = {}) => ({
 test('summarizeDevUsage: minutes over the CPU ceiling, and the excess split by who was running', () => {
 	const s = summarizeDevUsage([
 		row(0, { big: [2], small: [1] }),
-		row(1, { big: [9], small: [3] }), // 12 cores: 4 over for a minute, 3/4 of it big's
+		row(1, { big: [9], small: [3] }), // 12 cores: over the ceiling for a minute, 3/4 of it big's
 		row(2, { big: [4] }, { site: 2 }),
 	]);
+	const over = 12 - PROPOSED.devCores;
+	assert.ok(over > 0, 'the fixture must exceed the ceiling');
 	assert.equal(s.samples, 3);
 	assert.equal(s.dev.cpuOverMinutes, 1);
-	assert.equal(s.dev.clippedCoreHours, Math.round(((4 * 60) / 3600) * 100) / 100);
+	assert.equal(s.dev.clippedCoreHours, Math.round(((over * 60) / 3600) * 100) / 100);
 	assert.deepEqual(
 		s.dev.clippedBy.map((c) => c.repo),
 		['big', 'small']

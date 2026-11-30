@@ -1,0 +1,42 @@
+[Unit]
+Description=Every Claude agent session and everything it starts (below the desktop and invoke)
+
+# The agent tier of hokon's user manager (docs/tools/slice.md, "Tiers").
+# Every tmux pane lands here through tmux-spawn-.scope.d/placement.conf, and
+# install.sh moves live panes and Konsole-launched claude sessions in.
+#
+# Before 2026-11-30 the panes sat in app.slice beside Firefox and invoke, so
+# every agent limit hit the desktop too: the 24G memory cap pushed Firefox
+# and invoke into ~140 MB/s swap thrash, the shared 60/150 MB/s disk cap left
+# Firefox stalled on IO 10% of the time (app.slice io pressure 44%), and
+# oomd's 55% rule on app.slice killed invoke for pressure the panes caused.
+# Per-pane CPUWeight=20 did not rank them below Firefox either: 30 panes at 20
+# outweigh one app at 100 six to one. Here the whole tier weighs 20.
+
+[Slice]
+CPUWeight=20
+IOWeight=20
+# Two of hokon's 12 cores stay free for the desktop and prod whatever the
+# agents run (the shadow-week proposal; agents measured p50 7 / p95 11 cores).
+CPUQuota=1000%
+
+# Sized to the device, not the cgroup (moved from app.slice.d/io-cap.conf,
+# 2026-11-28): btrfs metadata and dm-crypt writeback are charged to no cgroup,
+# so 60 MB/s charged stays under ~180 MB/s at the device. Agents building
+# slower is the intended cost (operator, 2026-11-25).
+IOWriteBandwidthMax=/dev/mapper/hokon--vg-root 60M
+IOReadBandwidthMax=/dev/mapper/hokon--vg-root 150M
+
+# Shadow week (2026-11-24..30): dev sessions' memory p95 36G, mostly file
+# cache. Over MemoryHigh they reclaim their own cache and slow down; at
+# MemoryMax the kernel OOM-kills the largest task HERE (a runaway test, not a
+# ~0.3 GB claude). Swap stays bounded so it never spills onto the root disk.
+MemoryHigh=28G
+MemoryMax=36G
+MemorySwapMax=16G
+
+# A session stalled on memory for 30s straight is frozen anyway: oomd kills
+# the one doing the most reclaim, inside this tier only.
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=60%
+ManagedOOMMemoryPressureDurationSec=30s

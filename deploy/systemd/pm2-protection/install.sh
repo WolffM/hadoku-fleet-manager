@@ -7,8 +7,8 @@
 #   sudo deploy/systemd/pm2-protection/install.sh
 #   sudo deploy/systemd/pm2-protection/install.sh --undo-split
 #
-# Why each file exists is in its own header. The user-manager half (ci.slice
-# oomd kill, app.slice claim) is deploy/systemd/user-priority/install.sh and
+# Why each file exists is in its own header. The user-manager half (the tiers,
+# docs/tools/slice.md "Tiers") is deploy/systemd/user-priority/install.sh and
 # needs no root. pm2-hadoku carries NO MemoryHigh (hadoku-fleet-manager#183);
 # deploy/systemd/hokon-prod-guard/install.sh removes one, and pm2-split fails
 # its pass while the unit has one, so this installer's check below fails with
@@ -85,9 +85,9 @@ PLAN=(
 	"system.slice|$ETC/system.slice.d/50-protect-pm2.conf|Slice|system.slice-protect.conf|MemoryMin=13G MemoryLow=17G"
 	"pm2-hadoku.service|$ETC/pm2-hadoku.service.d/65-memory-floor.conf|Service|pm2-hadoku-floor.conf|MemoryMin=12G MemoryLow=16G"
 	"pm2-hadoku.service|$ETC/pm2-hadoku.service.d/66-delegate.conf|Service|pm2-hadoku-delegate.conf|"
-	"user.slice|$ETC/user.slice.d/50-user-floor.conf|Slice|user-floor.conf|"
-	"user-1000.slice|$ETC/user-1000.slice.d/50-user-floor.conf|Slice|user-floor.conf|"
-	"user@1000.service|$ETC/user@1000.service.d/50-user-floor.conf|Service|user-floor.conf|"
+	"user.slice|$ETC/user.slice.d/50-user-floor.conf|Slice|user-floor.conf|MemoryMin=8G MemoryLow=36G"
+	"user-1000.slice|$ETC/user-1000.slice.d/50-user-floor.conf|Slice|user-floor.conf|MemoryMin=8G MemoryLow=36G"
+	"user@1000.service|$ETC/user@1000.service.d/50-user-floor.conf|Service|user-floor.conf|MemoryMin=8G MemoryLow=36G"
 )
 
 render() { # section source -> drop-in body

@@ -1,0 +1,20 @@
+[Unit]
+Description=InvokeAI (between the desktop and the agents)
+
+# start-invoke.sh (~/apps/invoke) launches invokeai-web with
+# `systemd-run --user --scope --slice=invoke.slice`; the scope carries
+# invoke's own MemoryHigh/MemoryMax/MemorySwapMax. It sat in app.slice until
+# 2026-11-30, where app.slice's 24G cap bound it long before its own 40G.
+
+[Slice]
+CPUWeight=200
+IOWeight=200
+# Its hot working set survives reclaim by agents and CI; the model cache above
+# it is reclaimed alongside them.
+MemoryLow=16G
+# oomd's pressure rule picks the cgroup doing the most reclaim, and that is
+# always invoke while it loads models: on 2026-11-30 13:37 it killed invoke (38
+# processes) for pressure the agent panes caused. Honored for a user unit
+# because this cgroup and the monitored ancestor share an owner
+# (systemd.resource-control(5), ManagedOOMPreference=).
+ManagedOOMPreference=omit

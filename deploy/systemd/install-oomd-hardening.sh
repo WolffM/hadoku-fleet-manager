@@ -5,7 +5,7 @@
 #
 #   sudo deploy/systemd/install-oomd-hardening.sh
 #
-# Idempotent: safe to re-run. Re-run it after any edit to the two .conf files,
+# Idempotent: safe to re-run. Re-run it after any edit to the .conf files it installs,
 # and after a reimage.
 #
 # WHY THIS SCRIPT VERIFIES INSTEAD OF JUST COPYING
@@ -36,6 +36,12 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 declare -A DROPINS=(
 	["oomd-root-slice.conf"]="/etc/systemd/system/-.slice.d/10-oomd-root-slice.conf"
 	["oomd-ci-slice.conf"]="/etc/systemd/system/ci.slice.d/10-oomd.conf"
+	["oomd-user-service.conf"]="/etc/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf"
+)
+# Hand-written before oomd-user-service.conf existed: a 55% pressure kill on
+# every user manager. It sorts beside the replacement and would re-arm it.
+RETIRED=(
+	/etc/systemd/system/user@.service.d/10-oomd-user-service.conf
 )
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -62,6 +68,10 @@ for src in "${!DROPINS[@]}"; do
 	else
 		fail "could not install $dest"
 	fi
+done
+for f in "${RETIRED[@]}"; do
+	[ -e "$f" ] || continue
+	if rm "$f"; then echo "  retired $f"; else fail "could not remove $f"; fi
 done
 [ "$rc" -eq 0 ] || { echo "install step failed; not reloading" >&2; exit 1; }
 
@@ -103,6 +113,14 @@ else
 	fail "root slice ManagedOOMSwap is '${root_swap:-unset}', expected 'kill'"
 fi
 
+user_unit="user@${SUDO_UID:-1000}.service"
+user_pressure=$(systemctl show "$user_unit" -p ManagedOOMMemoryPressure --value 2>/dev/null)
+if [ "$user_pressure" = "auto" ]; then
+	echo "  $user_unit ManagedOOMMemoryPressure=auto (the tiers carry the pressure rules)"
+else
+	fail "$user_unit ManagedOOMMemoryPressure is '${user_pressure:-unset}', expected 'auto'"
+fi
+
 ci_pressure=$(systemctl show ci.slice -p ManagedOOMMemoryPressure --value 2>/dev/null)
 if [ "$ci_pressure" = "kill" ]; then
 	echo "  ci.slice ManagedOOMMemoryPressure=kill"
@@ -126,7 +144,11 @@ else
 	fail "oomctl reports no swap monitoring at all"
 fi
 
-if printf '%s' "$oomd_view" | grep -qE '^\s+Path: /ci\.slice$'; then
+# The system ci.slice only has a cgroup on a node whose runners are system
+# units (oomd-ci-slice.conf); oomd cannot watch a cgroup that does not exist.
+if [ ! -d /sys/fs/cgroup/ci.slice ]; then
+	echo "  /ci.slice has no cgroup on this node (runners are user units); nothing to watch"
+elif printf '%s' "$oomd_view" | grep -qE '^\s+Path: /ci\.slice$'; then
 	echo "  oomd is monitoring memory pressure on /ci.slice"
 else
 	fail "oomd is not monitoring /ci.slice for memory pressure"

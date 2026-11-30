@@ -2,24 +2,28 @@
  * Per-repo resource use on hokon, for the dev-slices shadow week. PURE.
  *
  * Agent sessions on hokon each run in a tmux pane's own transient
- * `tmux-spawn-<uuid>.scope` under app.slice, with CPUWeight=20 EACH
- * (deploy/systemd/user-priority). Weight per pane means the more sessions are
- * open, the larger their combined share: 52 panes at 20 outweigh Firefox ten to
- * one. The plan (docs/tools/slice.md, "Dev slices") is one dev slice with a
- * total ceiling and one child per repo. Before any cap is set, this records
- * what each repo actually used and what the proposed ceilings WOULD have
- * clipped. CI jobs on hokon are attributed per repo the same way, from their
- * unit names, so one report covers both halves.
+ * `tmux-spawn-<uuid>.scope`. Until 2026-11-30 those sat under app.slice with
+ * CPUWeight=20 EACH, so the more sessions were open, the larger their combined
+ * share: 52 panes at 20 outweighed Firefox ten to one. Since then they share
+ * one agents.slice with one ceiling (deploy/systemd/user-priority,
+ * docs/tools/slice.md "Tiers"); the per-repo children are still a plan. This
+ * records what each repo actually used and how often the tier's ceilings
+ * clipped it. CI jobs on hokon are attributed per repo the same way, from
+ * their unit names, so one report covers both halves.
  *
  * Nothing here moves a process or sets a limit.
  */
 
-/** The ceilings under trial. Shadow only: reported against, never applied. */
+/**
+ * agents.slice's ceilings (deploy/systemd/user-priority/agents.slice). Shadow
+ * until 2026-11-30, applied since; the report measures against them either way.
+ * Keep the two in step.
+ */
 export const PROPOSED = Object.freeze({
-	/** Every dev session together, in cores (CPUQuota=800%). */
-	devCores: 8,
+	/** Every dev session together, in cores (CPUQuota=1000%). */
+	devCores: 10,
 	/** Every dev session together: MemoryHigh, in MiB. */
-	devMemoryHighMb: 24 * 1024,
+	devMemoryHighMb: 28 * 1024,
 });
 
 /** The bucket for a pane whose working directory names no known repo. */

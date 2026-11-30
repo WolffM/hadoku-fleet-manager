@@ -129,7 +129,56 @@ computation moved out of this tool alone and into a shared
 unit disagreement bug was found
 (`scripts/runners-slice-install.sh:58-71`).
 
+## Tiers (hokon, 2026-11-30)
+
+The current layout of hokon's user manager. Installed by
+`deploy/systemd/user-priority/install.sh` (no root); the user tree's floor and
+the `user@` oomd rule are the root half (`pm2-protection/install.sh`,
+`install-oomd-hardening.sh`). Production outranks all of it from
+`system.slice` (its own floor, weights and `MemoryMax`, below).
+
+| tier | cgroup (under `user@1000.service`) | holds                     | CPU/IO weight | memory                                 | other                                       |
+| ---- | ---------------------------------- | ------------------------- | ------------- | -------------------------------------- | ------------------------------------------- |
+| 1    | `session.slice`                    | kwin, plasma, pipewire    | 1000          | Min 1G, Low 2G                         |                                             |
+| 2    | `app.slice`                        | Firefox, Discord, Konsole | 500           | Min 7G, Low 8G, **no caps**            |                                             |
+| 3    | `invoke.slice`                     | InvokeAI                  | 200           | Low 16G; the scope's own High/Max/Swap | oomd `omit`                                 |
+| 4    | `ci.slice`                         | minted CI jobs            | 25            | `ci-runner.slice` High 12G / Max 16G   | oomd kill 50%, io 60/150 MB/s               |
+| 5    | `agents.slice`                     | every Claude session      | 20            | High 28G, Max 36G, Swap 16G            | 10 cores, oomd kill 60%/30s, io 60/150 MB/s |
+
+**Why the agents moved out of `app.slice`.** Every limit meant for them hit
+the desktop too, because Firefox and invoke shared their slice. On
+2026-11-30 the 24G cap bound invoke (its own MemoryHigh is 40G) and pushed
+Firefox and invoke into ~140 MB/s of swap traffic each way. The shared
+60/150 MB/s disk cap left Firefox stalled on IO 10% of the time while
+`app.slice`'s io pressure sat at 44%, and oomd's 55% rule on `app.slice`
+killed invoke for pressure the panes caused. After the move: Firefox's io
+pressure fell from 10.7% to 0.15% (avg60 → avg10) the minute the cap left its
+slice. The per-pane `CPUWeight=20` did not rank agents below the desktop
+either: weights add, so 30 panes at 20 outweighed Firefox six to one. Now
+the whole tier weighs 20.
+
+**Placement.** `tmux-spawn-.scope.d/placement.conf` sets `Slice=agents.slice`
+on every pane scope by name prefix, wherever the tmux server runs (verified
+with a server forced into `app.slice`: both panes landed in `agents.slice`).
+A pane's children inherit it. A `claude` started in Konsole is not a pane;
+the installer adopts it (and any pane still in `app.slice`) into a new
+`agents.slice` scope through `StartTransientUnit` with `PIDs`, so nothing
+restarts. A moved pane keeps the `tmux-spawn-` prefix. A Konsole session
+started after the install stays in `app.slice` until the installer runs
+again.
+
+**Readers of the layout**, changed in the same pass:
+
+| reader                     | what it does                                                           |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `scripts/dev-usage.mjs`    | samples every scope in `agents.slice`, then `app.slice` as before      |
+| `~/.local/bin/game-mode`   | freezes `agents.slice` session scopes and any pane left in `app.slice` |
+| `~/.local/bin/memtriage`   | parks `*tmux-spawn-*` cgroups by pid; the prefix is kept, unchanged    |
+| `user-priority/install.sh` | writes the tiers live, retires the old drop-ins, adopts stray sessions |
+
 ## Desktop priority (hokon, 2026-10-16)
+
+Superseded by "Tiers" above on 2026-11-30; kept for the reasoning.
 
 Not part of `fleet slice` — hand-installed with
 `deploy/systemd/user-priority/install.sh`, no root. It exists because
@@ -270,6 +319,8 @@ of them silently:
 Enforcing moves panes and changes all three in the same change.
 
 **Enforcing** waits for a week of rows read with the operator, from 2026-12-01.
+The operator moved it up to 2026-11-30 (see "Tiers"): one `agents.slice`
+with the ceilings `PROPOSED` now names, per-repo children still to come.
 The I/O weight only means something once #158 lands.
 
 ## PM2 survives a memory incident (hokon, 2026-11-21)
