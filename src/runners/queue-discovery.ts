@@ -405,7 +405,9 @@ export const ZOMBIE_MS = 86_400_000;
  * stronger: a loser now holds its slot for longer, not less, so racing the
  * standing fleet for a run is more expensive than this paragraph claimed.
  * Orphans are collected by the reap sweep, which deletes the REGISTRATION; the
- * unit ceiling is only a backstop against a wedged one.
+ * unit ceiling is only a backstop against a wedged one. Since fleet-manager#173
+ * the sweep also releases a loser whose job ran elsewhere once the reap grace
+ * is past, so a lost race now costs a slot for ~11 minutes, not 6.5 hours.
  * A run still queued after 90 s is one nothing standing could take, which is
  * exactly the case JIT exists for.
  *

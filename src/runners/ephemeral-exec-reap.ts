@@ -90,8 +90,9 @@ export async function reapJitRunners(
 		nowMs?: number;
 		/**
 		 * Jobs observed QUEUED this pass. A live idle JIT minted for one of them
-		 * past the grace is STRANDED and released (fleet-manager#2). Absent,
-		 * nothing live is.
+		 * past the grace is STRANDED and released (fleet-manager#2); one minted
+		 * for any other job is DISPLACED and released too (fleet-manager#173).
+		 * Absent, neither is.
 		 */
 		queuedJobIds?: ReadonlySet<number>;
 	} = {}
@@ -221,7 +222,31 @@ export async function reapJitRunners(
 				nowMs - parsed.mintedAtMs >= JIT_IDLE_LISTENER_MAX_MS
 					? parsed
 					: null;
-			if (liveUnits.has(r.name) && !stranded && !idleExpired) {
+			// DISPLACED (fleet-manager#173): live, positively idle, minted for a
+			// real job that was NOT read as queued. GitHub hands a queued job to
+			// whichever idle runner of its repo matches first, so the job a unit
+			// was minted for usually started on another runner a second before the
+			// unit itself did. The unit then waited for the repo's next job and
+			// held a slot (and, minted for a heavy job, the heavy hold) until
+			// JIT_IDLE_LISTENER_MAX_MS: 74 units and 231 slot-hours fleet-wide
+			// 11-23..11-30, claw-8 refused for 2.5 h on 11-27. Released at the same
+			// grace as an orphan. Measured: a later job given to such a unit
+			// started in 2 s against 9 s on its own fresh mint, 223 jobs in those
+			// 6.4 days, ~26 job-minutes in all, against 225 slot-hours held past
+			// the grace. A unit whose job IS queued is `stranded` above; the two
+			// differ only in the log line. Job id 0 is a proof or floor-probe
+			// runner, which waits for a dispatch it makes itself. No queue reading
+			// at all is "I could not look", not "not queued": nothing is released.
+			const displaced =
+				liveUnits.has(r.name) &&
+				r.busy === false &&
+				!stranded &&
+				opts.queuedJobIds !== undefined &&
+				parsed?.jobId != null &&
+				parsed.jobId > 0
+					? parsed
+					: null;
+			if (liveUnits.has(r.name) && !stranded && !idleExpired && !displaced) {
 				kept++;
 				continue;
 			}
@@ -251,7 +276,11 @@ export async function reapJitRunners(
 						: idleExpired
 							? `[ephemeral] released idle registration ${r.name} from ${repo}: live and idle ` +
 								`${Math.round((nowMs - idleExpired.mintedAtMs) / 60_000)}m after its mint, no job came`
-							: `[ephemeral] reaped orphaned registration ${r.name} from ${repo}`
+							: displaced
+								? `[ephemeral] released displaced registration ${r.name} from ${repo}: idle ` +
+									`${Math.round((nowMs - displaced.mintedAtMs) / 60_000)}m and its job ` +
+									`${displaced.jobId} is no longer queued — another runner took it`
+								: `[ephemeral] reaped orphaned registration ${r.name} from ${repo}`
 				);
 			} else {
 				logger.warn(`[ephemeral] failed to reap ${r.name} from ${repo}: ${res.status}`);

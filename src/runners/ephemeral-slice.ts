@@ -58,7 +58,8 @@ export const GITHUB_JOB_CEILING_SEC = 5 * 24 * 60 * 60;
  * An IDLE listener is not a job, and the backstop no longer bounds it in
  * hours: the reap sweep releases a live listener GitHub reports idle past
  * `JIT_IDLE_LISTENER_MAX_MS` (lib/jit-reap-cadence.ts, #116), which is the six
- * and a half hours this backstop used to give it.
+ * and a half hours this backstop used to give it, and much sooner (the reap
+ * grace) once the job it was minted for is no longer queued (#173).
  *
  * So why keep a `RuntimeMaxSec` at all rather than drop it the way
  * {@link buildWarmSpawnPlan} does? Because a JIT unit, unlike a warm listener,

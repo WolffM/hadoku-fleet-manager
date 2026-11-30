@@ -18,6 +18,12 @@
  * mints, and reads it for a live unit nothing else explains. A runner GitHub
  * gave to a lighter job is counted heavy until a listing shows its real job:
  * the hold errs towards holding.
+ *
+ * An IDLE unit stays counted too, on purpose: the job listings that say
+ * "busy" lag GitHub's assignment, and that lag is the window this record
+ * exists for. What bounds an idle one is the reap sweep. A unit whose job ran
+ * on another runner is released at the reap grace (fleet-manager#173); before
+ * that it idled up to 6.5 h and held its node's heavy hold the whole time.
  */
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';

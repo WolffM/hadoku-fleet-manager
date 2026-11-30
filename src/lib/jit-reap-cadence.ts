@@ -58,7 +58,11 @@ export const JIT_REAP_GRACE_MS = 10 * 60_000;
  * and a half hours. #116 raised that backstop to GitHub's five-day self-hosted
  * job ceiling, because the same number was killing real jobs; this keeps the
  * idle bound where it was rather than letting an idle listener hold a node's
- * slot for days. Deleting the registration is the whole release: the listener
+ * slot for days. Since fleet-manager#173 a listener whose name carries a real
+ * job id is released much sooner, at JIT_REAP_GRACE_MS, once that job is no
+ * longer queued (displaced) or still is (stranded); this bound is left for
+ * the names that cannot say, and for a sweep that read no queue. Deleting
+ * the registration is the whole release: the listener
  * sees "runner no longer exists on the server" and exits, as the stranded
  * release (fleet-manager#2) already relies on.
  */

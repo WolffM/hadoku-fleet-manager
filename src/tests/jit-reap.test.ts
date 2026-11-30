@@ -214,10 +214,69 @@ test('a live idle JIT past the grace beside its still-queued job is released', a
 	assert.equal(r.reaped, 1);
 });
 
-test('a stranded-looking JIT is kept when its job is NOT queued — it may be about to serve it', async () => {
-	const live = jobName('hokon', 120610233720, mins(15));
-	const h = harness({ runners: [{ id: 1, name: live, busy: false }], liveUnits: [live] });
-	await reapJitRunners(['WolffM/hadoku-bomberman'], ['hokon'], 'tok', h.gh, h.sh, {
+/**
+ * DISPLACED (fleet-manager#173). On 2026-11-27 dispatch minted a claw-8 unit
+ * for fleet-manager `publish` (heavy) at 04:47:30Z; GitHub gave the job to an
+ * idle claw-2 unit a second later. The claw-8 unit idled 390 min, holding a
+ * slot and claw-8's heavy hold, and refused the node work for 2.5 h. MUTATION:
+ * drop `displaced` from the live-unit guard and the first case fails; drop any
+ * one of its conditions and the case that isolates it fails.
+ */
+test('a live idle JIT past the grace whose job is NOT queued is released — another runner took it', async () => {
+	const lost = jobName('claw-8', 140318102996, mins(15));
+	const h = harness({ runners: [{ id: 1, name: lost, busy: false }], liveUnits: [lost] });
+	const stops: string[] = [];
+	const sh = async (node: string, cmd: string) => {
+		if (cmd.includes('systemctl --user stop')) stops.push(`${node}:${cmd}`);
+		return h.sh(node, cmd);
+	};
+	const r = await reapJitRunners(['WolffM/hadoku-bomberman'], ['claw-8'], 'tok', h.gh, sh, {
+		nowMs: NOW,
+		queuedJobIds: new Set([999]),
+	});
+	assert.deepEqual(h.deleted, [1]);
+	assert.equal(r.reaped, 1);
+	assert.equal(stops.length, 1, 'the unit is stopped too, so it no longer holds its slot');
+	assert.ok(stops[0].startsWith('claw-8:') && stops[0].includes(lost));
+});
+
+test('a displaced-looking JIT inside the grace is kept — its job may have just started on it', async () => {
+	const fresh = jobName('claw-8', 140318102996, mins(3));
+	const h = harness({ runners: [{ id: 1, name: fresh, busy: false }], liveUnits: [fresh] });
+	await reapJitRunners(['WolffM/hadoku-bomberman'], ['claw-8'], 'tok', h.gh, h.sh, {
+		nowMs: NOW,
+		queuedJobIds: new Set([999]),
+	});
+	assert.deepEqual(h.deleted, []);
+});
+
+test('a displaced-looking JIT whose listing omits `busy` is kept — only a positive idle releases it', async () => {
+	const unknown = jobName('claw-8', 140318102996, mins(15));
+	const h = harness({ runners: [{ id: 1, name: unknown }], liveUnits: [unknown] });
+	const gh = Object.assign(Object.create(h.gh) as typeof h.gh, {
+		get: async (path: string, token: string, repo?: string) => {
+			const list = (await h.gh.get(path, token, repo)) as { runners: { busy?: boolean }[] };
+			return { runners: list.runners.map(({ busy: _busy, ...r }) => r) };
+		},
+	});
+	await reapJitRunners(['WolffM/hadoku-bomberman'], ['claw-8'], 'tok', gh, h.sh, {
+		nowMs: NOW,
+		queuedJobIds: new Set([999]),
+	});
+	assert.deepEqual(h.deleted, []);
+});
+
+test('an idle JIT is kept when the pass read no queue at all — "could not look" is not "not queued"', async () => {
+	const idle = jobName('claw-8', 140318102996, mins(15));
+	const h = harness({ runners: [{ id: 1, name: idle, busy: false }], liveUnits: [idle] });
+	await reapJitRunners(['WolffM/hadoku-bomberman'], ['claw-8'], 'tok', h.gh, h.sh, { nowMs: NOW });
+	assert.deepEqual(h.deleted, []);
+});
+
+test('an idle proof runner (job id 0) past the grace is kept — it waits for its own dispatch', async () => {
+	const proof = jobName('claw-8', 0, mins(15));
+	const h = harness({ runners: [{ id: 1, name: proof, busy: false }], liveUnits: [proof] });
+	await reapJitRunners(['WolffM/hadoku-bomberman'], ['claw-8'], 'tok', h.gh, h.sh, {
 		nowMs: NOW,
 		queuedJobIds: new Set([999]),
 	});
@@ -289,7 +348,7 @@ test('a BUSY JIT eight hours in is kept — that is a long job, the #116 casualt
 	assert.deepEqual(h.deleted, []);
 });
 
-test('a live idle JIT younger than JIT_IDLE_LISTENER_MAX_MS is kept — it may still get a job', async () => {
+test('with no queue reading, a live idle JIT younger than JIT_IDLE_LISTENER_MAX_MS is kept', async () => {
 	const young = jobName('claw-1', 135447582122, JIT_IDLE_LISTENER_MAX_MS - mins(1));
 	const h = harness({ runners: [{ id: 1, name: young, busy: false }], liveUnits: [young] });
 	await reapJitRunners(['WolffM/x'], ['claw-1'], 'tok', h.gh, h.sh, { nowMs: NOW });
