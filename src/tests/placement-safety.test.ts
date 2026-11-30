@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { choosePlacement } from '../runners/placement.js';
 import { isForkSafe } from '../runners/placement-fork-safety.js';
 import { m, ORDER, installPlacementRig } from './helpers/placement-rig.js';
+import { floorForJob } from '../lib/job-reserve.js';
 
 installPlacementRig();
 
@@ -187,9 +188,9 @@ test('#187: the capped job itself is still refused on a slice its floor does not
 });
 
 test('#187: a job name the metrics never saw keeps the repo floor', () => {
-	// GitHub's display name (`name:`, a matrix suffix) is not GITHUB_JOB. An
-	// unmatched name must never loosen the floor.
-	for (const jobName of ['Game check', 'check (22)', undefined]) {
+	// GitHub's display name (`name:`) is not GITHUB_JOB. An unmatched name,
+	// or a shard whose job the metrics never saw, must never loosen the floor.
+	for (const jobName of ['Game check', 'lint (22)', 'check (ubuntu, 22)', undefined]) {
 		const p = choosePlacement(ORDER, [bombermanNode()], [], 'WolffM/hadoku-bomberman', {
 			jobName,
 		});
@@ -350,4 +351,58 @@ test('a node with no `repo` supplied never carries affinity', () => {
 	const p = choosePlacement(ORDER, [m('claw-2'), m('claw-1', { warmRepo: 'WolffM/hadoku_site' })]);
 	assert.equal(p.node, 'claw-2');
 	assert.equal(p.viaAffinity, false);
+});
+
+// --- a matrix shard is looked up as its job (fleet-manager#190) -------------
+
+/**
+ * cardtable on 2026-11-30: repo floor 8192 MB, `forge-e2e` 8192 and
+ * `forge-pvp` 6336 capped, `unit` never capped. claw-2's slice (~6.2 GB) is
+ * under every one of those floors, so only the shard's own entry decides.
+ */
+function cardtableClaw2(): ReturnType<typeof m> {
+	return m('claw-2', {
+		freeMb: 6200 + 1536,
+		sliceCeilingMb: 6200,
+		requiredMbByRepo: new Map([
+			[
+				'WolffM/hadoku-cardtable',
+				{
+					mb: 8192,
+					lowerBound: true,
+					jobFloorsMb: { 'forge-e2e': 8192, 'forge-pvp': 6336 },
+					unclippedJobs: ['check', 'unit', 'update'],
+				},
+			],
+		]),
+	});
+}
+
+test("#190: `unit (1/2)` is cardtable's never-capped `unit`, not the repo floor", () => {
+	for (const jobName of ['unit (1/2)', 'unit (2/2)']) {
+		const p = choosePlacement(ORDER, [cardtableClaw2()], [], 'WolffM/hadoku-cardtable', {
+			jobName,
+		});
+		assert.equal(p.node, 'claw-2', `${jobName} must place: ${JSON.stringify(p.passed)}`);
+	}
+});
+
+test("#190: `forge-e2e (3)` carries forge-e2e's own floor", () => {
+	const p = choosePlacement(ORDER, [cardtableClaw2()], [], 'WolffM/hadoku-cardtable', {
+		jobName: 'forge-e2e (3)',
+	});
+	assert.equal(p.node, undefined);
+	assert.match(p.passed[0].reason, /^placement: job forge-e2e's known floor is 8192MB/);
+});
+
+test("#190: an exact entry wins over the shard's kind", () => {
+	const own = {
+		mb: 8192,
+		lowerBound: true,
+		jobFloorsMb: { 'unit (1/2)': 9000 },
+		unclippedJobs: ['unit'],
+	};
+	assert.deepEqual(floorForJob(own, 'unit (1/2)'), { mb: 9000, job: 'unit (1/2)' });
+	assert.equal(floorForJob(own, 'unit (2/2)'), undefined);
+	assert.deepEqual(floorForJob(own, 'forge-e2e (3)'), { mb: 8192 });
 });

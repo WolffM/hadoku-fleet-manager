@@ -12,6 +12,7 @@
  * the identical per-unit cap the dispatcher's own sizing computes — the same
  * reason `jobReserve` is here rather than in `ephemeral-slice.ts`.
  */
+import { jobKind } from './job-kind.js';
 
 /**
  * What a job is RESERVED at when nothing has measured it.
@@ -30,6 +31,38 @@
  * It is an ESTIMATE of appetite, which is all a reservation ever was.
  */
 export const JOB_RESERVE_DEFAULT_MB = 4096;
+
+/**
+ * How much headroom a lower-bound floor needs ABOVE the cap that produced it,
+ * before a node's slice counts as clearing it (#76, manager correction
+ * 2026-10-02).
+ *
+ * THE FLOOR IS THE CAP THE JOB WAS KILLED AT, so its true need is STRICTLY
+ * above it — "lower bound" means exactly that, not "approximately this". A
+ * slice that merely exceeds the floor by a few megabytes is still gambling
+ * that the uncapped need happens to land in that gap: claw-2 measured at
+ * 6,336 MB against brave-quartet's 6,313 MB floor admitted on a 23 MB
+ * margin — a coin flip away from the exact "start and kill" shape (#26) this
+ * lane exists to stop, not a cleared floor.
+ *
+ * 10%. Not measured from a distribution (there isn't one — the whole point of
+ * a capped run is that nothing sampled past the cap), so this is a safety
+ * margin, not a percentile. Beside `JOB_RESERVE_DEFAULT_MB`'s own precedent:
+ * that constant is "an ESTIMATE of appetite", chosen to clear a measured worst
+ * case with margin; this one is the same shape of judgement call for a number
+ * that cannot be measured past its own ceiling at all.
+ */
+export const LOWER_BOUND_HEADROOM = 0.1;
+
+/**
+ * What a node's slice must reach to clear a lower-bound floor: the floor plus
+ * {@link LOWER_BOUND_HEADROOM}. `admitMint`'s placement clause refuses a node
+ * whose slice ceiling is under it, and check-queue-health's drain hold
+ * (#188) asks the same question to know which nodes could EVER take a job.
+ */
+export function floorWithHeadroom(floorMb: number): number {
+	return Math.ceil(floorMb * (1 + LOWER_BOUND_HEADROOM));
+}
 
 /** A repo's derived reserve, as `reconcile --write-coverage` writes it. */
 export interface RepoReserve {
@@ -79,8 +112,16 @@ export interface RepoFloor {
  *     of any ordinary repo;
  *   - a job name the metrics have never seen keeps the repo floor. The
  *     dispatcher holds GitHub's display name and job-metrics holds
- *     `GITHUB_JOB`; they differ for a job with `name:` or a matrix, and
- *     "I could not match it" must never admit a job a slice cannot hold.
+ *     `GITHUB_JOB`; they differ for a job with `name:`, and "I could not
+ *     match it" must never admit a job a slice cannot hold.
+ *
+ * A MATRIX SHARD IS LOOKED UP AS ITS JOB (#190). GitHub shows `unit (1/2)`
+ * and `forge-e2e (3)`; job-metrics records `unit` and `forge-e2e`. On
+ * 2026-11-30 cardtable's `unit` was in `unclippedJobs`, yet every `unit (N/2)`
+ * shard fell through to the repo's 8192 MB floor and claw-2 refused it 313
+ * times while the rest of the pool ran Forge. The exact name is asked first,
+ * so a job whose own `name:` happens to end in a parenthesis keeps its entry;
+ * only a name with no entry of its own is asked again as its {@link jobKind}.
  */
 export function floorForJob(
 	own: RepoFloor | undefined,
@@ -89,9 +130,11 @@ export function floorForJob(
 	if (!own?.lowerBound) return undefined;
 	const floors = own.jobFloorsMb;
 	if (jobName !== undefined && floors) {
-		const jobMb = Object.hasOwn(floors, jobName) ? floors[jobName] : undefined;
-		if (typeof jobMb === 'number') return { mb: jobMb, job: jobName };
-		if (own.unclippedJobs?.includes(jobName)) return undefined;
+		for (const name of new Set([jobName, jobKind(jobName)])) {
+			const jobMb = Object.hasOwn(floors, name) ? floors[name] : undefined;
+			if (typeof jobMb === 'number') return { mb: jobMb, job: name };
+			if (own.unclippedJobs?.includes(name)) return undefined;
+		}
 	}
 	return { mb: own.mb };
 }

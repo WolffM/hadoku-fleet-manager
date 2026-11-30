@@ -9,11 +9,11 @@ import {
 	parseJitName,
 } from '../lib/jit-naming.js';
 import {
-	LOWER_BOUND_HEADROOM,
 	WORK_FREE_FLOOR_MB,
 	admitMint,
 	assertSafeJitConfig,
 } from '../runners/ephemeral-admission.js';
+import { LOWER_BOUND_HEADROOM } from '../lib/job-reserve.js';
 import { slotDir } from '../runners/ephemeral.js';
 import { choosePlacement } from '../runners/placement.js';
 import { type NodeState } from '../runners/placement-node-state.js';

@@ -1462,8 +1462,8 @@
   },
   {
     "glob": "src/lib/job-kind.ts",
-    "layer": "automation",
-    "why": "Reclassified wave clean-1 lane C (cut (iii)): `jobKind` is domain-blind (one pure regex strip, no imports at all) and is already imported identically by ci-scheduling (speed-tier.ts, traffic.ts \u2014 same domain, legal), observation (job-history-stats.ts, job-rollups.ts, node-regression.ts) and lifecycle (prove-job.ts). Filing it under ci-scheduling made every one of those other-domain imports a violation that is not really about scheduling at all. `layer-map.mjs`'s own header already names this shape \u2014 a generic, domain-blind utility with no placement rule of its own \u2014 and assigns it to automation as the least-wrong flat layer (blank-comments.mjs, emit.mjs, yaml-comments.mjs); jobKind fits the same description, so it moves to the same layer rather than staying a one-off exception."
+    "layer": "config",
+    "why": "Zero imports, one pure regex strip, imported by every domain. Was automation (wave clean-1 lane C, as the least-wrong flat layer for a domain-blind utility); moved to config for #190, the same move yaml-comments.mjs and test-git-identity.mjs made in wave clean-1 lane D: config is the true floor of the stack, and job-reserve.ts (config) needs it so floorForJob finds a matrix shard's own floor. Every existing importer sits above config and stays legal."
   },
   {
     "glob": "scripts/backstop-switch.mjs",

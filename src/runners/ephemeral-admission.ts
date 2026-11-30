@@ -9,6 +9,7 @@
  * unchanged.
  */
 import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
+import { LOWER_BOUND_HEADROOM, floorWithHeadroom } from '../lib/job-reserve.js';
 export { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
 
 export interface AdmissionInput {
@@ -136,28 +137,6 @@ export interface AdmissionResult {
 }
 
 /**
- * How much headroom a lower-bound floor needs ABOVE the cap that produced it,
- * before a node's slice counts as clearing it (#76, manager correction
- * 2026-10-02).
- *
- * THE FLOOR IS THE CAP THE JOB WAS KILLED AT, so its true need is STRICTLY
- * above it — "lower bound" means exactly that, not "approximately this". A
- * slice that merely exceeds the floor by a few megabytes is still gambling
- * that the uncapped need happens to land in that gap: claw-2 measured at
- * 6,336 MB against brave-quartet's 6,313 MB floor admitted on a 23 MB
- * margin — a coin flip away from the exact "start and kill" shape (#26) this
- * lane exists to stop, not a cleared floor.
- *
- * 10%. Not measured from a distribution (there isn't one — the whole point of
- * a capped run is that nothing sampled past the cap), so this is a safety
- * margin, not a percentile. Beside `JOB_RESERVE_DEFAULT_MB`'s own precedent:
- * that constant is "an ESTIMATE of appetite", chosen to clear a measured worst
- * case with margin; this one is the same shape of judgement call for a number
- * that cannot be measured past its own ceiling at all.
- */
-export const LOWER_BOUND_HEADROOM = 0.1;
-
-/**
  * Free-MB floor on the filesystem holding `~/.hadoku/jit` below which a node
  * is refused a mint (#101) — same reasoning and same value as
  * {@link TMP_FREE_FLOOR_MB}: JIT payloads and job workspaces land here, and a
@@ -214,8 +193,8 @@ export function admitMint(i: AdmissionInput): AdmissionResult {
 	// corrected 2026-10-02): that is the brave-quartet shape (#26) with extra
 	// digits, not a cleared floor.
 	if (i.requiredIsLowerBound && typeof i.sliceCeilingMb === 'number') {
-		const floorWithHeadroom = Math.ceil(i.requiredMb * (1 + LOWER_BOUND_HEADROOM));
-		if (i.sliceCeilingMb < floorWithHeadroom) {
+		const needMb = floorWithHeadroom(i.requiredMb);
+		if (i.sliceCeilingMb < needMb) {
 			return {
 				ok: false,
 				reason:
@@ -223,7 +202,7 @@ export function admitMint(i: AdmissionInput): AdmissionResult {
 					`${i.requiredMb}MB — every run that produced ` +
 					`it was itself capped (OOM-killed, or pinned at a node's own ceiling), so the true ` +
 					`need is above it — and this node's slice tops out at ${i.sliceCeilingMb}MB, under ` +
-					`the ${floorWithHeadroom}MB (${Math.round(LOWER_BOUND_HEADROOM * 100)}% headroom) ` +
+					`the ${needMb}MB (${Math.round(LOWER_BOUND_HEADROOM * 100)}% headroom) ` +
 					`this floor needs before the slice counts as clearing it`,
 			};
 		}
