@@ -83,7 +83,7 @@ import { backstopNodeNames } from '../dist/lib/node-role.js';
 import { nodeOf } from '../dist/runners/census.js';
 import { readJobQueued } from '../dist/runners/job-queued-log.js';
 import { loadManifest } from './lib/fleet-exec.mjs';
-import { drainHoldContext, describeDrainHold } from './lib/queue-drain-hold.mjs';
+import { carryHolds, drainHoldContext, describeDrainHold } from './lib/queue-drain-hold.mjs';
 import { createEmitter } from './lib/emit.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
@@ -454,9 +454,11 @@ for (const r of runs) {
 		r.queuedJobs = jobs.queuedJobs;
 		r.runningJobs = jobs.runningJobs;
 		r.saturated = isSaturated(jobs.queuedJobs, repoRunners(r.repo), { isBackstop });
-		r.drainHeld = drainHold.holdOf(jobs.queuedJobs);
+		r.drainHeld = drainHold.holdOf(r.repo, jobs.queuedJobs);
 	}
 }
+// A run once held is aged from the hold's end, not its creation (#188).
+carryHolds(runs, { unread: unreadable, log, nowMs: sweptAt });
 // Past the stuck ceiling, busy is capacity only if the pool is turning over
 // (fleet-manager#75); that costs one more read per such repo. A separate pass
 // so every queued run's own running jobs are in hand first: GitHub lists a

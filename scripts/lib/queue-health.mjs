@@ -326,6 +326,11 @@ export const CLOCK_SKEW_TOLERANCE_SEC = 60;
  *   releases it to `queued`. Only the `queued` webhook delivery records that
  *   moment, and mgmt-api keeps it (`dist/runners/job-queued-log.js`);
  *   `queuedSinceOf` below measures each queued job from it.
+ *
+ *   `heldUntil` — set by `carryHolds` (queue-drain-hold.mjs, #188) on a run an
+ *   earlier sweep saw held by a dated drain that has since ended. The run is
+ *   measured from that end when it is later than the above: before it, no
+ *   node that could take the run was serving.
  */
 export function summariseQueue(
 	runs,
@@ -349,7 +354,9 @@ export function summariseQueue(
 	/** Every node that could take them is under a dated drain — queue-drain-hold.mjs. */
 	const drainHeld = [];
 	for (const r of runs) {
-		const since = Number.isFinite(Date.parse(r.queuedSince)) ? r.queuedSince : r.createdAt;
+		const queued = Number.isFinite(Date.parse(r.queuedSince)) ? r.queuedSince : r.createdAt;
+		// A run a dated drain held waits from the hold's end (#188, `carryHolds`).
+		const since = Date.parse(r.heldUntil) > Date.parse(queued) ? r.heldUntil : queued;
 		const rawAgeSec = Math.round((nowMs - Date.parse(since)) / 1000);
 		if (!Number.isFinite(rawAgeSec)) continue;
 		// A RUN GITHUB NEVER EXPANDED INTO JOBS IS NOT FLEET WORK. The fleet can
