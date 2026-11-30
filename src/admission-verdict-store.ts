@@ -129,3 +129,29 @@ export function refusedRunsFor(node: string, nowMs: number): RefusedRun[] {
 export function __resetRefusedRunsForTesting(): void {
 	refusedRunsByNode = new Map();
 }
+
+/**
+ * WHEN EACH NODE WAS LAST GIVEN A JOB (fleet-manager#189). The starved alert
+ * measured idle time from job-history, whose rows are written when a job
+ * FINISHES: on 2026-11-30 claw-8 took forge-e2e (2) at 08:00:12Z, the row
+ * landed ~08:27Z, and at 08:09Z the alert read claw-8 as idle since the day
+ * before. A successful mint is a job placed on that node; the dispatcher
+ * notes it here and `checkStarvation` reads it. In memory, like the rest of
+ * this file; runner-health carries the latest value in its own snapshot.
+ */
+let lastPlacedByNode = new Map<string, number>();
+
+/** One successful placement of a job on `node` at `atMs`. */
+export function notePlaced(node: string, atMs: number): void {
+	if (atMs > (lastPlacedByNode.get(node) ?? -Infinity)) lastPlacedByNode.set(node, atMs);
+}
+
+/** node -> epoch ms of its last placement this process saw. A copy. */
+export function lastPlacements(): ReadonlyMap<string, number> {
+	return new Map(lastPlacedByNode);
+}
+
+/** Test seam. Not part of the supported API. */
+export function __resetPlacementsForTesting(): void {
+	lastPlacedByNode = new Map();
+}

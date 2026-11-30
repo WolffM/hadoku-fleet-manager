@@ -103,6 +103,13 @@ export interface RunnerHealthSnapshot {
 	 */
 	starved?: Record<string, boolean>;
 	/**
+	 * node -> the last moment runner-health saw it given work or held by plan
+	 * (#189, `idleAnchor`): `placed` (the dispatcher minted for it) or
+	 * `drained`. Persisted so a restart does not forget a drain that ended
+	 * while the job-history row of the node's next job is still unwritten.
+	 */
+	activeAt?: Record<string, NodeActivity>;
+	/**
 	 * node -> `checkDiskWatch`'s verdict this tick (wave 4c §F) — the `_work`
 	 * filesystem read early, before admission itself would refuse a mint. An
 	 * absent key is "never looked yet" (the `ephemeral-tick.ts` hunk has not
@@ -119,6 +126,12 @@ export interface RunnerHealthSnapshot {
 	 * the hourly repeat this replaced.
 	 */
 	tmpSmall?: Record<string, number>;
+}
+
+/** One node's latest activity, for {@link RunnerHealthSnapshot.activeAt}. */
+export interface NodeActivity {
+	at: string;
+	why: 'placed' | 'drained';
 }
 
 export let lastSnapshot: RunnerHealthSnapshot | null = null;
@@ -254,6 +267,8 @@ export type TickReport = {
 	supervision_unreachable?: string[];
 	/** @see RunnerHealthSnapshot.starved */
 	starved?: Record<string, boolean>;
+	/** @see RunnerHealthSnapshot.activeAt */
+	active_at?: Record<string, NodeActivity>;
 	/** @see RunnerHealthSnapshot.diskWatch */
 	diskWatch?: Record<string, DiskWatchLevel>;
 	/** @see RunnerHealthSnapshot.tmpSmall */
@@ -307,6 +322,8 @@ export function captureSnapshot(
 		oomReruns: data.oom_reruns,
 		floorBreach,
 		starved: data.starved,
+		// A tick that never reached checkStarvation keeps what the last one knew.
+		activeAt: data.active_at ?? lastSnapshot?.activeAt,
 		diskWatch: data.diskWatch,
 		tmpSmall: data.tmp_small,
 	};

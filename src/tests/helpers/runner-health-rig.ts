@@ -55,6 +55,7 @@ import { __setFleetProbeForTesting } from '../../fleet-probe-store.js';
 import { __resetSickForTesting } from '../../lib/sick-node.js';
 import { writeDrain } from '../../runners/drain.js';
 import { __resetAdmissionVerdictsForTesting } from '../../runners/ephemeral-tick.js';
+import { __resetPlacementsForTesting } from '../../admission-verdict-store.js';
 import { __setWorkloadGateContextForTesting } from '../../workload-gate-store.js';
 import { __resetDiskReadingsForTesting } from '../../runners/disk-watch.js';
 import { __resetNodeRegressionForTesting } from '../../runners/node-regression.js';
@@ -366,6 +367,8 @@ export function installRunnerHealthRig(): void {
 		// reset in this block — a verdict set in one test must not survive to the
 		// next.
 		__resetAdmissionVerdictsForTesting();
+		// #189: the dispatcher's placement record, the same store's other half.
+		__resetPlacementsForTesting();
 		// Wave 4c §F: same leak class, a different module (`disk-watch.ts`) — a
 		// reading set in one test must not survive to the next.
 		__resetDiskReadingsForTesting();

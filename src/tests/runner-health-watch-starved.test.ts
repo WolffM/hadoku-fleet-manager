@@ -10,14 +10,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { appendFileSync } from 'node:fs';
+import { flushWrites } from '../lib/atomic-json.js';
 import { __resetJobHistoryForTesting, historyFile } from '../job-history-store.js';
 
 import { tick, __resetRunnerHealthAlertsForTesting } from '../runner-health.js';
-import { STARVED_NO_JOB_MS, __setSupervisionCheckerForTesting } from '../runner-health-watch.js';
-import { getRunnerHealthSnapshot } from '../runner-health-snapshot.js';
+import {
+	STARVED_NO_JOB_MS,
+	idleAnchor,
+	__setSupervisionCheckerForTesting,
+} from '../runner-health-watch.js';
+import { __resetSnapshotForTesting, getRunnerHealthSnapshot } from '../runner-health-snapshot.js';
 import { __resetAdmissionVerdictsForTesting } from '../runners/ephemeral-tick.js';
 import {
 	__setAdmissionVerdictsForTesting,
+	notePlaced,
 	noteRefusedRuns,
 	__resetRefusedRunsForTesting,
 } from '../admission-verdict-store.js';
@@ -586,4 +592,90 @@ test('starved: the page splits the floor into node floor and hosting hold-back, 
 		/Refused here: WolffM\/hadoku-cardtable \(memory: 8914MB free, this repo peaks at 6313MB/
 	);
 	__resetRefusedRunsForTesting();
+});
+
+// ── the idle clock stops at a drain and at a placement (#189) ───────────────
+//
+// 11-30 08:09Z: claw-8 paged "refused by MEMORY admission for 20.7h (no job
+// started since 2026-11-29T11:28:29Z)". A dated drain held it 11-29 11:30Z to
+// 11-30 07:59Z, and it took forge-e2e (2) at 08:00:12Z, a job whose history
+// row lands only when it ends. Played here on claw-6, the node the rig's
+// verdict fixtures already describe.
+
+const CLAW6_DRAINED: AdmissionVerdict = {
+	ok: false,
+	clause: 'drained',
+	availableMb: 0,
+	needMb: 0,
+	reserveBasis: 'node',
+	reason: 'drained: lease: planned hold',
+};
+
+function oldClaw6AndBusyClaw1() {
+	writeJobRecord({ runner: 'claw-1', startedAt: new Date(Date.now() - 5 * 60_000).toISOString() });
+	writeJobRecord({
+		runner: 'claw-6',
+		startedAt: new Date(Date.now() - WELL_PAST_STARVED_MS).toISOString(),
+	});
+}
+
+test('#189: a node just out of a drain is not starved: its idle clock starts at the drain', async () => {
+	oldClaw6AndBusyClaw1();
+	installFetch({ runners: LIVE_LISTING });
+	__setAdmissionVerdictsForTesting(new Map([['claw-6', CLAW6_DRAINED]]));
+	await tick('tok');
+	assert.equal(getRunnerHealthSnapshot()?.activeAt?.['claw-6']?.why, 'drained');
+
+	__setAdmissionVerdictsForTesting(new Map([['claw-6', CLAW6_MEMORY_REFUSAL]]));
+	await tick('tok');
+	assert.equal(getRunnerHealthSnapshot()?.starved?.['claw-6'], false);
+	assert.equal(starvedPings().length, 0);
+});
+
+test('#189: the drain is remembered across a restart, through the persisted snapshot', async () => {
+	oldClaw6AndBusyClaw1();
+	installFetch({ runners: LIVE_LISTING });
+	__setAdmissionVerdictsForTesting(new Map([['claw-6', CLAW6_DRAINED]]));
+	await tick('tok');
+	// mgmt-api restarts: module memory goes, the snapshot file stays.
+	await flushWrites();
+	__resetSnapshotForTesting();
+	__setAdmissionVerdictsForTesting(new Map([['claw-6', CLAW6_MEMORY_REFUSAL]]));
+	await tick('tok');
+	assert.equal(starvedPings().length, 0);
+});
+
+test('#189: a job PLACED on the node counts as a start, before its history row exists', async () => {
+	oldClaw6AndBusyClaw1();
+	notePlaced('claw-6', Date.now() - 9 * 60_000);
+	__setAdmissionVerdictsForTesting(new Map([['claw-6', CLAW6_MEMORY_REFUSAL]]));
+	installFetch({ runners: LIVE_LISTING });
+	await tick('tok');
+	assert.equal(getRunnerHealthSnapshot()?.starved?.['claw-6'], false);
+	assert.equal(starvedPings().length, 0);
+});
+
+test('#189: an old placement still pages, and the alert names the placement, not a start', async () => {
+	oldClaw6AndBusyClaw1();
+	const placedAt = Date.now() - STARVED_NO_JOB_MS - 30 * 60_000;
+	notePlaced('claw-6', placedAt);
+	__setAdmissionVerdictsForTesting(new Map([['claw-6', CLAW6_MEMORY_REFUSAL]]));
+	installFetch({ runners: LIVE_LISTING });
+	await tick('tok');
+	assert.equal(starvedPings().length, 1);
+	assert.match(starvedPings()[0]!, /for 2\.5h \(no job placed since /);
+	assert.match(starvedPings()[0]!, new RegExp(new Date(placedAt).toISOString()));
+});
+
+test('#189: idleAnchor takes the latest of start, placement and drain, and says which', () => {
+	const t = Date.parse('2026-11-30T08:09:00Z');
+	const drainedAt = { at: '2026-11-30T07:55:00.000Z', why: 'drained' as const };
+	const start = Date.parse('2026-11-29T11:28:29Z');
+	assert.deepEqual(idleAnchor(start, drainedAt), {
+		atMs: Date.parse(drainedAt.at),
+		why: 'drained',
+	});
+	assert.deepEqual(idleAnchor(t, drainedAt), { atMs: t, why: 'started' });
+	assert.deepEqual(idleAnchor(start, undefined), { atMs: start, why: 'started' });
+	assert.equal(idleAnchor(undefined, undefined), undefined);
 });

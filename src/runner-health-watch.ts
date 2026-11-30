@@ -8,7 +8,11 @@ import { logger, postDiscord as postDiscordSink } from './host.js';
 import { loadFleetNodeNames, loadEphemeralNodes } from './lib/manifest.js';
 import { jobRecords } from './job-history-store.js';
 import { lastStartByNode } from './job-history-index.js';
-import { admissionVerdictsForReport, refusedRunsFor } from './admission-verdict-store.js';
+import {
+	admissionVerdictsForReport,
+	lastPlacements,
+	refusedRunsFor,
+} from './admission-verdict-store.js';
 import type { ReserveSource } from './lib/job-reserve.js';
 import { ADVISORY_REPAGE_MS, alertDue, alertOnce, clearAlert } from './lib/alert-ledger.js';
 import { selfHostname } from './lib/runner-health-shared.js';
@@ -39,7 +43,7 @@ import { TMP_FREE_FLOOR_MB } from './lib/jit-naming.js';
 
 import { checkNodeRegressions, defaultGatedKinds } from './runners/node-regression.js';
 import { lastSnapshot, getRunnerHealthSnapshot } from './runner-health-snapshot.js';
-import type { TickReport } from './runner-health-snapshot.js';
+import type { NodeActivity, TickReport } from './runner-health-snapshot.js';
 
 /**
  * Host-side supervision probe, or null to skip it.
@@ -159,7 +163,9 @@ export const STARVED_NO_JOB_MS = 2 * 60 * 60 * 1000;
  *       `placement.ts`'s `refusalFor`, after `admitMint` already said `ok`,
  *       so the generic verdict here never sees it.
  *   (b) that node's LAST STARTED JOB (job history, persisted — survives a
- *       restart) is older than {@link STARVED_NO_JOB_MS}.
+ *       restart) is older than {@link STARVED_NO_JOB_MS} — and so are its last
+ *       PLACEMENT and the last tick that saw it DRAINED (#189, see
+ *       {@link idleAnchor}).
  *   (c) EVIDENCE OF DEMAND: some OTHER node started a job since this node's
  *       idle window began, or the queue is non-empty right now. An idle
  *       fleet is never a finding — a node with nothing to do is not starved
@@ -196,7 +202,8 @@ export const STARVED_NO_JOB_MS = 2 * 60 * 60 * 1000;
  * touched when `lastStartByNode` (`job-history-index.ts`) shows a job genuinely started
  * within {@link STARVED_NO_JOB_MS}, which is the one fact that means the
  * starvation actually ended rather than admission merely sitting on a
- * boundary.
+ * boundary. Since #189 a job PLACED on the node (the dispatcher's mint) and a
+ * tick that saw the node DRAINED count as that fact too: see {@link idleAnchor}.
  */
 /**
  * Where the generic check's reserve came from, in words. `default` was printed
@@ -209,24 +216,81 @@ const BASIS_WORDS: Record<ReserveSource, string> = {
 	default: 'basis: default, no job measured on this node',
 };
 
+/**
+ * WHERE A NODE'S IDLE WINDOW BEGAN (fleet-manager#189): the latest of its last
+ * job START (job-history), its last PLACEMENT (the dispatcher's mint), and the
+ * last tick that saw it DRAINED. On 2026-11-30 08:09Z claw-8 paged "refused by
+ * MEMORY admission for 20.7h". It had been under a dated planned drain from
+ * 11-29 11:30Z to 07:59Z, and had taken forge-e2e (2) at 08:00:12Z. That job's
+ * history row lands only when the job ends, so the alert counted the drain,
+ * and the job it was running, as admission refusing it. A drained node is
+ * held by plan and a placed one has work; neither interval is starvation.
+ */
+export function idleAnchor(
+	startedMs: number | undefined,
+	activity: NodeActivity | undefined
+): { atMs: number; why: 'started' | NodeActivity['why'] } | undefined {
+	const seenMs = activity ? Date.parse(activity.at) : NaN;
+	if (Number.isFinite(seenMs) && !(startedMs !== undefined && startedMs >= seenMs))
+		return { atMs: seenMs, why: activity!.why };
+	return startedMs === undefined ? undefined : { atMs: startedMs, why: 'started' };
+}
+
+/** The later of a node's recorded activity and what this tick saw (#189). */
+function latestActivity(
+	prev: NodeActivity | undefined,
+	placedMs: number | undefined,
+	drainedNow: boolean,
+	nowMs: number
+): NodeActivity | undefined {
+	const seen: NodeActivity[] = [
+		...(prev ? [prev] : []),
+		...(placedMs !== undefined
+			? [{ at: new Date(placedMs).toISOString(), why: 'placed' as const }]
+			: []),
+		...(drainedNow ? [{ at: new Date(nowMs).toISOString(), why: 'drained' as const }] : []),
+	];
+	return seen.reduce<NodeActivity | undefined>(
+		(a, b) => (a === undefined || Date.parse(b.at) > Date.parse(a.at) ? b : a),
+		undefined
+	);
+}
+
+const ANCHOR_WORDS: Record<'started' | NodeActivity['why'], string> = {
+	started: 'no job started since',
+	placed: 'no job placed since',
+	drained: 'idle since its drain ended, last seen drained',
+};
+
 export async function checkStarvation(data: TickReport): Promise<void> {
 	const nowMs = Date.now();
 	const nodeNames = loadFleetNodeNames();
 	const lastStarted = lastStartByNode(nodeNames);
+	const placed = lastPlacements();
 	const verdicts = admissionVerdictsForReport();
 	const queuedNow = data.queued_now ?? 0;
 	const prevStarved = lastSnapshot?.starved ?? {};
+	const prevActive = getRunnerHealthSnapshot()?.activeAt ?? {};
 	const starved: Record<string, boolean> = {};
+	const activeAt: Record<string, NodeActivity> = {};
+	// Evidence of demand elsewhere: a job started OR placed on another node.
+	const startedOrPlaced = new Map(lastStarted);
+	for (const [n, t] of placed)
+		if (t > (startedOrPlaced.get(n) ?? -Infinity)) startedOrPlaced.set(n, t);
 
 	for (const node of loadEphemeralNodes()) {
 		const verdict = verdicts.get(node);
+		const drainedNow = verdict !== undefined && !verdict.ok && verdict.clause === 'drained';
+		const activity = latestActivity(prevActive[node], placed.get(node), drainedNow, nowMs);
+		if (activity) activeAt[node] = activity;
 		if (verdict === undefined) {
 			// COULD NOT LOOK — see this function's own docblock. Carry the last
 			// known reading forward; do not touch the alert ledger either way.
 			starved[node] = prevStarved[node] ?? false;
 			continue;
 		}
-		const last = lastStarted.get(node);
+		const anchor = idleAnchor(lastStarted.get(node), activity);
+		const last = anchor?.atMs;
 		const idleMs = last === undefined ? Infinity : nowMs - last;
 		// THE STARVATION GENUINELY ENDED: a job actually started, however the
 		// CURRENT verdict reads. Checked FIRST and ahead of the clause check,
@@ -256,7 +320,7 @@ export async function checkStarvation(data: TickReport): Promise<void> {
 		// this node's OWN idle window began — never-started falls back to the
 		// threshold window, which is the most conservative window available.
 		const windowStartMs = last ?? nowMs - STARVED_NO_JOB_MS;
-		const othersActive = [...lastStarted].some(([n, t]) => n !== node && t >= windowStartMs);
+		const othersActive = [...startedOrPlaced].some(([n, t]) => n !== node && t >= windowStartMs);
 		if (!othersActive && queuedNow <= 0) {
 			// Idle fleet. Not a finding — see (c) above. Still no job ran, so
 			// the ledger (if armed) stays armed — same "only a real job clears
@@ -266,8 +330,10 @@ export async function checkStarvation(data: TickReport): Promise<void> {
 		}
 		starved[node] = true;
 		const idleH = (idleMs / 3_600_000).toFixed(1);
-		const lastJobAt =
-			last === undefined ? 'never (no job in the retained window)' : new Date(last).toISOString();
+		const since =
+			anchor === undefined
+				? 'no job started since never (no job in the retained window)'
+				: `${ANCHOR_WORDS[anchor.why]} ${new Date(anchor.atMs).toISOString()}`;
 		// NAMES THE REPORTER, NOT THE NODE'S LOCATION (#101 send-back): the
 		// original wording — "starved on hokon: claw-6 …" — reads as claw-6
 		// LIVING on hokon, which is false; hokon is only where this check runs.
@@ -295,12 +361,13 @@ export async function checkStarvation(data: TickReport): Promise<void> {
 		await alertOnce(
 			`starved:${node}`,
 			`🥀 **starved** (reported by \`${selfHostname()}\`): \`${node}\` has been refused by ` +
-				`${clauseWord} admission for ${idleH}h (no job started since ${lastJobAt}) while other ` +
+				`${clauseWord} admission for ${idleH}h (${since}) while other ` +
 				`claws kept working — ${clauseDetail}: ${verdict.reason}.${refusedLine}`,
 			ADVISORY_REPAGE_MS
 		);
 	}
 	data.starved = starved;
+	data.active_at = activeAt;
 }
 
 /**

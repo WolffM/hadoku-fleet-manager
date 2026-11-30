@@ -38,7 +38,7 @@ import { finishedRunners, forgetFinishedRunner } from './dispatch-hint.js';
 import { REAP_INTERVAL_MS } from '../lib/jit-reap-cadence.js';
 import { JIT_PREFIX, WARM_PREFIX, parseJitName } from '../lib/jit-naming.js';
 import { recordCapacityLedger } from './capacity-ledger.js';
-import { noteRefusedRuns } from '../admission-verdict-store.js';
+import { notePlaced, noteRefusedRuns } from '../admission-verdict-store.js';
 import { nodeOf } from './census.js';
 import { recordDispatchDay } from './dispatch-daily.js';
 import { decisionLogEnabled } from './decision-log.js';
@@ -521,6 +521,7 @@ export async function runDispatchPass(
 		book?.minted(action.jobId, action.runnerName, res);
 		if (res.ok) {
 			minted++;
+			notePlaced(action.node, nowMs);
 			if (action.viaAffinity) mintedViaAffinity++;
 			if (action.affinityMoved) mintedAffinityMoved++;
 			if (action.heavy) {
