@@ -1156,6 +1156,19 @@
     "part": "core"
   },
   {
+    "glob": "scripts/lan-pin.mjs",
+    "layer": "domain",
+    "domain": "lifecycle",
+    "part": "run",
+    "why": "The 11-30 outage's DHCP pin: the same check/--confirm shape as apt-security.mjs, a node's system config converged from the manifest."
+  },
+  {
+    "glob": "scripts/lib/lan-pin.mjs",
+    "layer": "domain",
+    "domain": "lifecycle",
+    "part": "core"
+  },
+  {
     "glob": "scripts/lib/operator-sudo.mjs",
     "layer": "config",
     "why": "What the role declaration says the fleet may do as root \u2014 read off config."

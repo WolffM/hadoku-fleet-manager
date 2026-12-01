@@ -142,6 +142,30 @@ member down. With no storage node at all it says
 manifest's say alone — a capability a probe cannot confirm is not offered,
 even if the operator believes it should be there.
 
+### Keeping a LAN address through a power cut
+
+**What it does.** `fleet lan-pin` makes each node's DHCP client refuse the
+servers listed in the manifest's `lan.denyDhcpServers` (a bridge that falls
+back to its factory router mode, say), and ask for the address in its
+`machines[].lan` record. A node then holds its address through a gateway
+that comes back with its reservations wiped. It also reports two things it
+observes rather than reads from config: whether a DHCP client is actually
+running on the node's LAN interface, and whether the current lease came from
+a denied server.
+
+**How to use it.** Run it bare (or `--machine <node>`) to see each node's
+client, address and what would change; `--confirm` writes the change. For
+dhcpcd that is one managed block at the end of `dhcpcd.conf` (the original
+is kept beside it), followed by a reload of the running client. For
+NetworkManager it is the connection's reject list, which applies at its next
+activation.
+
+**What it does not do.** It never starts a DHCP client and never re-applies
+a NetworkManager connection: either could drop the one link a Wi-Fi-only node
+has. A node with no running client is reported with the command to start one.
+It does not restore the gateway's reservations; nightly `fleet preflight`
+reports a node whose address moved.
+
 ### A disk for the storage pool
 
 **What it does.** `fleet storage-format` turns one qualified spare disk into

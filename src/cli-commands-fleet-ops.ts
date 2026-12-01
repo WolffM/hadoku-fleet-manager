@@ -23,6 +23,12 @@ export const commandsFleetOps: Record<string, Command> = {
 		summary:
 			'REPAIRS by default: drifted throttle env + slice placement on idle runners and claw security upgrades, then re-check (--dry-run: report only)',
 	},
+	'lan-pin': {
+		script: 'lan-pin.mjs',
+		kind: 'converger',
+		summary:
+			'will each node keep its LAN address through a gateway reset and a rogue bridge DHCP server — check (--confirm writes the DHCP config)',
+	},
 	'apt-security': {
 		script: 'apt-security.mjs',
 		kind: 'converger',
