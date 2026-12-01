@@ -64,7 +64,7 @@ jobs:
       # deploy, and three exports point into scripts/lib. A docs-only push
       # publishes nothing; a change to a shipped module must publish.
       - name: Did the published surface change?
-        id: gate
+        id: surface
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -117,10 +117,10 @@ jobs:
               package.json src scripts deploy | tr '\n' ' ')
           fi
           if [ -z "$CHANGED" ]; then
-            echo "ships=false" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "::notice::nothing under package.json/src/scripts/deploy changed — no publish needed."
           else
-            echo "ships=true" >> "$GITHUB_OUTPUT"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "changed: $CHANGED"
           fi
 
@@ -135,13 +135,13 @@ jobs:
       # and mgmt-api rotates it daily.
       - uses: WolffM/hadoku-actions/setup-pnpm@v1
         id: pnpm
-        if: steps.gate.outputs.ships == 'true'
+        if: steps.surface.outputs.changed == 'true'
         with:
           node-version: '24'
           vault-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
 
       - name: Install
-        if: steps.gate.outputs.ships == 'true'
+        if: steps.surface.outputs.changed == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
         run: pnpm install --frozen-lockfile
@@ -169,7 +169,7 @@ jobs:
       # Verifying in-process keeps "published" and "verified" the same event.
       - name: Verify (the `check` gate, same as CI)
         id: verify
-        if: steps.gate.outputs.ships == 'true'
+        if: steps.surface.outputs.changed == 'true'
         # publish-safety-guard reads its denylist from here; absent, it FAILS.
         env:
           PUBLISH_DENYLIST: ${{ secrets.PUBLISH_DENYLIST }}
@@ -199,7 +199,7 @@ jobs:
       # reads no consumer source and holds no access to a private repo. Could
       # not look (route down, no bindings) refuses the publish, like a removal.
       - name: Consumer imports resolve against this build
-        if: steps.gate.outputs.ships == 'true'
+        if: steps.surface.outputs.changed == 'true'
         env:
           FLEET_SERVICE_KEY: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
         run: node scripts/check-consumer-imports.mjs --surface-url https://hadoku.me/mgmt/api/repo/consumer-imports
@@ -209,7 +209,7 @@ jobs:
       # read token; a registry it cannot read FAILS here rather than guess.
       - name: Version
         id: version
-        if: steps.gate.outputs.ships == 'true'
+        if: steps.surface.outputs.changed == 'true'
         uses: WolffM/hadoku-actions/next-version@v1
         env:
           NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
@@ -230,13 +230,34 @@ jobs:
       # it README text, and every resolve of this package downloaded all of it
       # (billed Packages transfer). The full README stays in the repository.
       - name: Ship a short README
-        if: steps.gate.outputs.ships == 'true' && steps.version.outputs.published != 'true'
+        if: steps.surface.outputs.changed == 'true' && steps.version.outputs.published != 'true'
         run: |
           printf '# @wolffm/fleet-manager\n\nFleet manager for the hadoku CI fleet. Documentation: %s\n' \
             "${{ github.server_url }}/${{ github.repository }}#readme" > README.md
 
+      # Skip a publish whose tarball is equivalent to the registry's newest:
+      # same files and runtime manifest, only the version, commit SHA, chunk
+      # hashes and devDependencies moved (hadoku-actions publish-gate; the plan
+      # is hadoku_site docs/planning/publish-gate-2026-11-25.md). A bot
+      # dependency bump that changes nothing shipped then sets off no site
+      # update, deploy or fan-out. A dispatch always ships.
+      #
+      # REPORT MODE: `ships` is always 'true' and the would-be verdict is a
+      # notice. Only the publish steps (and the npmjs leg) read `ships`; the
+      # registry check, the dispatch and the redeploy must not (check:repo-policy
+      # enforces it), because after a skip package.json holds the newest
+      # version and everything after the publish runs exactly as on a re-run.
+      - name: Gate the publish
+        id: gate
+        if: steps.surface.outputs.changed == 'true'
+        uses: WolffM/hadoku-actions/publish-gate@v1
+        with:
+          packer: npm
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
+
       - name: Publish
-        if: steps.gate.outputs.ships == 'true' && steps.version.outputs.published != 'true'
+        if: steps.surface.outputs.changed == 'true' && steps.version.outputs.published != 'true' && steps.gate.outputs.ships == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm publish --no-git-checks
@@ -254,7 +275,7 @@ jobs:
       # registry either way; what is lost is the consumer finding out, and a
       # warning in a green log is exactly how that stays lost.
       - name: Dispatch packages_updated to hadoku_site
-        if: steps.gate.outputs.ships == 'true'
+        if: steps.surface.outputs.changed == 'true'
         uses: WolffM/hadoku-actions/repo-action@v1
         with:
           verb: notify

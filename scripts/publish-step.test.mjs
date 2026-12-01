@@ -55,3 +55,28 @@ test('nothing refuses an already-published version or writes one back', () => {
 	assert.doesNotMatch(WORKFLOW, /git (commit|push)/);
 	assert.doesNotMatch(WORKFLOW, /contents: write/);
 });
+
+test('publish-gate decides the publish and nothing else (hadoku-actions publish-gate)', () => {
+	const gate = step('Gate the publish');
+	assert.match(gate, /uses: WolffM\/hadoku-actions\/publish-gate@v1/);
+	assert.match(gate, /id: gate/);
+	assert.match(
+		gate,
+		/packer: npm/,
+		'this repo publishes with npm, so the candidate must be npm-packed'
+	);
+	assert.doesNotMatch(gate, /mode: enforce/, 'report mode until the shadow period ends');
+	// After the version (it compares the version this run publishes) and after
+	// the short README (the tarball it packs must be the one that ships).
+	assert.ok(WORKFLOW.indexOf('- name: Version') < WORKFLOW.indexOf('- name: Gate the publish'));
+	assert.ok(
+		WORKFLOW.indexOf('- name: Ship a short README') < WORKFLOW.indexOf('- name: Gate the publish')
+	);
+	assert.ok(WORKFLOW.indexOf('- name: Gate the publish') < WORKFLOW.indexOf('- name: Publish'));
+	assert.match(step('Publish'), /if: .*steps\.gate\.outputs\.ships == 'true'/);
+	assert.doesNotMatch(
+		step('Dispatch packages_updated to hadoku_site'),
+		/outputs\.ships/,
+		'after a skip the dispatch still announces the newest version, as on a re-run'
+	);
+});
