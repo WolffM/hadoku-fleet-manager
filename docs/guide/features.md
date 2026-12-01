@@ -43,6 +43,29 @@ by itself on a date is reported as held by that drain, with its reason and end
 time. It is not treated as a sign the fleet stopped serving, and it counts
 again once the drain ends.
 
+**When most of the fleet goes dark at once.** If at least three claws, and
+at least half of those in service, stop answering for two fast-loop passes in
+a row, that is reported as one fleet outage rather than as one failure per
+machine, since that many dropping together points at the network or the
+power. The report names the dark claws, why the probe could not use each one,
+and what the gateway's own status pages say (unreachable, the bridge's
+network missing, a node at the wrong address). A second line says when the
+claws came back and how long they were gone. Drained and excluded claws are
+not counted, because they may be off on purpose. Until 2026-12-08 this is
+recorded in the alert ledger and the log, not posted.
+
+**Whether a label can really be served.** The label floor counts a capability
+as served when an online runner carries it. A second, stricter count runs
+beside it in shadow. It asks what GitHub itself will ask: is the runner
+registered to the repo whose jobs need the label, is its node in service, and
+does it carry every label those jobs ask for, not just this one. Through the
+2026-11-30 power cut the first count reported `jdk21` served by a runner that
+could take none of the jobs waiting for it. The stricter count records each
+disagreement, and the snapshot carries both counts. It pages nothing until a
+week of disagreements has been read. When the runner listing cannot be read,
+the log line and the snapshot give GitHub's actual reason (unreachable, rate
+limited, a status code) instead of guessing at the token.
+
 **Containment.** Every job runs in a memory-capped unit that may lower its
 CPU priority but never raise it. A unit still running ten minutes after
 GitHub closed its job is stopped: a starved runner can lose touch with

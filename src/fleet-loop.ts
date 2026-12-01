@@ -66,6 +66,8 @@ import {
 	type LabelConvergenceGh,
 } from './runners/node-eligibility.js';
 import { __setFleetProbeForTesting } from './fleet-probe-store.js';
+import { __resetFleetOutageForTesting, observeFleetOutage } from './fleet-outage.js';
+import { PM2_HOST_LABEL } from './lib/capability-registry-ids.js';
 import { isStopping, trackPass } from './lib/loop-lifecycle.js';
 
 /**
@@ -388,6 +390,7 @@ let dispatchTimerHandle: { stop(): void } | null = null;
 
 export function __resetFleetLoopForTesting(): void {
 	__setFleetProbeForTesting(null);
+	__resetFleetOutageForTesting();
 	lastDispatch = initialFleetDispatch();
 	recentPasses = [];
 	dispatchStartMs = Date.now();
@@ -473,6 +476,25 @@ export async function tickFleet(
 	const backstopNodes = backstopOverride ?? loadBackstopNodes();
 	// Read ONCE per tick, so every node is judged against the same bar.
 	const drainedNodes = new Set(Object.keys(readDrain()));
+	// QUIET: most of the fleet dark at once is the network or the power, and is
+	// named as one event (fleet-outage.ts). A drained or excluded claw may be off
+	// on purpose, so only claws in service count.
+	await observeFleetOutage({
+		manifest: fleetManifest,
+		inService: allNodes.filter((n) => {
+			const m = fleetManifest?.machines?.[n];
+			return (
+				!(m?.labels ?? []).includes(PM2_HOST_LABEL) &&
+				m?.placement !== 'excluded' &&
+				!drainedNodes.has(n)
+			);
+		}),
+		probe: fleetProbe,
+	}).catch((err: unknown) =>
+		logger.warn(
+			`[fleet-outage] not observed this pass: ${err instanceof Error ? err.message : String(err)}`
+		)
+	);
 	const requiredSet = loadRequiredSet();
 	const dueReconcile = thisTick % RECONCILE_EVERY_TICKS === 0;
 

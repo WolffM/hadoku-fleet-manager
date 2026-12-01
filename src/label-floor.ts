@@ -215,6 +215,22 @@ export function judgeLabelFloor(
 }
 
 /**
+ * The minting arm alone for one label, with the caller's account of why the
+ * standing arm did not serve it (`label-floor-strict.ts` has a different one).
+ */
+export function judgeMintingArm(
+	label: string,
+	mint: MintView,
+	standingWhy: string
+): LabelFloorVerdict {
+	return judgeOfferers(
+		mint.nodes.filter((n) => n.offers.includes(label)),
+		mint,
+		standingWhy
+	);
+}
+
+/**
  * Could a MINT serve a job asking for `labels`? The floor's minting arm, asked
  * of a whole JOB rather than one label (#110).
  *

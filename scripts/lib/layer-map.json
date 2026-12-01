@@ -1997,6 +1997,20 @@
     "part": "core"
   },
   {
+    "glob": "src/label-floor-strict.ts",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "The label floor's standing arm asked the way GitHub places a job (repo, in service, whole shape); pure, beside label-floor.ts. Run in shadow by runner-health-label-floor-strict.ts."
+  },
+  {
+    "glob": "src/fleet-outage.ts",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "run",
+    "why": "Names a fleet-wide outage from the fast loop's probe and reads the gateway's diagnosis (gateway-status.mjs, access). Called by fleet-loop.ts (ci-scheduling), which points down at observation under cut (iii)."
+  },
+  {
     "glob": "src/job-rollups.ts",
     "layer": "domain",
     "domain": "observation",

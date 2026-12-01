@@ -227,6 +227,19 @@ export async function readRunnerListingShared(
 	return ghGet<RunnerListing>(RUNNER_LISTING_PATH, token, repo);
 }
 
+/**
+ * Why the last `ghGet` of a path failed, until it next succeeds. `ghGet`
+ * returns a bare `null` for "could not look" and logs the reason; a caller
+ * that reports the failure itself reads it here instead of guessing. The
+ * label floor guessed "token may lack runner-listing privilege" through the
+ * whole 2026-11-30 network outage.
+ */
+const lastGetFailure = new Map<string, string>();
+
+export function lastGhGetFailure(path: string, repo = SELF_REPO): string | null {
+	return lastGetFailure.get(`${repo} ${path}`) ?? null;
+}
+
 export async function ghGet<T>(
 	path: string,
 	token: string,
@@ -237,8 +250,13 @@ export async function ghGet<T>(
 	// `null` is this function's "I could not look", and every caller in the
 	// dispatcher already treats it that way — see the `null` is the error return,
 	// NOT an empty queue comment in dispatch-tick. Suppression must land there.
+	const failKey = `${repo} ${path}`;
 	if (ghBlackoutRemainingMs() > 0) {
 		noteGhReadBlackout();
+		lastGetFailure.set(
+			failKey,
+			`GitHub's budget is spent; reads are suppressed for ${Math.ceil(ghBlackoutRemainingMs() / 1000)}s`
+		);
 		return null;
 	}
 	hydrateGhCache();
@@ -276,13 +294,17 @@ export async function ghGet<T>(
 				return ghGet<T>(path, token, repo, true);
 			}
 			ghCacheStore(key, { ...cached, atMs: fresh ? Date.now() : cached.atMs }, false);
+			lastGetFailure.delete(failKey);
 			return JSON.parse(text) as T;
 		}
 		if (!resp.ok) {
 			noteGhRateLimit(resp);
-			logger.warn(`[runner-health] GET ${path} → ${await describeGhFailure(resp)}`);
+			const why = await describeGhFailure(resp);
+			lastGetFailure.set(failKey, why);
+			logger.warn(`[runner-health] GET ${path} → ${why}`);
 			return null;
 		}
+		lastGetFailure.delete(failKey);
 		const text = await resp.text();
 		const body = JSON.parse(text) as T;
 		// Optional for the same reason `recordGhResponse` takes a missing bag.
@@ -298,7 +320,9 @@ export async function ghGet<T>(
 		return body;
 	} catch (err) {
 		clearTimeout(timeoutId);
-		logger.warn(`[runner-health] GET ${path} failed: ${noteGhReadError(err)}`);
+		const why = noteGhReadError(err);
+		lastGetFailure.set(failKey, `GitHub could not be reached: ${why}`);
+		logger.warn(`[runner-health] GET ${path} failed: ${why}`);
 		return null;
 	}
 }

@@ -37,6 +37,12 @@ import type { ClawState } from './lib/fleet-vocabulary.js';
 // dead box, degraded but the floor still met). Re-exported below under their
 // original path for every existing importer.
 import { readRunnerListing } from './runner-health-label-floor-confirm.js';
+import { observedDemandShapes, type DemandShapes } from './label-floor-strict.js';
+import {
+	__resetStrictFloorShadowForTesting,
+	runStrictFloorShadow,
+} from './runner-health-label-floor-strict.js';
+import { lastGhGetFailure, SELF_REPO } from './lib/github-client.js';
 import {
 	runLabelFloorAlerts,
 	__resetLabelFloorAlertsForTesting,
@@ -87,8 +93,13 @@ export function __clearLastTickEphemeralUnknownForTesting(): void {
  * `null` restores the real read. Not part of the supported API.
  */
 let floorDemandOverride: string[] | null = null;
-export function __setFloorDemandForTesting(labels: string[] | null): void {
+let floorShapesOverride: DemandShapes | null = null;
+export function __setFloorDemandForTesting(
+	labels: string[] | null,
+	shapes: DemandShapes | null = null
+): void {
 	floorDemandOverride = labels;
+	floorShapesOverride = shapes;
 }
 
 /** The last static-demand problem logged, so an unchanged one is said once, not every tick. */
@@ -102,14 +113,26 @@ let lastStaticDemandProblem: string | null = null;
  * — which is what writes the file — goes red on its own when it cannot read
  * the workflows. Logged once per change, and carried on the tick report.
  */
-function floorWatchSet(): { labels: string[]; staticProblem: string | null } {
-	if (floorDemandOverride) return { labels: floorLabels(floorDemandOverride), staticProblem: null };
+function floorWatchSet(): {
+	labels: string[];
+	staticProblem: string | null;
+	shapes: DemandShapes;
+} {
+	if (floorDemandOverride)
+		return {
+			labels: floorLabels(floorDemandOverride),
+			staticProblem: null,
+			shapes: floorShapesOverride ?? (new Map() as DemandShapes),
+		};
 	const nodes = loadFleetNodeNames();
 	const sinceIso = new Date(Date.now() - RETENTION_DAYS * 86_400_000).toISOString();
-	const observed = observedFloorDemand(recordsStartedBetween(sinceIso), {
+	const records = recordsStartedBetween(sinceIso);
+	const demandOpts = {
 		sinceIso,
-		isProof: (runner) => nodes.some((n) => isProofRunnerName(runner, n)),
-	});
+		isProof: (runner: string) => nodes.some((n) => isProofRunnerName(runner, n)),
+	};
+	const observed = observedFloorDemand(records, demandOpts);
+	const shapes = observedDemandShapes(records, demandOpts);
 	const path = join(stateDir(), FLOOR_DEMAND_FILE);
 	let staticLabels: string[] = [];
 	let staticProblem: string | null = null;
@@ -127,7 +150,7 @@ function floorWatchSet(): { labels: string[]; staticProblem: string | null } {
 		lastStaticDemandProblem = staticProblem;
 		if (staticProblem) logger.warn(`[runner-health] label floor static demand: ${staticProblem}`);
 	}
-	return { labels: floorLabels([...observed, ...staticLabels]), staticProblem };
+	return { labels: floorLabels([...observed, ...staticLabels]), staticProblem, shapes };
 }
 
 // Dynamic failover: hokon (the PM2_HOST runner) normally does NOT carry any
@@ -145,6 +168,9 @@ function floorWatchSet(): { labels: string[]; staticProblem: string | null } {
 // exactly like hokon itself, and the backstop promotes the whole pool at once
 // when the garage goes dark. Four instances rather than one because a single
 // backstop slot serialises the entire fleet's CI behind one job.
+
+/** The path `readRunnerListing` reads, for its recorded failure. */
+const RUNNER_LISTING_READ_PATH = '/actions/runners?per_page=100';
 
 export async function checkLabelFloor(
 	token: string,
@@ -363,6 +389,17 @@ export async function checkLabelFloor(
 						{ state: 'unmeasured', nodes: [] };
 		}
 		data.label_floor = Object.fromEntries(Object.entries(verdicts).map(([l, v]) => [l, v.state]));
+		// SHADOW: the same question asked the way GitHub places a job. Never pages.
+		runStrictFloorShadow({
+			labels: watch.labels,
+			verdicts,
+			online,
+			fleetNodes,
+			listingRepo: SELF_REPO,
+			shapes: watch.shapes,
+			mint: mint?.view ?? null,
+			data,
+		});
 
 		// The demand-shape alerts (no demand at all, the minting arm unreadable,
 		// a truncated listing) and the escalating per-label "nothing has served
@@ -393,9 +430,15 @@ export async function checkLabelFloor(
 		data.offline = runners.length - online.length;
 		data.label_online = labelOnline;
 	} else {
+		// The listing's own failure, never a guess: on 2026-11-30 this line blamed
+		// the token's privilege while the LAN was down and GitHub unreachable.
+		const why =
+			lastGhGetFailure(RUNNER_LISTING_READ_PATH) ??
+			(runnersResp ? 'the response carried no `runners` array' : 'no reason recorded');
+		data.runner_listing_error = why;
 		logger.warn(
-			'[runner-health] /actions/runners unreadable — skipping label-floor check ' +
-				'(token may lack runner-listing privilege). Queued-job check still runs.'
+			`[runner-health] /actions/runners unreadable (${why}) — skipping the label-floor check this tick. ` +
+				'Queued-job check still runs.'
 		);
 	}
 	return out;
@@ -412,4 +455,5 @@ export function __resetLabelFloorForTesting(): void {
 	lastStaticDemandProblem = null;
 	__resetLabelFloorAlertsForTesting();
 	__resetOfflineNodeAlertsForTesting();
+	__resetStrictFloorShadowForTesting();
 }

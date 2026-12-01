@@ -19,6 +19,10 @@ export interface RunnerHealthSnapshot {
 	labelOnline?: Record<string, number>;
 	/** Watched label → the floor's verdict this tick. `labelOnline` is the standing half only. */
 	labelFloor?: Record<string, LabelFloorVerdict['state']>;
+	/** SHADOW: the strict floor (runner-health-label-floor-strict.ts). Never paged on. */
+	labelFloorStrict?: Record<string, LabelFloorVerdict['state']>;
+	/** Why the runner listing could not be read, on a tick that could not read it. */
+	runnerListingError?: string;
 	clawsOnline?: number;
 	/** Claws online AND idle. Zero means the next job queues — see backstop_reason. */
 	claws_free?: number;
@@ -253,6 +257,10 @@ export type TickReport = {
 	label_floor?: Record<string, LabelFloorVerdict['state']>;
 	/** Why the static half of the floor's demand could not be read, or absent when it was. */
 	label_floor_static_problem?: string;
+	/** SHADOW: the strict floor's verdict per label (runner-health-label-floor-strict.ts). */
+	label_floor_strict?: Record<string, LabelFloorVerdict['state']>;
+	/** Why the runner listing could not be read this tick, when it could not. */
+	runner_listing_error?: string;
 	queued_stale?: number;
 	inprogress_stale?: number;
 	queued_now?: number;
@@ -292,6 +300,8 @@ export function captureSnapshot(
 		offline: data.offline,
 		labelOnline,
 		labelFloor: data.label_floor,
+		labelFloorStrict: data.label_floor_strict,
+		runnerListingError: data.runner_listing_error,
 		clawsOnline: data.claws_online,
 		claws_free: data.claws_free,
 		claws_free_standing: data.claws_free_standing,
