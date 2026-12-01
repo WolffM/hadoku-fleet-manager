@@ -174,8 +174,12 @@ denied server. It also reads the gateway's own status pages, which need no
 login, and reports when no radio broadcasts the bridge's network name (the
 power-cut reset that merges both bands under one name) or when the gateway no
 longer sees the bridge on its reserved address (the sign its reservation
-table was wiped). The gateway's address, the bridge's network name and MAC
-live in the manifest's `lan` block.
+table was wiped). From the same device list it reports any node the gateway
+sees at an address other than its recorded one, naming where it went, and any
+other device sitting on a node's address. That read works when ssh by name
+does not, which is exactly when a node's address has moved. The gateway's
+address, the bridge's network name and MAC live in the manifest's `lan`
+block, and each node's MAC and address in its own `machines[].lan`.
 
 ### A disk for the storage pool
 

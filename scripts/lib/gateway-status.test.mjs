@@ -7,7 +7,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { gatewayConfig, judgeGateway, parseDevices, parseRadios } from './gateway-status.mjs';
+import {
+	gatewayConfig,
+	judgeGateway,
+	judgeNodeAddresses,
+	parseDevices,
+	parseRadios,
+} from './gateway-status.mjs';
 
 const radio = (
 	band,
@@ -57,6 +63,7 @@ const BRIDGE = '02:00:00:00:00:b1';
 const CFG = {
 	gateway: '192.0.2.254',
 	bridge: { ssid: 'Fixture_5G', mac: BRIDGE, ip: '192.0.2.178' },
+	nodes: { 'claw-fixture': { mac: '02:00:00:00:00:01', ip: '192.0.2.10' } },
 };
 const OK_RADIOS = radios(['Enabled', 'Fixture'], ['Enabled', 'Fixture_5G']);
 const OK_DEVICES = devices(
@@ -148,9 +155,15 @@ void test('judgeGateway: I COULD NOT LOOK is unreachable, and a page that parses
 
 void test('gatewayConfig: the manifest names every value, or it is an error naming what is missing', () => {
 	const lan = { gateway: '192.0.2.254', bridge: { ssid: 'Fixture_5G', mac: '02:00:00:00:00:B1' } };
-	assert.deepEqual(gatewayConfig({ lan }), {
+	const machines = {
+		'claw-fixture': { lan: { mac: '02:00:00:00:00:0A', ip: '192.0.2.10', iface: 'eth0' } },
+		'claw-norecord': {},
+		'claw-badrecord': { lan: { mac: 'garage', ip: '192.0.2.11' } },
+	};
+	assert.deepEqual(gatewayConfig({ lan, machines }), {
 		gateway: '192.0.2.254',
 		bridge: { ssid: 'Fixture_5G', mac: BRIDGE, ip: null },
+		nodes: { 'claw-fixture': { mac: '02:00:00:00:00:0a', ip: '192.0.2.10' } },
 	});
 	assert.match(
 		gatewayConfig({}).error,
@@ -160,4 +173,70 @@ void test('gatewayConfig: the manifest names every value, or it is an error nami
 		gatewayConfig({ lan: { ...lan, bridge: { ...lan.bridge, ip: 'garage' } } }).error,
 		/lan\.bridge\.ip/
 	);
+});
+
+const NODE = { 'claw-fixture': { mac: '02:00:00:00:00:01', ip: '192.0.2.10' } };
+
+void test('judgeNodeAddresses: the 11-30 shape, a node active at another address, names where it went', () => {
+	const moved = parseDevices(
+		devices(
+			device('claw-fixture', '02:00:00:00:00:01', '192.0.2.10', 'Offline'),
+			device('claw-fixture', '02:00:00:00:00:01', '192.0.2.67', 'Active')
+		)
+	);
+	const [p, ...rest] = judgeNodeAddresses(moved, NODE);
+	assert.equal(rest.length, 0);
+	assert.equal(p.node, 'claw-fixture');
+	assert.equal(p.status, 'drift');
+	assert.match(
+		p.why,
+		/the gateway sees claw-fixture \(02:00:00:00:00:01\) at 192\.0\.2\.67, not its recorded 192\.0\.2\.10/
+	);
+	assert.match(p.why, /Restore the reservations/);
+});
+
+void test("judgeNodeAddresses: another device active at a node's address is a collision", () => {
+	const taken = parseDevices(
+		devices(
+			device('claw-fixture', '02:00:00:00:00:01', '192.0.2.10', 'Offline'),
+			device('phone', '02:00:00:00:00:02', '192.0.2.10', 'Active')
+		)
+	);
+	const [p] = judgeNodeAddresses(taken, NODE);
+	assert.equal(p.node, 'claw-fixture');
+	assert.match(
+		p.why,
+		/phone \(02:00:00:00:00:02\) is active at claw-fixture's recorded 192\.0\.2\.10/
+	);
+});
+
+void test('judgeNodeAddresses: offline or unlisted is not judged — off and moved look alike there', () => {
+	const off = parseDevices(
+		devices(device('claw-fixture', '02:00:00:00:00:01', '192.0.2.10', 'Offline'))
+	);
+	assert.deepEqual(judgeNodeAddresses(off, NODE), []);
+	assert.deepEqual(judgeNodeAddresses(parseDevices(OK_DEVICES), {}), []);
+	// An Offline stranger on the address is stale, not a collision.
+	const stale = parseDevices(
+		devices(
+			device('claw-fixture', '02:00:00:00:00:01', '192.0.2.10', 'Active'),
+			device('phone', '02:00:00:00:00:02', '192.0.2.10', 'Offline')
+		)
+	);
+	assert.deepEqual(judgeNodeAddresses(stale, NODE), []);
+});
+
+void test('judgeGateway: carries node findings beside the bridge ones, and none from an unparsed page', () => {
+	const moved = devices(
+		device('claw-fixture', '02:00:00:00:00:01', '192.0.2.67', 'Active'),
+		device('unknown', BRIDGE, '192.0.2.178', 'Active')
+	);
+	const out = judgeGateway({ radios: OK_RADIOS, devices: moved }, CFG);
+	assert.deepEqual(
+		out.map((p) => p.node),
+		['claw-fixture']
+	);
+	const empty = judgeGateway({ radios: OK_RADIOS, devices: '<html>login</html>' }, CFG);
+	assert.equal(empty.length, 1);
+	assert.equal(empty[0].node, undefined);
 });

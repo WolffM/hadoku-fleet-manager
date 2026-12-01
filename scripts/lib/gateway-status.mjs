@@ -16,8 +16,14 @@
  * (`/cgi-bin/devices.ha`). Both are the gateway's own live state, never a
  * record of ours.
  *
- * The address, SSID and MAC come from the manifest's `lan` block: this repo is
- * public, and its leak guard refuses all three.
+ * EVERY NODE'S ADDRESS, FROM THE GATEWAY'S SIDE. The same device list says
+ * where each node actually is. That is the one read that still works when a
+ * node's address moved: ssh by name goes to the old address, so the node's own
+ * lan checks cannot run, and on 2026-11-30 the fleet read five healthy claws as
+ * dead until someone opened this page by hand ("claw-5 is at .167").
+ *
+ * The address, SSID and MACs come from the manifest (`lan`, and each
+ * `machines[].lan`): this repo is public, and its leak guard refuses all three.
  *
  * Pure: the fetch lives in `scripts/check-fleet-preflight.mjs`.
  */
@@ -28,9 +34,11 @@ const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 export const GATEWAY_PAGES = { radios: '/cgi-bin/wirestat.ha', devices: '/cgi-bin/devices.ha' };
 
 /**
- * `{gateway, bridge: {ssid, mac, ip?}}` from `manifest.lan`, or `{error}`
- * naming what is missing. A missing block is an error, not a pass: a gateway
- * nobody declared is one nobody is watching.
+ * `{gateway, bridge: {ssid, mac, ip?}, nodes: {[node]: {mac, ip}}}` from
+ * `manifest.lan` and each `machines[].lan`, or `{error}` naming what is
+ * missing. A missing block is an error, not a pass: a gateway nobody declared
+ * is one nobody is watching. A node without a usable lan record is left out of
+ * `nodes`; preflight's lan-reservation finding already names it.
  */
 export function gatewayConfig(manifest) {
 	const lan = manifest?.lan ?? {};
@@ -46,9 +54,16 @@ export function gatewayConfig(manifest) {
 		return {
 			error: `the manifest does not declare ${missing.join(', ')}, so the gateway cannot be checked`,
 		};
+	const nodes = {};
+	for (const [node, m] of Object.entries(manifest?.machines ?? {})) {
+		const rec = m?.lan;
+		if (typeof rec?.mac === 'string' && MAC.test(rec.mac) && IPV4.test(rec?.ip ?? ''))
+			nodes[node] = { mac: rec.mac.toLowerCase(), ip: rec.ip };
+	}
 	return {
 		gateway,
 		bridge: { ssid: bridge.ssid, mac: bridge.mac.toLowerCase(), ip: bridge.ip ?? null },
+		nodes,
 	};
 }
 
@@ -109,9 +124,53 @@ export function parseDevices(html) {
 	return out;
 }
 
+const RESTORE =
+	'Restore the reservations from the saved gateway config (private network/gateway-settings.md), ' +
+	'then renew the lease on the node';
+
 /**
- * What is wrong with the gateway: `[{status, why}]`, `[]` when the bridge can
- * join and is joined. `pages` holds each page's text, or `{error}` when it
+ * Each node whose address the gateway contradicts: `[{node, status, why}]`.
+ *
+ * Two shapes, both read off the gateway's ACTIVE entries only:
+ *   - the node's MAC is active at another address. ssh by name reaches the
+ *     recorded one, so the node reads as down while it is up;
+ *   - another device is active at the node's recorded address. ssh by name
+ *     reaches the wrong box (a host-key refusal, at best).
+ * A node the gateway lists only as Offline, or not at all, is not judged here:
+ * the list keeps stale entries, and a powered-off node is reported by the
+ * reachability checks that can tell off from moved.
+ */
+export function judgeNodeAddresses(devices, nodes) {
+	const active = devices.filter((d) => /^active$/i.test(d.status ?? ''));
+	const problems = [];
+	for (const [node, rec] of Object.entries(nodes ?? {})) {
+		const mine = active.filter((d) => d.mac === rec.mac);
+		if (mine.length && !mine.some((d) => d.ip === rec.ip)) {
+			problems.push({
+				node,
+				status: 'drift',
+				why:
+					`the gateway sees ${node} (${rec.mac}) at ${mine.map((d) => d.ip ?? 'no address').join(', ')}, ` +
+					`not its recorded ${rec.ip}: ssh by name reaches the old address and reads ${node} as down. ${RESTORE}.`,
+			});
+			continue;
+		}
+		const squatter = active.find((d) => d.ip === rec.ip && d.mac !== rec.mac);
+		if (squatter)
+			problems.push({
+				node,
+				status: 'drift',
+				why:
+					`${squatter.name ?? 'a device'} (${squatter.mac}) is active at ${node}'s recorded ${rec.ip}: ` +
+					`ssh by name reaches the wrong machine. ${RESTORE}, and the device's, so the two stop colliding.`,
+			});
+	}
+	return problems;
+}
+
+/**
+ * What is wrong with the gateway: `[{status, why, node?}]`, `[]` when the
+ * bridge can join and is joined and every node sits at its recorded address. `pages` holds each page's text, or `{error}` when it
  * could not be fetched: that is status `unreachable`, never a pass. Everything
  * else is `drift`.
  */
@@ -163,6 +222,7 @@ export function judgeGateway(pages, cfg) {
 					'reservation table was reset (Advanced -> DHCP Reservation; private network/gateway-settings.md has every row)'
 			);
 		}
+		if (devices.length) problems.push(...judgeNodeAddresses(devices, cfg.nodes));
 	}
 	return problems;
 }

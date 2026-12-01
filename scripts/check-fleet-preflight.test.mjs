@@ -64,9 +64,11 @@ const radioRow = (band, ssid) =>
 	`<td><span class="col1">SSID:</span>&nbsp;<span class="col2">${ssid}</span></td>`;
 const WIRESTAT = (ssid5 = BRIDGE.ssid) =>
 	`<table><tr>${radioRow('2G', 'Fixture')}</tr><tr>${radioRow('5G', ssid5)}</tr></table>`;
-const DEVICES = `<table><tr><td><div>unknown</div></td><td>${BRIDGE.mac}</td></tr>
-<tr><td>${BRIDGE.ip}</td><td>Status:
-Active</td></tr></table>`;
+const deviceRow = (name, mac, ip) => `<tr><td><div>${name}</div></td><td>${mac}</td></tr>
+<tr><td>${ip}</td><td>Status:
+Active</td></tr>`;
+const DEVICES = (nodeIp = FIXTURE_IP) =>
+	`<table>${deviceRow('unknown', BRIDGE.mac, BRIDGE.ip)}${deviceRow(NODE, FIXTURE_MAC, nodeIp)}</table>`;
 
 /**
  * A token-expiry header far enough past `tokenExpiryFinding`'s 14-day warn
@@ -195,7 +197,7 @@ function fixture() {
 		})
 	);
 	writeFileSync(join(root, 'wirestat.html'), WIRESTAT());
-	writeFileSync(join(root, 'devices.html'), DEVICES);
+	writeFileSync(join(root, 'devices.html'), DEVICES());
 	const bin = join(root, 'bin');
 	const counts = join(root, 'counts');
 	mkdirSync(bin, { recursive: true });
@@ -376,6 +378,26 @@ test('lan-gateway: both bands under one name FAILS, naming the Wireless Controll
 		assert.equal(gw.length, 1, r.out);
 		assert.equal(gw[0].status, 'drift');
 		assert.match(gw[0].why, /Wireless Controller is back on/);
+	} finally {
+		cleanup(fx);
+	}
+});
+
+test('lan-gateway: a node the gateway sees at another address FAILS, on that node', () => {
+	const fx = fixture();
+	try {
+		writeFileSync(join(fx.root, 'devices.html'), DEVICES('192.0.2.67'));
+		const r = run(fx, { argv: ['--json'] });
+		assert.equal(r.code, 1, r.out);
+		const doc = JSON.parse(r.out.slice(r.out.indexOf('{')));
+		const gw = doc.findings.filter((x) => x.category === 'lan-gateway');
+		assert.equal(gw.length, 1, r.out);
+		assert.equal(gw[0].node, NODE);
+		assert.equal(gw[0].status, 'drift');
+		assert.match(
+			gw[0].why,
+			new RegExp(`at 192\\.0\\.2\\.67, not its recorded ${FIXTURE_IP.replaceAll('.', '\\.')}`)
+		);
 	} finally {
 		cleanup(fx);
 	}

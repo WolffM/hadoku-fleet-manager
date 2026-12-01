@@ -159,8 +159,10 @@ export function lanPinFinding(node, read, deny) {
 
 /**
  * The gateway's settings the garage bridge depends on (`gateway-status.mjs`),
- * one finding per problem. No `node`, so a drain never defers it: the gateway
- * is the whole fleet's.
+ * one finding per problem. A bridge finding has no `node`, so a drain never
+ * defers it: the bridge is the whole fleet's. A node-address finding carries
+ * its `node`, so a drained node's is deferred and the backstop's is advisory,
+ * like every other per-node finding.
  *
  * @param pages  `{radios, devices}`: each page's text or `{error}`, or
  *               `{error}` alone when the manifest declares no gateway.
