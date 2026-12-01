@@ -282,6 +282,47 @@ export function lanReserveStep(doc) {
 }
 
 /**
+ * What `lan-pin --machine <node> --json` owes, judged from its own document
+ * (2026-11-30: a node must keep its address through a gateway reset and ignore
+ * the garage bridge's factory DHCP). A reader: `lan-pin` probes the box's live
+ * DHCP client every run.
+ *
+ *   none        the node's client already rejects every denied server and
+ *               asks for its reserved address.
+ *   pin         drift `--confirm` writes (a missing or stale managed block, an
+ *               NM connection without the reject list).
+ *   unrecorded  the node has no `lan` record yet: on a dry run that is
+ *               `lan-reserve` not having written it, and only then a pass.
+ *   fail        could not look, no row for the node, a hand-only finding
+ *               (no DHCP client running, a lease from a denied server, a conf
+ *               it cannot place a block in), or the admin role has no sudo.
+ *
+ * @param {unknown} doc parsed `lan-pin --json` output
+ * @param {string} node
+ */
+export function lanPinStep(doc, node) {
+	if (!doc || typeof doc !== 'object' || !Array.isArray(doc.results))
+		return {
+			action: 'fail',
+			why: doc?.error ? `could not look: ${doc.error}` : 'lan-pin produced no parseable report',
+		};
+	const row = doc.results.find((r) => r?.machine === node);
+	if (!row) return { action: 'fail', why: `lan-pin's report carries no row for ${node}` };
+	if (row.advisories?.length)
+		return { action: 'fail', why: row.advisories.map((a) => `${a.message} — ${a.fix}`).join('; ') };
+	if (!row.ok) {
+		if (row.unrecorded) return { action: 'unrecorded', why: row.error };
+		return { action: 'fail', why: `could not look at ${node}: ${row.error}` };
+	}
+	if (row.findings?.length) return { action: 'fail', why: row.findings.join('; ') };
+	if (row.drift?.length) return { action: 'pin', why: row.drift.join('; ') };
+	return {
+		action: 'none',
+		why: 'its DHCP client rejects every denied server and asks for its reserved address',
+	};
+}
+
+/**
  * What `toolpack <node> --json` owes for THIS node, judged from its report —
  * a reader, not a writer: `--confirm` already RE-READS after installing
  * (toolpack.mjs: "RE-READ RATHER THAN ASSUME"), so this never trusts apt's
@@ -330,6 +371,12 @@ export function toolpackStep(doc, node) {
  * reporting 'not yet installed'" — which this placement satisfies with room
  * to spare. `node-users` is PRINTED ONLY: the cutover belongs to a different
  * workstream (d3), and this chain never calls it.
+ *
+ * `lan-pin` (2026-11-30) follows `lan-reserve` directly: it pins the address
+ * that step just recorded, so it cannot run before it, and a node should stop
+ * trusting the bridge's DHCP before anything long-running lands on it. It is
+ * the same `fleet lan-pin --confirm` the operator ran across the fleet after
+ * the outage, so a node onboarded later is not the one it missed.
  */
 export const ONBOARDING_STEPS = [
 	{
@@ -341,6 +388,11 @@ export const ONBOARDING_STEPS = [
 		id: 'lan-reserve',
 		kind: 'builtin',
 		why: "record the node's gateway DHCP reservation, read off the box — R1 step 5",
+	},
+	{
+		id: 'lan-pin',
+		kind: 'builtin',
+		why: "keep that address through a gateway reset, deaf to the garage bridge's factory DHCP — the 11-30 outage",
 	},
 	{
 		id: 'toolpack',

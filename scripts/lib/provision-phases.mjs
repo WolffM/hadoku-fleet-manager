@@ -16,6 +16,7 @@ import {
 	benchmarkStep,
 	healthStep,
 	lanReserveStep,
+	lanPinStep,
 	toolpackStep,
 	safeJson,
 } from './provision-plan.mjs';
@@ -178,6 +179,55 @@ function lanReservePhase(node, { confirm }) {
 			remedy:
 				`lan-reserve wrote a record but the re-read still does not match it: ${verifyVerdict.why}. ` +
 				'Make the gateway reservation (Advanced -> DHCP Reservation) if it is not there yet, then re-run.',
+		};
+	return { status: 0 };
+}
+
+/**
+ * THE LAN-PIN STEP: check, write the drift, then a FRESH check-mode read —
+ * never `--confirm`'s own exit code (THE READER IS NOT THE WRITER, as in
+ * lan-reserve above). A hand-only finding stops the chain with its own words:
+ * a node with no DHCP client running, or holding a lease from the bridge, is
+ * not one to keep building on.
+ */
+function lanPinPhase(node, { confirm }) {
+	const read = () =>
+		lanPinStep(
+			safeJson(
+				run(process.execPath, [resolve(HERE, 'lan-pin.mjs'), '--machine', node, '--json'], {
+					captureJson: true,
+				}).text
+			),
+			node
+		);
+	const verdict = read();
+	if (verdict.action === 'fail') return { status: 1, remedy: verdict.why };
+	if (verdict.action === 'none') {
+		P(`   · ${verdict.why} — nothing to do`);
+		return { status: 0 };
+	}
+	if (!confirm) {
+		P(
+			verdict.action === 'unrecorded'
+				? '   · dry run: no lan record yet (lan-reserve --confirm writes it) — --confirm pins it after'
+				: `   · dry run: would pin (${verdict.why}) — --confirm writes it`
+		);
+		return { status: 0 };
+	}
+	if (verdict.action === 'unrecorded')
+		return {
+			status: 1,
+			remedy: `${verdict.why} — lan-reserve ran first and should have written it; re-run that step.`,
+		};
+	P(`   · ${verdict.why} — pinning`);
+	run(process.execPath, [resolve(HERE, 'lan-pin.mjs'), '--machine', node, '--confirm', '--json'], {
+		captureJson: true,
+	});
+	const after = read();
+	if (after.action !== 'none')
+		return {
+			status: 1,
+			remedy: `lan-pin --confirm ran but a fresh read still says: ${after.why}. \`fleet lan-pin --machine ${node}\` shows the node.`,
 		};
 	return { status: 0 };
 }
@@ -539,6 +589,7 @@ export {
 	P,
 	declarePhase,
 	lanReservePhase,
+	lanPinPhase,
 	toolpackPhase,
 	nodeUsersPrintPhase,
 	convergePhase,

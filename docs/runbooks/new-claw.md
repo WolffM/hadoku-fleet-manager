@@ -2,7 +2,7 @@
 
 Scenario #1 of `docs/planning/refactor-plan-2026-10-28.md` §5.3's catalogue.
 Written against `provision`'s CURRENT chain (`scripts/provision-fleet.mjs:19`
-onward: declare → lan-reserve → toolpack → node-users (printed reminder) →
+onward: declare → lan-reserve → lan-pin → toolpack → node-users (printed reminder) →
 converge → bootcamp → placement → register → throttle → slice → realize →
 benchmark → health). Wave 5m lane B folded `lan-reserve --write` and
 `toolpack --confirm` into that chain (`refactor-plan-2026-10-28.md` §5.4);
@@ -203,6 +203,13 @@ up` invocation it chose (tags come from the node's profile) at the end of
      re-running with `--confirm`. hokon reaches every claw by this LAN IP in `~/.ssh/config`;
      without the reservation on record, it is a DHCP lease that can move
      under the node.
+   - **LAN pin** (since 2026-11-30). Right after the record, the chain runs
+     `fleet lan-pin --confirm` for the node and re-reads it: its DHCP client
+     refuses the garage bridge's factory DHCP (`lan.denyDhcpServers`) and asks
+     for its recorded address, so it keeps that address through a power cut
+     that wipes the gateway's reservations. It stops the chain if no DHCP
+     client is running on the interface or the lease came from a denied
+     server; `fleet lan-pin --machine <node>` shows which.
    - **Toolchain floor.** The chain installs the benchmark instrument floor
      (`toolpack --confirm`) and re-reads it to verify — fully automatic,
      unlike the LAN step. It runs before bootcamp inside the chain
@@ -212,7 +219,7 @@ up` invocation it chose (tags come from the node's profile) at the end of
 
    Verify: `fleet provision --machine <node> --verify-only` reports every
    step converged; `fleet preflight` no longer lists `<node>` under
-   `lan-reservation`; `fleet toolpack <node>` reports no gaps.
+   `lan-reservation` or `lan-pin`; `fleet toolpack <node>` reports no gaps.
 
 7. **Admit.** Nothing to run — this is the fast loop's own job
    (`nodeIsSafe`, `docs/VOCABULARY.md`'s ADMIT phase). Once provisioning

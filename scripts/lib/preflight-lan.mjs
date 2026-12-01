@@ -10,6 +10,8 @@
  */
 import { BLOCKING } from './preflight.mjs';
 import { isIpv4 } from './node-interfaces.mjs';
+import { judgeProbe } from './lan-pin-judge.mjs';
+import { judgeGateway } from './gateway-status.mjs';
 
 /**
  * A node whose LAN address is not pinned by a gateway reservation, or `null`.
@@ -103,4 +105,69 @@ export function lanReservationFindings(probes, records, resolved, suggestions = 
 			)
 		)
 		.filter(Boolean);
+}
+
+/**
+ * A node that would lose its LAN address at the next power cut, or `null`: the
+ * nightly half of `fleet lan-pin` (2026-11-30). The converger is operator-run;
+ * this is what notices a node it never reached — a new one, or a conf someone
+ * rewrote — before the outage does.
+ *
+ * QUIET BY WHERE IT LIVES. `ci:fleet-preflight` is an ADVISORY job in
+ * mgmt-api, so this is a morning line, never a page. Every one of its
+ * findings, "could not look" included, is BLOCKING inside that job and so
+ * gets read; preflight's own ADVISORY class reaches nobody.
+ *
+ * @param node    the node's name.
+ * @param read    `{target, probe}` from `lanTarget` + `parseProbe`, or
+ *                `{skip: true}` for a node with no `lan` record (the
+ *                lan-reservation finding already names that one), or
+ *                `{ok: false, error}` when the probe could not run, or
+ *                `{ok: false, status: 'unconfigured', error}` for a record
+ *                with no usable `ip`/`iface`.
+ * @param deny    `denyList(manifest)`.
+ */
+export function lanPinFinding(node, read, deny) {
+	if (read.skip) return null;
+	const base = { category: 'lan-pin', node, class: BLOCKING };
+	if (!read.ok)
+		return {
+			...base,
+			status: read.status ?? 'unreachable',
+			why:
+				read.status === 'unconfigured'
+					? `${node}'s LAN record cannot be pinned: ${read.error}.`
+					: `${node}'s DHCP client could not be read to check its LAN pin: ${read.error}.`,
+		};
+	const { drift, findings } = judgeProbe(read.probe, read.target, deny);
+	if (findings.length)
+		return {
+			...base,
+			status: 'needs-hand',
+			why: `${node} (${read.target.iface}, ${read.target.ip}): ${findings.join('; ')}.`,
+		};
+	if (drift.length)
+		return {
+			...base,
+			status: 'drift',
+			why:
+				`${node} would not keep ${read.target.ip} through a gateway reset: ${drift.join('; ')}. ` +
+				`Fix: \`fleet lan-pin --machine ${node} --confirm\`.`,
+		};
+	return null;
+}
+
+/**
+ * The gateway's settings the garage bridge depends on (`gateway-status.mjs`),
+ * one finding per problem. No `node`, so a drain never defers it: the gateway
+ * is the whole fleet's.
+ *
+ * @param pages  `{radios, devices}`: each page's text or `{error}`, or
+ *               `{error}` alone when the manifest declares no gateway.
+ * @param cfg    `gatewayConfig(manifest)` when it succeeded.
+ */
+export function gatewayFindings(pages, cfg) {
+	const base = { category: 'lan-gateway', class: BLOCKING };
+	if (pages.error) return [{ ...base, status: 'unconfigured', why: pages.error }];
+	return judgeGateway(pages, cfg).map((p) => ({ ...base, ...p }));
 }

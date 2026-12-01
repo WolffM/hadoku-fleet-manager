@@ -28,6 +28,7 @@ const {
 	healthStep,
 	benchmarkStep,
 	lanReserveStep,
+	lanPinStep,
 	toolpackStep,
 	BENCHMARK_DUE_DAYS,
 	HEALTH_FRESH_DAYS,
@@ -401,6 +402,7 @@ test('the onboarding chain is the manual record, in order, ending on health', ()
 	assert.deepEqual(ids, [
 		'declare',
 		'lan-reserve',
+		'lan-pin',
 		'toolpack',
 		'node-users',
 		'converge',
@@ -423,6 +425,8 @@ test('the onboarding chain is the manual record, in order, ending on health', ()
 			ids.indexOf('node-users') < ids.indexOf('converge'),
 		'declare → lan-reserve → toolpack → node-users → converge'
 	);
+	// lan-pin pins the address lan-reserve just recorded, so it comes right after.
+	assert.equal(ids.indexOf('lan-pin'), ids.indexOf('lan-reserve') + 1);
 	// toolpack's own constraint — its header: "Run this before bootcamp" —
 	// holds with room to spare.
 	assert.ok(ids.indexOf('toolpack') < ids.indexOf('bootcamp'));
@@ -498,4 +502,41 @@ test('a scoped verify passes --machine only to a step whose script accepts it', 
 		),
 		['--check-coverage']
 	);
+});
+
+// ── lanPinStep — the 11-30 outage's DHCP pin, a chain step ───────────────────
+
+test('lanPinStep: clean is none, drift is pin, and only an unrecorded node waits', () => {
+	const row = (r) => ({ ok: true, results: [{ machine: 'claw-9', ...r }] });
+	assert.equal(lanPinStep(row({ ok: true, drift: [], findings: [] }), 'claw-9').action, 'none');
+	const pin = lanPinStep(row({ ok: true, drift: ['no managed block'], findings: [] }), 'claw-9');
+	assert.deepEqual(pin, { action: 'pin', why: 'no managed block' });
+	const wait = lanPinStep(
+		row({ ok: false, unrecorded: true, error: 'claw-9 has no machines[].lan record' }),
+		'claw-9'
+	);
+	assert.equal(wait.action, 'unrecorded');
+});
+
+test('lanPinStep: could not look, no row, a hand finding and no sudo all FAIL', () => {
+	assert.equal(lanPinStep(null, 'claw-9').action, 'fail');
+	assert.match(
+		lanPinStep({ ok: false, error: 'no lan.denyDhcpServers', results: [] }, 'claw-9').why,
+		/no row for claw-9/
+	);
+	assert.match(
+		lanPinStep({ ok: false, error: 'no lan.denyDhcpServers' }, 'claw-9').why,
+		/could not look: no lan\.denyDhcpServers/
+	);
+	const one = (r) => lanPinStep({ results: [{ machine: 'claw-9', ...r }] }, 'claw-9');
+	assert.match(
+		one({ ok: false, error: 'ssh timed out' }).why,
+		/could not look at claw-9: ssh timed out/
+	);
+	const hand = one({ ok: true, drift: ['x'], findings: ['no DHCP client is running on enp8s0'] });
+	assert.equal(hand.action, 'fail');
+	assert.match(hand.why, /no DHCP client is running/);
+	const nosudo = one({ ok: true, advisories: [{ message: 'needs root', fix: 'run it by hand' }] });
+	assert.equal(nosudo.action, 'fail');
+	assert.match(nosudo.why, /needs root — run it by hand/);
 });

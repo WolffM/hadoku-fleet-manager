@@ -21,8 +21,8 @@ import {
 	parseProbe,
 	probeScript,
 	renderDhcpcdBlock,
-	repairScript,
-} from './lan-pin.mjs';
+} from './lan-pin-judge.mjs';
+import { repairScript } from './lan-pin.mjs';
 import { tempDir } from './test-tmpdir.mjs';
 
 const DENY = ['198.51.100.0/24'];

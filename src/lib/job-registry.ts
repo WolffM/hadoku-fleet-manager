@@ -131,7 +131,7 @@ export const MANUAL: Record<string, string> = {
 	'apt-security':
 		"Driven as a facet inside ci:converge-provisioning's own 30-minute pass (scripts/converge-provisioning.mjs's DRIVER map resolves apt-security.mjs by its own script path, not through the `fleet` door). `fleet apt-security` as a standalone subcommand is operator-only; its registered automation is the converge-provisioning row above.",
 	'lan-pin':
-		'Operator-run on purpose (2026-11-30): it rewrites the DHCP config of the one link most claws have, so it gets a clock only after a hand rollout has shown what it does on every node. Its observed findings (no DHCP client running, a lease from a denied server) are what a scheduled run would page on; until then nightly `fleet preflight` still catches the address drift they cause.',
+		'Operator-run on purpose (2026-11-30): it rewrites the DHCP config of the one link most claws have, so it gets a clock only after a hand rollout has shown what it does on every node. The WRITE stays operator-run; the READ is scheduled: nightly `fleet preflight` runs the same probe and judgement (its lan-pin and lan-gateway findings, 2026-11-30), and `fleet provision` runs it with --confirm for every new node.',
 	toolpack:
 		'A standalone operator tool ("run it before bootcamp" — converge-toolchain.md): nothing calls toolpack.mjs from a cron or a converger (grepped; the only callers are src/cli.ts and the operator).',
 	'hosting-request':

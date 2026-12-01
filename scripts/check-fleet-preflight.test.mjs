@@ -39,6 +39,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { READ_ATTEMPTS } from './lib/read-retry-policy.mjs';
+import { renderDhcpcdBlock } from './lib/lan-pin-judge.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, 'check-fleet-preflight.mjs');
@@ -47,6 +48,25 @@ const NODE = 'fixture-node';
 const FIXTURE_IP = '192.0.2.50';
 const FIXTURE_MAC = '02:00:00:00:00:50';
 const RESIDENT_REPO = 'WolffM/hadoku-fleet-manager';
+
+// lan-pin and the gateway (2026-11-30): a pinned node behind a healthy gateway.
+const FIXTURE_IFACE = 'eth0';
+const DENY = ['198.51.100.0/24'];
+const GATEWAY = '192.0.2.254';
+const BRIDGE = { ssid: 'Fixture_5G', mac: '02:00:00:00:00:b1', ip: '192.0.2.178' };
+const b64 = (s) => Buffer.from(s).toString('base64');
+const PINNED_CONF = b64(
+	`persistent\n\n${renderDhcpcdBlock({ iface: FIXTURE_IFACE, ip: FIXTURE_IP }, DENY)}`
+);
+const UNPINNED_CONF = b64('persistent\n');
+const radioRow = (band, ssid) =>
+	`<td><span class="col1">Wireless${band}:</span>&nbsp;<span class="respass">Enabled</span></td>` +
+	`<td><span class="col1">SSID:</span>&nbsp;<span class="col2">${ssid}</span></td>`;
+const WIRESTAT = (ssid5 = BRIDGE.ssid) =>
+	`<table><tr>${radioRow('2G', 'Fixture')}</tr><tr>${radioRow('5G', ssid5)}</tr></table>`;
+const DEVICES = `<table><tr><td><div>unknown</div></td><td>${BRIDGE.mac}</td></tr>
+<tr><td>${BRIDGE.ip}</td><td>Status:
+Active</td></tr></table>`;
 
 /**
  * A token-expiry header far enough past `tokenExpiryFinding`'s 14-day warn
@@ -100,6 +120,17 @@ case "$match" in
 esac
 `;
 
+/** Serves the gateway's two status pages from the fixture dir, or times out. */
+const CURL_SHIM = `#!/usr/bin/env bash
+url="\${@: -1}"
+if [ -n "\${GW_FAIL:-}" ]; then echo "curl: (28) Connection timed out after 8001 milliseconds" >&2; exit 28; fi
+case "$url" in
+	http://${GATEWAY}/cgi-bin/wirestat.ha) cat "$GW_DIR/wirestat.html" ;;
+	http://${GATEWAY}/cgi-bin/devices.ha) cat "$GW_DIR/devices.html" ;;
+	*) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
+esac
+`;
+
 /** Reports the fixture node itself as tailnet-healthy (no real KeyExpiry). */
 const TAILSCALE_SHIM = `#!/usr/bin/env bash
 printf '{"Self":{"HostName":"%s"},"Peer":{}}' "$TS_HOSTNAME"
@@ -118,6 +149,10 @@ const SSH_SHIM = `#!/usr/bin/env bash
 if [ "$1" = "-G" ]; then echo "hostname ${FIXTURE_IP}"; exit 0; fi
 script=$(cat)
 case "$script" in
+	*"BEGIN lan-pin"*)
+		printf 'BEGIN lan-pin\nADDR ${FIXTURE_IP}/24\nCLIENT dhcpcd\nSERVER %s\n' "\${FORCE_LANPIN_SERVER:-${GATEWAY}}"
+		if [ -n "\${FORCE_LANPIN_UNPINNED:-}" ]; then echo "CONF-B64 ${UNPINNED_CONF}"; else echo "CONF-B64 ${PINNED_CONF}"; fi
+		echo 'END lan-pin' ;;
 	*/sys/class/net*)
 		printf 'ADDR 2: eth0    inet ${FIXTURE_IP}/24 brd x\\nIF eth0 no ${FIXTURE_MAC}\\n' ;;
 	*jit/payload*) echo "PAYLOAD ABSENT" ;;
@@ -146,11 +181,21 @@ function fixture() {
 	writeFileSync(
 		join(root, 'fleet-runner-manifest.json'),
 		JSON.stringify({
+			lan: { denyDhcpServers: DENY, gateway: GATEWAY, bridge: BRIDGE },
 			machines: {
-				[NODE]: { lan: { mac: FIXTURE_MAC, ip: FIXTURE_IP, reservedOn: '2026-10-11' } },
+				[NODE]: {
+					lan: {
+						mac: FIXTURE_MAC,
+						ip: FIXTURE_IP,
+						iface: FIXTURE_IFACE,
+						reservedOn: '2026-10-11',
+					},
+				},
 			},
 		})
 	);
+	writeFileSync(join(root, 'wirestat.html'), WIRESTAT());
+	writeFileSync(join(root, 'devices.html'), DEVICES);
 	const bin = join(root, 'bin');
 	const counts = join(root, 'counts');
 	mkdirSync(bin, { recursive: true });
@@ -159,6 +204,7 @@ function fixture() {
 		['gh', GH_SHIM],
 		['tailscale', TAILSCALE_SHIM],
 		['ssh', SSH_SHIM],
+		['curl', CURL_SHIM],
 	]) {
 		const p = join(bin, name);
 		writeFileSync(p, src);
@@ -174,7 +220,15 @@ function cleanup(fx) {
 /** One gate run. Returns the exit code and stdout+stderr combined — never throws. */
 function run(
 	fx,
-	{ failWhat = '', failTimes = '', argv = [], rebootStagedDays = '', securityPending = '' } = {}
+	{
+		failWhat = '',
+		failTimes = '',
+		argv = [],
+		rebootStagedDays = '',
+		securityPending = '',
+		lanPin = {},
+		gatewayFails = false,
+	} = {}
 ) {
 	const env = {
 		...process.env,
@@ -189,6 +243,10 @@ function run(
 		GH_FAIL_TIMES: String(failTimes),
 		FORCE_REBOOT_STAGED_DAYS: String(rebootStagedDays),
 		FORCE_SECURITY_PENDING: String(securityPending),
+		FORCE_LANPIN_UNPINNED: lanPin.unpinned ? '1' : '',
+		FORCE_LANPIN_SERVER: lanPin.server ?? '',
+		GW_DIR: fx.root,
+		GW_FAIL: gatewayFails ? '1' : '',
 	};
 	try {
 		const out = execFileSync('node', [GATE, ...argv], {
@@ -271,6 +329,71 @@ test('a node with no gateway reservation on record FAILS the gate, naming what t
 		const f = doc.findings.find((x) => x.category === 'lan-reservation');
 		assert.equal(f?.status, 'unrecorded', r.out);
 		assert.match(f.why, new RegExp(`${FIXTURE_MAC} -> ${FIXTURE_IP.replaceAll('.', '\\.')}`));
+	} finally {
+		cleanup(fx);
+	}
+});
+
+// ── lan-pin and the gateway (2026-11-30), through the real gate ──────────────
+
+test('lan-pin: a node whose DHCP client is not pinned FAILS, naming the converger', () => {
+	const fx = fixture();
+	try {
+		const r = run(fx, { argv: ['--json'], lanPin: { unpinned: true } });
+		assert.equal(r.code, 1, r.out);
+		const doc = JSON.parse(r.out.slice(r.out.indexOf('{')));
+		const f = doc.findings.find((x) => x.category === 'lan-pin');
+		assert.equal(f?.status, 'drift', r.out);
+		assert.equal(f.node, NODE);
+		assert.match(f.why, new RegExp(`fleet lan-pin --machine ${NODE} --confirm`));
+	} finally {
+		cleanup(fx);
+	}
+});
+
+test('lan-pin: a lease from a denied server FAILS as a hand step, pinned conf or not', () => {
+	const fx = fixture();
+	try {
+		const r = run(fx, { argv: ['--json'], lanPin: { server: '198.51.100.1' } });
+		assert.equal(r.code, 1, r.out);
+		const doc = JSON.parse(r.out.slice(r.out.indexOf('{')));
+		const f = doc.findings.find((x) => x.category === 'lan-pin');
+		assert.equal(f?.status, 'needs-hand', r.out);
+		assert.match(f.why, /lease from 198\.51\.100\.1/);
+	} finally {
+		cleanup(fx);
+	}
+});
+
+test('lan-gateway: both bands under one name FAILS, naming the Wireless Controller', () => {
+	const fx = fixture();
+	try {
+		writeFileSync(join(fx.root, 'wirestat.html'), WIRESTAT('Fixture'));
+		const r = run(fx, { argv: ['--json'] });
+		assert.equal(r.code, 1, r.out);
+		const doc = JSON.parse(r.out.slice(r.out.indexOf('{')));
+		const gw = doc.findings.filter((x) => x.category === 'lan-gateway');
+		assert.equal(gw.length, 1, r.out);
+		assert.equal(gw[0].status, 'drift');
+		assert.match(gw[0].why, /Wireless Controller is back on/);
+	} finally {
+		cleanup(fx);
+	}
+});
+
+test("lan-gateway: a gateway that does not answer FAILS as unreachable, with curl's reason", () => {
+	const fx = fixture();
+	try {
+		const r = run(fx, { argv: ['--json'], gatewayFails: true });
+		assert.equal(r.code, 1, r.out);
+		const doc = JSON.parse(r.out.slice(r.out.indexOf('{')));
+		const gw = doc.findings.filter((x) => x.category === 'lan-gateway');
+		assert.deepEqual(
+			gw.map((x) => x.status),
+			['unreachable', 'unreachable'],
+			r.out
+		);
+		assert.match(gw[0].why, /Connection timed out/);
 	} finally {
 		cleanup(fx);
 	}

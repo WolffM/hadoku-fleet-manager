@@ -60,8 +60,10 @@
   },
   "$why-role": "What a machine is FOR. `claw` is general CI capacity: counted in the census, ranked for routing, warm-cached, lent to hosting tenants, in bootcamp's required set, and rebooted by the fleet's reboot cycle. `backstop` is the fleet's emergency backstop, minted for on demand only when it is the right home (a label no claw offers, or `hadoku-builder` while it holds it) and otherwise NOT capacity: out of the census, the routing rank, the warm cache, hosting and the required set. It is also the production host (mgmt-api, the tunnel, vaultwarden), so the fleet never reboots it and its node-health findings are advisory. Everything else is the same as a claw: the fleet drains it, installs on it, converges it, probes it and bootcamps it (operator, 2026-10-31: \"we can do drains and installs. hokon is our emergency backstop when things go wrong\"). hokon is the only backstop. The value was `guest` until 2026-10-31, and still reads as `backstop`. WRITTEN AS A ROLE RATHER THAN AS AN EXCEPTION IN EACH GATE because three gates once independently read hokon as a claw, and the alternative was copies of `if (node === 'hokon')` that could disagree. ABSENCE READS AS `claw`, deliberately: the strict direction, so a machine nobody has classified is counted and rebooted rather than silently exempted. `fleet capability-schema` REQUIRES the key so absence cannot persist. NOT the same field as `$enrollment.role` (\"runner\"), which records what node-bootstrap imaged the box as; this one is a live policy input.",
   "lan": {
-    "$why": "Fleet-wide LAN facts. denyDhcpServers: DHCP servers a node must never lease from (the garage bridge falls back to its factory router subnet when it loses its uplink). Read by `fleet lan-pin`.",
-    "denyDhcpServers": ["198.51.100.0/24"]
+    "$why": "Fleet-wide LAN facts. denyDhcpServers: DHCP servers a node must never lease from (the garage bridge falls back to its factory router subnet when it loses its uplink). Read by `fleet lan-pin`. gateway + bridge: the ISP gateway whose no-login status pages the nightly preflight reads, and the bridge it must keep serving (the SSID it joins, its MAC, its reserved address).",
+    "denyDhcpServers": ["198.51.100.0/24"],
+    "gateway": "192.0.2.254",
+    "bridge": { "ssid": "Fixture_5G", "mac": "02:00:00:00:00:b1", "ip": "192.0.2.178" }
   },
   "machines": {
     "claw-1": {

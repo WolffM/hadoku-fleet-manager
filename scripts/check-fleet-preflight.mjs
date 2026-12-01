@@ -3,7 +3,9 @@
  * check-fleet-preflight — the nightly sweep for slow-motion failures: node-key
  * expiry, `HADOKU_SITE_TOKEN` expiry, runner version drift on the standing
  * registrations, pending reboots, LAN addresses no gateway reservation pins,
- * and Debian security updates a claw is not installing. See `lib/preflight.mjs` for why each of these and not some others —
+ * a node that would lose its LAN address at the next power cut (lan-pin), the
+ * gateway settings the garage bridge needs (lan-gateway), and Debian security
+ * updates a claw is not installing. See `lib/preflight.mjs` for why each of these and not some others —
  * every one of them has already bitten this fleet once, except the reboot
  * check, which is the same shape of risk paid for with a probe already in hand.
  *
@@ -35,6 +37,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
+import { promisify } from 'node:util';
 
 import { writeFileAtomicSync } from '../dist/lib/atomic-json.js';
 import { loadManifest, runOn } from './lib/fleet-exec.mjs';
@@ -53,7 +56,9 @@ import {
 	BLOCKING,
 	ADVISORY,
 } from './lib/preflight.mjs';
-import { lanReservationFindings } from './lib/preflight-lan.mjs';
+import { gatewayFindings, lanPinFinding, lanReservationFindings } from './lib/preflight-lan.mjs';
+import { denyList, lanTarget, parseProbe, probeScript } from './lib/lan-pin-judge.mjs';
+import { GATEWAY_PAGES, gatewayConfig } from './lib/gateway-status.mjs';
 import {
 	SECURITY_PROBE,
 	parseSecurityProbe,
@@ -276,6 +281,7 @@ async function securityProbe(node) {
  * a checkout. Absent is a first run; unparseable is "could not look", because
  * reading it as empty would restart every clock and quietly mute `stuck`.
  */
+const execFileP = promisify(execFile);
 const PENDING_FILE = () => join(stateDir(), 'security-pending.json');
 function readPendingState() {
 	if (!existsSync(PENDING_FILE())) return { ok: true, doc: {} };
@@ -329,6 +335,55 @@ function sshResolves(node) {
 }
 
 /**
+ * The node's DHCP client, for the lan-pin check: the same probe `fleet lan-pin`
+ * runs, read-only. A node with no `lan` record is skipped here, because the
+ * lan-reservation finding already names it and its fix comes first.
+ */
+async function lanPinRead(node, machine) {
+	const target = lanTarget(node, machine);
+	if (target.unrecorded) return { skip: true };
+	if (target.error) return { ok: false, status: 'unconfigured', error: target.error };
+	const res = await runOn(node, probeScript(target.iface), {
+		as: 'admin',
+		timeoutMs: 20_000,
+		connectTimeout: 8,
+	});
+	if (!res.ok) return { ok: false, error: res.error ?? (res.stderr.trim() || 'unreachable') };
+	const probe = parseProbe(res.stdout);
+	if (!probe.ok) return { ok: false, error: probe.error };
+	return { ok: true, target, probe };
+}
+
+/**
+ * The gateway's two status pages, each as text or `{error}`. Plain HTTP on the
+ * LAN, through `curl` like every other external read here goes through its own
+ * CLI; two attempts each, so one dropped request is not a finding.
+ */
+async function gatewayRead(gateway) {
+	const page = async (path) => {
+		let last;
+		for (let i = 0; i < 2; i++) {
+			try {
+				const { stdout } = await execFileP(
+					'curl',
+					['-sS', '--fail', '--max-time', '8', `http://${gateway}${path}`],
+					{ maxBuffer: 8 * 1024 * 1024 }
+				);
+				return stdout;
+			} catch (err) {
+				last = String(err.stderr ?? '').trim() || err.message;
+			}
+		}
+		return { error: `${path}: ${last}` };
+	};
+	const [radios, devices] = await Promise.all([
+		page(GATEWAY_PAGES.radios),
+		page(GATEWAY_PAGES.devices),
+	]);
+	return { radios, devices };
+}
+
+/**
  * The categories this gate's own cron demotes to advisory (wave gates2 lane
  * F1b, operator-approved) — `reboot-claws` and `fleet apt-security` own
  * acting on both, so THIS sweep's job for them is now visibility, not
@@ -379,6 +434,20 @@ async function main() {
 	let findings = [];
 	const errors = [];
 
+	// lan-pin and the gateway (2026-11-30): what the next power cut needs.
+	let deny = null;
+	try {
+		deny = denyList(manifest);
+	} catch (err) {
+		findings.push({
+			category: 'lan-pin',
+			class: BLOCKING,
+			status: 'unconfigured',
+			why: err.message,
+		});
+	}
+	const gw = gatewayConfig(manifest);
+
 	// --- node-key expiry ----------------------------------------------------
 	const ts = tailscaleStatus();
 	if (!ts.ok) {
@@ -402,15 +471,18 @@ async function main() {
 	// once, and `Promise.all` preserves input order in its results regardless
 	// of which settles first, so the rest of this function reads exactly as it
 	// did when these were sequential awaits.
-	const [tok, latest, registered, probes, lanProbes, payloadProbes, secProbes] = await Promise.all([
-		tokenExpiryHeader(),
-		ghApi(['repos/actions/runner/releases/latest', '-q', '.tag_name'], RELEASE_TIMEOUT_MS),
-		ghApi([`repos/${RESIDENT_REPO}/actions/runners`, '-q', '.runners']),
-		Promise.all(fleetNodes.map(rebootProbe)),
-		Promise.all(fleetNodes.map(lanProbe)),
-		Promise.all(fleetNodes.map(payloadProbe)),
-		Promise.all(fleetNodes.map(securityProbe)),
-	]);
+	const [tok, latest, registered, probes, lanProbes, payloadProbes, secProbes, pinReads, gwPages] =
+		await Promise.all([
+			tokenExpiryHeader(),
+			ghApi(['repos/actions/runner/releases/latest', '-q', '.tag_name'], RELEASE_TIMEOUT_MS),
+			ghApi([`repos/${RESIDENT_REPO}/actions/runners`, '-q', '.runners']),
+			Promise.all(fleetNodes.map(rebootProbe)),
+			Promise.all(fleetNodes.map(lanProbe)),
+			Promise.all(fleetNodes.map(payloadProbe)),
+			Promise.all(fleetNodes.map(securityProbe)),
+			deny ? Promise.all(fleetNodes.map((n) => lanPinRead(n, manifest.machines[n]))) : [],
+			gw.error ? { error: gw.error } : gatewayRead(gw.gateway),
+		]);
 
 	if (!tok.ok) {
 		errors.push(`could not verify HADOKU_SITE_TOKEN's expiry via \`gh api /user\`: ${tok.error}`);
@@ -482,6 +554,9 @@ async function main() {
 		lanProbes.filter((p) => p.ok).map((p) => [p.node, proposeLanRecord(p.ifaces, resolved[p.node])])
 	);
 	findings.push(...lanReservationFindings(lanProbes, records, resolved, suggestions));
+	if (deny)
+		findings.push(...fleetNodes.map((n, i) => lanPinFinding(n, pinReads[i], deny)).filter(Boolean));
+	findings.push(...gatewayFindings(gwPages, gw));
 
 	// "I COULD NOT LOOK" IS NOT "NOTHING IS WRONG" — an error reading one
 	// signal never gets silently absorbed into a clean report on the others.
@@ -562,8 +637,8 @@ async function main() {
 	log(`Nightly preflight across ${fleetNodes.length} fleet node(s), ${RESIDENT_REPO}'s runners`);
 	if (!blocking.length && !advisory.length)
 		log(
-			'✓ node keys, HADOKU_SITE_TOKEN, runner versions, reboots, LAN reservations and ' +
-				'security updates all clean'
+			'✓ node keys, HADOKU_SITE_TOKEN, runner versions, reboots, LAN reservations, LAN pins, ' +
+				'the gateway and security updates all clean'
 		);
 	if (!blocking.length && advisory.length)
 		log(

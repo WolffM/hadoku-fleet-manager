@@ -143,6 +143,7 @@ import {
 	P,
 	declarePhase,
 	lanReservePhase,
+	lanPinPhase,
 	toolpackPhase,
 	nodeUsersPrintPhase,
 	convergePhase,
@@ -240,6 +241,9 @@ async function onboardingRun(node, { confirm, verifyOnly, noPush, address }) {
 					break;
 				case 'lan-reserve':
 					r = lanReservePhase(node, { confirm });
+					break;
+				case 'lan-pin':
+					r = lanPinPhase(node, { confirm });
 					break;
 				case 'toolpack':
 					r = toolpackPhase(node, { confirm });

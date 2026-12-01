@@ -166,6 +166,17 @@ has. A node with no running client is reported with the command to start one.
 It does not restore the gateway's reservations; nightly `fleet preflight`
 reports a node whose address moved.
 
+**Who runs it.** You, for an existing node. A new node gets it from
+`fleet provision`, as the step right after its LAN address is recorded. Every
+night `fleet preflight` runs the same check without writing anything, and
+reports a node that has drifted, has no client running, or leased from a
+denied server. It also reads the gateway's own status pages, which need no
+login, and reports when no radio broadcasts the bridge's network name (the
+power-cut reset that merges both bands under one name) or when the gateway no
+longer sees the bridge on its reserved address (the sign its reservation
+table was wiped). The gateway's address, the bridge's network name and MAC
+live in the manifest's `lan` block.
+
 ### A disk for the storage pool
 
 **What it does.** `fleet storage-format` turns one qualified spare disk into

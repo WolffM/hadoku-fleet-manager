@@ -28,14 +28,8 @@ import process from 'node:process';
 import { createEmitter } from './lib/emit.mjs';
 import { deferralFor, readDrains } from './lib/expected-down.mjs';
 import { loadManifest, machineArg, runOn, selectMachines } from './lib/fleet-exec.mjs';
-import {
-	denyList,
-	judgeProbe,
-	lanTarget,
-	parseProbe,
-	probeScript,
-	repairScript,
-} from './lib/lan-pin.mjs';
+import { denyList, judgeProbe, lanTarget, parseProbe, probeScript } from './lib/lan-pin-judge.mjs';
+import { repairScript } from './lib/lan-pin.mjs';
 import { maySudo, rootAdvisory } from './lib/operator-sudo.mjs';
 
 const argv = process.argv.slice(2);
@@ -49,7 +43,8 @@ const why = (res) =>
 
 async function checkNode(name, machine, deny, drains) {
 	const target = lanTarget(name, machine);
-	if (target.error) return { machine: name, ok: false, error: target.error };
+	if (target.error)
+		return { machine: name, ok: false, error: target.error, unrecorded: !!target.unrecorded };
 	const res = await runOn(name, probeScript(target.iface), {
 		as: 'admin',
 		timeoutMs: 30_000,

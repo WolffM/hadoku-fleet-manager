@@ -1166,7 +1166,18 @@
     "glob": "scripts/lib/lan-pin.mjs",
     "layer": "domain",
     "domain": "lifecycle",
-    "part": "core"
+    "part": "core",
+    "why": "lan-pin's WRITE half: the repair script `fleet lan-pin --confirm` runs. Its read half is lan-pin-judge.mjs, in access."
+  },
+  {
+    "glob": "scripts/lib/lan-pin-judge.mjs",
+    "layer": "access",
+    "why": "lan-pin's READ half, split from lan-pin.mjs so the nightly preflight (observation) can judge a node without importing a lifecycle module: zero imports; the probe script, its parser, and the verdict over what a node's own DHCP client reports. Same bucket as node-interfaces.mjs (\u00a73.2 rule 2, another system's data)."
+  },
+  {
+    "glob": "scripts/lib/gateway-status.mjs",
+    "layer": "access",
+    "why": "Parses and judges the ISP gateway's no-login status pages (radios, devices): another system's data (\u00a73.2 rule 2), zero imports. Read by the nightly preflight."
   },
   {
     "glob": "scripts/lib/operator-sudo.mjs",
