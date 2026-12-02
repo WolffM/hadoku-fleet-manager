@@ -29,6 +29,7 @@
  * onboarding step that touches a disk (wipe, burn-in, bench, node-impact)
  * reads only its own window (`sinceSec`).
  */
+import { SYNC_MAX_BUFFER } from './fleet-exec.mjs';
 import { QUALIFY_TTL_DAYS } from './qualify-registry.mjs';
 import {
 	candidates,
@@ -69,6 +70,17 @@ export const LINK_ERROR_PATTERNS = Object.freeze([
 const MARK = 'DISK_LINK';
 
 /**
+ * How the read runs. The whole boot's kernel log comes back through ssh, and
+ * `runOn` keeps Node's 1 MiB output ceiling unless asked for more (see
+ * SYNC_MAX_BUFFER in fleet-exec.mjs). On 2026-12-02 claw-8's log was 1.92 MB
+ * after 43 hours up: the read was cut before its end marker, every run said
+ * "the kernel log read did not finish", and a disk that had passed SMR and
+ * SMART could not be judged. The ceiling grows with what arrives; it is not
+ * an allocation.
+ */
+export const LINK_READ_EXEC = Object.freeze({ timeoutMs: 120_000, maxBuffer: SYNC_MAX_BUFFER });
+
+/**
  * The node-side read, run as root (the kernel ring is root-readable under
  * kernel.dmesg_restrict). Prints one `DEV <name> <serial|-> <ataN|-> <H:C:I:L|->`
  * per block device, then the kernel log since `sinceSec` (epoch) or this
@@ -100,11 +112,13 @@ export function linkReadScript({ sinceSec = null } = {}) {
 }
 
 /**
- * PURE. The read as devices and kernel lines.
+ * PURE. The read as devices and kernel lines. `error` is the exec's own
+ * failure, when it had one: a read cut short says why, instead of only that
+ * it stopped.
  * @returns {{ devices: { name: string, serial: string|null, ata: string|null, hctl: string|null }[],
  *   lines: { at: number|null, text: string }[], complete: boolean, why: string|null }}
  */
-export function parseLinkRead(out) {
+export function parseLinkRead(out, error = null) {
 	const s = String(out ?? '');
 	const devices = [...s.matchAll(/^DEV (\S+) (\S+) (\S+) (\S+)$/gm)].map((m) => ({
 		name: m[1],
@@ -116,7 +130,12 @@ export function parseLinkRead(out) {
 		return { devices, lines: [], complete: false, why: 'the node has no journalctl' };
 	const body = s.match(new RegExp(`^${MARK}_BEGIN$([\\s\\S]*?)^${MARK}_END$`, 'm'))?.[1];
 	if (body === undefined)
-		return { devices, lines: [], complete: false, why: 'the kernel log read did not finish' };
+		return {
+			devices,
+			lines: [],
+			complete: false,
+			why: `the kernel log read did not finish${error ? `: ${error}` : ''}`,
+		};
 	const rc = Number(body.match(/^LINK_RC (\d+)$/m)?.[1]);
 	if (rc !== 0)
 		return {
@@ -225,8 +244,8 @@ export function judgeLink(disk, read) {
  * failed, never a pass.
  */
 export async function linkCheck(ctx, serial, sinceSec) {
-	const r = await ctx.exec(linkReadScript({ sinceSec }), { timeoutMs: 120_000 });
-	return judgeLink({ serial }, parseLinkRead(r.stdout));
+	const r = await ctx.exec(linkReadScript({ sinceSec }), LINK_READ_EXEC);
+	return judgeLink({ serial }, parseLinkRead(r.stdout, r.ok ? null : r.error));
 }
 
 /**
@@ -255,8 +274,8 @@ export function makeLinkTest({ rejected = {} } = {}) {
 		async run(ctx) {
 			const inv = await readInventory(ctx);
 			if ('error' in inv) return { status: 'could-not-look', reason: inv.error, metrics: {} };
-			const r = await ctx.exec(linkReadScript(), { timeoutMs: 120_000 });
-			const read = parseLinkRead(r.stdout);
+			const r = await ctx.exec(linkReadScript(), LINK_READ_EXEC);
+			const read = parseLinkRead(r.stdout, r.ok ? null : r.error);
 			const impact = new Map();
 			const disks = candidates(inv.inventory).map((d) => {
 				const prior = d.serial ? rejected[d.serial] : null;

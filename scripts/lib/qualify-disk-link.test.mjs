@@ -12,7 +12,14 @@ import {
 	withRejections,
 } from './disk-rejections.mjs';
 import { diskQualified } from './garage-layout.mjs';
-import { judgeLink, linkReadScript, parseLinkRead, rejectionOf } from './qualify-disk-link.mjs';
+import { LOCAL, runOn } from './fleet-exec.mjs';
+import {
+	judgeLink,
+	LINK_READ_EXEC,
+	linkReadScript,
+	parseLinkRead,
+	rejectionOf,
+} from './qualify-disk-link.mjs';
 import { resultKey } from './qualify-results.mjs';
 import { qualifiedFor } from './storage-format.mjs';
 
@@ -169,4 +176,38 @@ void test('a rejection persists by serial, and format and layout refuse the disk
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+void test('a whole boot past 1 MiB comes back whole through the real transport', async () => {
+	// claw-8, 2026-12-02: 1.92 MB of kernel log after 43 hours up. runOn keeps
+	// Node's 1 MiB ceiling unless asked, so the read was cut before its end
+	// marker and every run said "did not finish". This sends a read of the
+	// same shape and size through runOn itself, with and without the options
+	// the link check passes.
+	const line = '1764700000.000000 claw-8 kernel: usb 1-4: new high-speed USB device';
+	const script = [
+		'echo "DEV sda 191524800881 ata1 0:0:0:0"',
+		'echo DISK_LINK_BEGIN',
+		`i=0; while [ $i -lt 30000 ]; do echo "${line} $i"; i=$((i + 1)); done`,
+		'echo "LINK_RC 0"',
+		'echo DISK_LINK_END',
+	].join('\n');
+	const bare = { machines: {} };
+
+	const read = parseLinkRead(
+		(await runOn(LOCAL, script, { ...LINK_READ_EXEC, manifest: bare })).stdout
+	);
+	assert.equal(read.complete, true, read.why);
+	assert.equal(read.lines.length, 30000);
+	assert.ok(read.lines.map((l) => l.text.length + 1).reduce((a, b) => a + b) > 2 * 1024 * 1024);
+	assert.equal(judgeLink({ serial: '191524800881' }, read).verdict, 'pass');
+
+	const cut = await runOn(LOCAL, script, { timeoutMs: 120_000, manifest: bare });
+	assert.equal(
+		cut.ok,
+		false,
+		"the read is past Node's default ceiling, or this test proves nothing"
+	);
+	const why = parseLinkRead(cut.stdout, cut.error).why;
+	assert.match(why, /did not finish: .*maxBuffer/, 'a cut read names its cause');
 });
