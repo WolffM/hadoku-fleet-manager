@@ -147,6 +147,11 @@ function recordRegistryRun(payload) {
 		const kind = registryKindFor(caller);
 		if (!kind) return; // FLEET_CALLER names something this registry does not track
 		const { verdict, findings, why } = classifyEmittedDoc(payload);
+		// WHICH SUB WROTE IT (#170). FLEET_CALLER names the JOB, and for a job
+		// that runs several gates this one run is only one of them; the row
+		// says which, and `isMultiGateJob` keeps a reader from taking it as the
+		// job's verdict.
+		const sub = (process.env.FLEET_SUB ?? '').trim();
 		const row = buildRow({
 			job: caller,
 			startedAtMs: RUN_STARTED_MS,
@@ -154,6 +159,7 @@ function recordRegistryRun(payload) {
 			kind,
 			verdict,
 			findings,
+			...(sub ? { sub } : {}),
 			why,
 		});
 		appendJobRun(row, jobRunDir(stateDir()));

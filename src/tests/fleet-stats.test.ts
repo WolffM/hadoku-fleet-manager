@@ -170,6 +170,7 @@ test('automationHealthStats: a registry job with ZERO runs in the window is stil
 			runs: 0,
 			lastRun: null,
 			verdictCounts: { ok: 0, findings: 0, error: 0, 'could-not-look': 0 },
+			scope: 'job',
 		},
 	]);
 });
@@ -199,6 +200,24 @@ test('automationHealthStats: a row naming a job NOT in the registry list is stil
 		stats.map((s) => s.job),
 		['ci:known', 'ci:mystery']
 	);
+});
+
+test("#170: a multi-gate job's rows are its gates' verdicts, never the job's", () => {
+	// ci:vault-audit on 2026-11-27: check-site-token wrote `ok` while mgmt-api
+	// had the job red on check:key-sync, which writes no row here.
+	const rows = [
+		{ ...runRow('ci:vault-audit', '2026-11-27T13:06:10.342Z', 'ok'), sub: 'check-site-token' },
+		runRow('ci:queue-health', '2026-11-27T13:00:00.000Z', 'ok'),
+	];
+	const stats = automationHealthStats(
+		rows,
+		['ci:queue-health', 'ci:vault-audit'],
+		(job) => job === 'ci:vault-audit'
+	);
+	const vault = stats.find((s) => s.job === 'ci:vault-audit');
+	assert.equal(vault?.scope, 'gates');
+	assert.equal(vault?.lastRun?.sub, 'check-site-token');
+	assert.equal(stats.find((s) => s.job === 'ci:queue-health')?.scope, 'job');
 });
 
 // ── (d) capacityStats ────────────────────────────────────────────────────────

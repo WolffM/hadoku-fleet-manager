@@ -181,3 +181,16 @@ test('a job-run-store write failure never throws into the script and never touch
 		assert.equal(code, 0);
 		assert.deepEqual(JSON.parse(bytes.toString('utf8')), payload);
 	}));
+
+test('#170: the row names the sub that wrote it, from FLEET_SUB', () =>
+	withTempDirs(async (scriptDir, stateDir) => {
+		const script = emitterScript(scriptDir, { ok: true, findings: [], unreadable: [] }, 0);
+		await run(script, {
+			FLEET_CALLER: 'ci:vault-audit',
+			FLEET_SUB: 'check-site-token',
+			HADOKU_STATE_DIR: stateDir,
+		});
+		const read = readJobRuns(jobRunDir(stateDir), { job: 'ci:vault-audit' });
+		assert.equal(read.rows.length, 1);
+		assert.equal(read.rows[0].sub, 'check-site-token');
+	}));

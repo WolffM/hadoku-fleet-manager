@@ -97,6 +97,10 @@ export const jobRegistryAuditGates: JobEntry[] = [
 		timeoutS: 240,
 		hostBound: false,
 		mgmtApiFile: 'services/mgmt-api/src/routes/jobs/vault-audit.ts',
+		// The other two of the job's three gates. Named so the job-run sink
+		// never reads this CLI's verdict as the job's: on 11-27 and 11-28 this
+		// sub wrote `ok` while check:key-sync had the job red (#170).
+		siteGates: ['check:key-sync', 'check:credential-coverage'],
 		contract: 'json',
 		why: "Is HADOKU_SITE_TOKEN held only by the hub and the declared siteTokenHolders — the same question the retired `ci:site-token` cron asked, now one of three gates `ci:vault-audit` runs under one page instead of four. The other two gates (check:key-sync, check:credential-coverage) spawn the site's own admin scripts directly, never this CLI, so they carry no row here.",
 	},

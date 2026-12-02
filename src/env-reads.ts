@@ -109,6 +109,10 @@ export const ENV_READS: readonly EnvRead[] = [
 	cli('FLEET_EGRESS_SETTLE_MS', 'egress-slices: settle wait for a restarting app'),
 	cli('FLEET_DOOR_COMMANDS', 'fleet-usage: door command table override'),
 	cli('FLEET_DOOR_TABLE', 'fleet-gates: door table override'),
+	cli(
+		'FLEET_SUB',
+		'the subcommand the door is running, set by the door for the job-run sink (#170)'
+	),
 	cli('FLEET_LOOPS', 'standalone serve: `off` starts no loops'),
 	cli('FLEET_PORT', 'standalone serve port (default 4010)'),
 	cli('FLEET_SPAWNER', 'spawner helper process switch'),

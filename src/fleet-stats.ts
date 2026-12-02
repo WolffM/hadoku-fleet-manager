@@ -154,8 +154,22 @@ export interface AutomationHealthRow {
 	 * finding of its own (the cron may never have fired), never folded into a
 	 * verdict mix that would read as "0 errors, therefore healthy".
 	 */
-	lastRun: { startedAt: string; verdict: JobRunVerdict; why: string | null } | null;
+	lastRun: {
+		startedAt: string;
+		verdict: JobRunVerdict;
+		why: string | null;
+		/** The gate this row is, for a `scope: 'gates'` job; absent on a row written before #170. */
+		sub?: string;
+	} | null;
 	verdictCounts: JobRunVerdictCounts;
+	/**
+	 * WHOSE verdicts these are (fleet-manager#170). `job`: each row is a run
+	 * of the job. `gates`: the job runs several gates and each row is ONE
+	 * gate's verdict, so neither `lastRun.verdict` nor `verdictCounts` says
+	 * whether the job passed. `ci:vault-audit` wrote `ok` here on 11-27 and
+	 * 11-28 while check:key-sync had it red. That verdict is mgmt-api's.
+	 */
+	scope: 'job' | 'gates';
 }
 
 /**
@@ -169,7 +183,8 @@ export interface AutomationHealthRow {
  */
 export function automationHealthStats(
 	rows: readonly JobRunRow[],
-	jobNames: readonly string[]
+	jobNames: readonly string[],
+	isMultiGate: (job: string) => boolean = () => false
 ): AutomationHealthRow[] {
 	const byJob = new Map<string, JobRunRow[]>();
 	for (const r of rows) {
@@ -188,9 +203,15 @@ export function automationHealthStats(
 			job,
 			runs: jobRows.length,
 			lastRun: newest
-				? { startedAt: newest.startedAt, verdict: newest.verdict, why: newest.why }
+				? {
+						startedAt: newest.startedAt,
+						verdict: newest.verdict,
+						why: newest.why,
+						...(newest.sub ? { sub: newest.sub } : {}),
+					}
 				: null,
 			verdictCounts,
+			scope: isMultiGate(job) ? 'gates' : 'job',
 		};
 	});
 }

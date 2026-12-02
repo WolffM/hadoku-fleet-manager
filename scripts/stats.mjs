@@ -49,7 +49,7 @@ import { parseStrict } from './lib/argv.mjs';
 import { createEmitter } from './lib/emit.mjs';
 
 import { utcDay } from '../dist/job-rollups.js';
-import { jobRunDir, readJobRuns } from '../dist/job-run-store.js';
+import { isMultiGateJob, jobRunDir, readJobRuns } from '../dist/job-run-store.js';
 import { JOB_REGISTRY } from '../dist/lib/job-registry.js';
 import { CAPACITY_SAMPLE_FILE, capacitySampleStore } from '../dist/capacity-sample-store.js';
 import { GH_BUDGET_HISTORY_FILE, ghBudgetHistoryStore } from '../dist/gh-budget-history-store.js';
@@ -138,7 +138,7 @@ function automationSection() {
 		dir: runsDir,
 		badLines: read.badLines,
 		unreadable: read.unreadable,
-		rows: automationHealthStats(read.rows, jobNames),
+		rows: automationHealthStats(read.rows, jobNames, (job) => isMultiGateJob(job)),
 	};
 }
 
@@ -277,9 +277,20 @@ section('automation health (T7 job-run sink)', automation, (r) => {
 			continue;
 		}
 		const vc = j.verdictCounts;
+		const mix = `ok ${vc.ok} findings ${vc.findings} error ${vc.error} could-not-look ${vc['could-not-look']}`;
+		// A multi-gate job's rows are its gates' verdicts, never its own (#170):
+		// said as such, with no job verdict printed beside them.
+		if (j.scope === 'gates') {
+			console.log(
+				`  ${j.job.padEnd(28)} ${String(j.runs).padStart(4)} gate row(s)  ${mix}  last ` +
+					`${j.lastRun.startedAt} (${j.lastRun.sub ?? 'gate unrecorded'}: ${j.lastRun.verdict}); ` +
+					`the job's own verdict is mgmt-api's, not recorded here`
+			);
+			continue;
+		}
 		console.log(
-			`  ${j.job.padEnd(28)} ${String(j.runs).padStart(4)} run(s)  ok ${vc.ok} findings ${vc.findings} ` +
-				`error ${vc.error} could-not-look ${vc['could-not-look']}  last ${j.lastRun.startedAt} (${j.lastRun.verdict})`
+			`  ${j.job.padEnd(28)} ${String(j.runs).padStart(4)} run(s)  ${mix}  ` +
+				`last ${j.lastRun.startedAt} (${j.lastRun.verdict})`
 		);
 	}
 });

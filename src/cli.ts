@@ -353,12 +353,16 @@ const runner = target.endsWith('.py')
 // A subcommand may pin arguments of its own — `scan` is `benchmark` in a
 // different mode, and pinning the flag here is what lets the two share one
 // script instead of one script growing a near-copy of the other.
+//
+// FLEET_SUB names the subcommand to the script, so the job-run sink can say
+// which gate of a multi-gate job a row is (fleet-manager#170).
 const child = spawn(runner.cmd, [...runner.argv, ...(cmd.args ?? []), ...rest], {
 	stdio: 'inherit',
-	...(cmd.doorTable
-		? {
-				env: {
-					...process.env,
+	env: {
+		...process.env,
+		FLEET_SUB: name,
+		...(cmd.doorTable
+			? {
 					FLEET_DOOR_COMMANDS: Object.keys(COMMANDS).join(','),
 					// The whole table, for `fleet gates`: read from COMMANDS, never re-declared.
 					// No domain: resolving one stays out of the dispatch path (cli-help.test).
@@ -370,9 +374,9 @@ const child = spawn(runner.cmd, [...runner.argv, ...(cmd.args ?? []), ...rest], 
 							summary: c.summary,
 						}))
 					),
-				},
-			}
-		: {}),
+				}
+			: {}),
+	},
 });
 child.on('error', (err) => {
 	console.error(`fleet: could not run ${cmd.script}: ${err.message}`);

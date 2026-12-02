@@ -96,6 +96,13 @@ export interface JobRunRow {
 	/** A short reason, or `null` for a clean `ok`. Clamped to {@link MAX_WHY_CHARS}. */
 	why: string | null;
 	host: string;
+	/**
+	 * The `fleet` subcommand that wrote this row (a cron run; `FLEET_SUB`,
+	 * set by the CLI door). Absent on an in-process row and on every row
+	 * written before #170. For a {@link isMultiGateJob} job it names the
+	 * gate whose verdict this is.
+	 */
+	sub?: string;
 }
 
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -123,6 +130,20 @@ export function registryKindFor(
 	return null;
 }
 
+/**
+ * Does `job` run more than one gate, so that no single CLI run's row is the
+ * job's verdict (fleet-manager#170)? An umbrella (`coversSubs`) runs several
+ * subs, each writing its own row under the umbrella's name; a job with
+ * `siteGates` runs gates this CLI never sees. For both, a row in this sink
+ * is ONE GATE's verdict, and the job's own verdict is mgmt-api's (its job
+ * sink), never this store's. Decided by the registry, not the row, so the
+ * rows written before rows carried `sub` are read correctly too.
+ */
+export function isMultiGateJob(job: string, registry: readonly JobEntry[] = JOB_REGISTRY): boolean {
+	const e = registry.find((r) => r.name === job);
+	return Boolean(e?.coversSubs?.length || e?.siteGates?.length);
+}
+
 function clampWhy(why: string | null | undefined): string | null {
 	if (!why) return null;
 	return why.length > MAX_WHY_CHARS ? `${why.slice(0, MAX_WHY_CHARS - 1)}…` : why;
@@ -138,6 +159,7 @@ export function buildRow(input: {
 	findings?: number | null;
 	why?: string | null;
 	host?: string;
+	sub?: string;
 }): JobRunRow {
 	return {
 		v: JOB_RUN_SCHEMA,
@@ -149,6 +171,7 @@ export function buildRow(input: {
 		findings: input.findings ?? null,
 		why: clampWhy(input.why),
 		host: input.host ?? hostname(),
+		...(input.sub ? { sub: input.sub } : {}),
 	};
 }
 

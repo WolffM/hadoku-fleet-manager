@@ -80,4 +80,11 @@ export interface JobEntry {
 	readonly kindDrift?: string;
 	/** Other `COMMANDS` entries this umbrella job discharges — see the module header. Only `ci:audit-gates` uses this today. */
 	readonly coversSubs?: CoveredSub[];
+	/**
+	 * Gates this job runs OUTSIDE this package's CLI (hadoku_site scripts the
+	 * mgmt-api route spawns itself), beside its own `sub`. Their presence means
+	 * no one `fleet <sub>` run carries the job's verdict: a row that run writes
+	 * is one GATE's verdict (fleet-manager#170). See `isMultiGateJob`.
+	 */
+	readonly siteGates?: readonly string[];
 }

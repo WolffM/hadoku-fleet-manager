@@ -17,9 +17,11 @@ import {
 	JOB_RUN_RETENTION_DAYS,
 	jobRunDir,
 	pruneJobRunDir,
+	isMultiGateJob,
 	readJobRuns,
 	registryKindFor,
 } from '../job-run-store.js';
+import { JOB_REGISTRY } from '../lib/job-registry.js';
 import type { JobEntry } from '../lib/job-registry-types.js';
 import { tempDir, cleanupTempDirs } from './tmpdir.js';
 
@@ -60,6 +62,34 @@ const FIXED_REGISTRY: JobEntry[] = [
 		why: 'fixture converger',
 	},
 ];
+
+// ---------------------------------------------------------------- isMultiGateJob (#170)
+
+void test('isMultiGateJob: an umbrella and a job with site gates run several gates; a 1:1 job does not', () => {
+	assert.equal(isMultiGateJob('ci:audit-gates', FIXED_REGISTRY), true);
+	assert.equal(isMultiGateJob('ci:queue-health', FIXED_REGISTRY), false);
+	assert.equal(isMultiGateJob('ci:unknown', FIXED_REGISTRY), false);
+	const withSiteGates: JobEntry = { ...FIXED_REGISTRY[0], name: 'ci:v', siteGates: ['check:x'] };
+	assert.equal(isMultiGateJob('ci:v', [withSiteGates]), true);
+});
+
+void test('isMultiGateJob: the live registry marks both jobs that run gates outside one CLI run', () => {
+	// The only two routes that spawn more than the one CLI (audited 2026-12-02).
+	assert.equal(isMultiGateJob('ci:vault-audit', JOB_REGISTRY), true);
+	assert.equal(isMultiGateJob('ci:audit-gates', JOB_REGISTRY), true);
+});
+
+void test('buildRow: carries the sub that wrote it, and omits it when unknown', () => {
+	const base = {
+		job: 'ci:vault-audit',
+		startedAtMs: 0,
+		durationMs: 1,
+		kind: 'gate' as const,
+		verdict: 'ok' as const,
+	};
+	assert.equal(buildRow({ ...base, sub: 'check-site-token' }).sub, 'check-site-token');
+	assert.equal('sub' in buildRow(base), false);
+});
 
 // ---------------------------------------------------------------- registryKindFor
 
