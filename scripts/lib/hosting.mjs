@@ -50,7 +50,7 @@
  * quota, so a tenant should size its pools explicitly
  * (`-XX:ActiveProcessorCount=N`) rather than trust the JVM's guess.
  */
-import { aboveFloorMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
+import { aboveFloorMb, ciLineMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
 import {
 	judgeServiceDeploy,
 	observedDeploy,
@@ -306,9 +306,9 @@ const CI_SYSTEMCTL = `ci_systemctl() {
  * reclaim. Under that, the slice kept every page (memory.min held) and still
  * stalled 66 s in reclaim: protection keeps pages, not latency.
  *
- * So on a shared node CI's slice gets `MemoryHigh` = its observed MemoryMax
- * less every slice declared on the node (`NODE_MB`; fleet-manager#32: claw-4
- * holds two). Past it CI reclaims its own cache and is
+ * So on a shared node CI's slice gets `MemoryHigh` = its observed MemoryMax less
+ * every slice held there (`NODE_MB`; #32): the CI line, `ciLineMb`, in shell
+ * because the max is read from the kernel on the node. Past it CI reclaims its own cache and is
  * throttled, before the box is. Minted units run at `MemorySwapMax=0`
  * (`ciUnitProperties`), so that reclaim cannot be swap thrash, the reason
  * runners-slice-install.sh sets no MemoryHigh of its own. A persistent
@@ -1052,10 +1052,10 @@ export function judgeHosting(
 				'hosting-ci-headroom',
 				`runners.slice's memory.max reads "${obs.ciSliceMax}", so CI's headroom below the slice cannot be set or checked`
 			);
-		else if (ciHigh === null || ciHigh > ciMax - nodeMb)
+		else if (ciHigh === null || ciHigh > ciLineMb(ciMax, nodeMb))
 			block(
 				'hosting-ci-headroom',
-				`runners.slice's memory.high reads "${obs.ciSliceHigh}", not at most ${ciMax - nodeMb} MiB (its max less the node's slices): CI can push the box into global reclaim`
+				`runners.slice's memory.high reads "${obs.ciSliceHigh}", not at most ${ciLineMb(ciMax, nodeMb)} MiB (its max less the node's slices): CI can push the box into global reclaim`
 			);
 	}
 

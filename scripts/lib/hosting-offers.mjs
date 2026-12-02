@@ -22,7 +22,7 @@
  * `not-beside-unbounded` reads it. Nothing about the
  * node is taken from the manifest's rounded figures.
  */
-import { aboveFloorMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
+import { aboveFloorMb, nodeFloorMb, tenantMemoryMb } from '../../dist/lib/node-resources.js';
 import { ciIsSeparate } from '../../dist/lib/node-users.js';
 import { parseInstalledVersion } from './version-algebra.mjs';
 import { EFFECTIVE_MEMORY_MAX_SH } from './cgroup-ceiling.mjs';
@@ -160,7 +160,7 @@ export function offerFor({
 	if (pm2Peer === null) unknown.push("the app layer's pm2 host list was unreadable");
 	if (labels === null) unknown.push('the labels it offers are unknown');
 
-	const tenantMb = tenants.reduce((s, t) => s + t.memoryMb, 0);
+	const tenantMb = tenantMemoryMb(tenants);
 	const tenantCores = tenants.reduce((s, t) => s + t.cores, 0);
 	// A tenant's own manager, in the slice of a tenant declared HERE, is already
 	// in `tenantMb`: its slice ceiling IS that declaration. Charging it again
@@ -223,7 +223,7 @@ export function ciJobsAfter(offer, extraMb) {
 		return null;
 	const room =
 		aboveFloorMb(offer, offer.measured.memTotalMb) -
-		offer.tenants.reduce((s, t) => s + t.memoryMb, 0) -
+		tenantMemoryMb(offer.tenants) -
 		offer.pm2.unboundedMb -
 		(offer.pm2.boundedMb ?? 0) -
 		extraMb;

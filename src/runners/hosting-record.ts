@@ -51,6 +51,7 @@ import { dirname, join } from 'node:path';
 import { stateDir } from '../host.js';
 import { endingSlice, hostingSliceName } from '../lib/hosting-slice.js';
 import type { DrainDoc, DrainNotice, HostingResources } from './drain.js';
+import { tenantMemoryMb } from '../lib/node-resources.js';
 
 /**
  * The OOM score every CI unit runs at. The kernel scores a process at roughly
@@ -254,9 +255,21 @@ export function effectiveSlices(
 	return out;
 }
 
-/** The memory every shared slice in force on `node` was promised, summed. */
-export function sharedMbOn(doc: HostingDoc, node: string, nowMs: number = Date.now()): number {
-	return (effectiveSlices(doc, nowMs)[node] ?? []).reduce((s, r) => s + r.memoryMb, 0);
+/**
+ * Every shared slice still on each node, lapsed ones included: what HOLDS
+ * memory, as against what is in force (`effectiveSlices`, for placement). A
+ * slice past its `until` keeps its units and its MemoryMin until `--remove`
+ * takes the record away, so admission, the warm cache, the CI line and the
+ * parent's protection all count it until then. Before 2026-12-02 the
+ * enforcement side counted it and admission did not.
+ */
+export function slicesHeld(doc: HostingDoc): Record<string, SharedHosting[]> {
+	return Object.fromEntries(Object.entries(doc.nodes).filter(([, recs]) => recs.length));
+}
+
+/** The memory every shared slice still on `node` holds, summed. */
+export function sharedMbOn(doc: HostingDoc, node: string): number {
+	return tenantMemoryMb(doc.nodes[node] ?? []);
 }
 
 /**

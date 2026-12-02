@@ -139,15 +139,16 @@ function readJobHistory() {
 const HOSTING_DOC = readHostingDoc(stateDir());
 
 function measure(node, m) {
-	const floorMb = nodeFloorMb(m);
-	// The verdict's floor carries the slice, as the warm tick's `usableMb`
-	// does; the per-unit cap below does not, as the minter's does not.
-	const minFreeMb = floorMb + sharedMbOn(HOSTING_DOC, node);
+	const minFreeMb = nodeFloorMb(m);
+	// The verdict plans inside the CI line, below the tenants' slices, as the
+	// warm tick does; the per-unit cap below does not, as the minter's does not.
+	const tenantMb = sharedMbOn(HOSTING_DOC, node);
 	const unmeasured = {
 		node,
 		reachable: false,
 		totalMb: null,
 		minFreeMb,
+		tenantMb,
 		jobMb: 0,
 		role: m.role,
 		maxConcurrent: m.maxConcurrent,
@@ -189,6 +190,7 @@ function measure(node, m) {
 		reachable: true,
 		totalMb,
 		minFreeMb,
+		tenantMb,
 		jobMb,
 		role: m.role,
 		maxConcurrent: m.maxConcurrent,

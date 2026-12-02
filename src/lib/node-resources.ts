@@ -10,6 +10,9 @@
  * comment saying "the same call the dispatcher makes", because that comment is
  * how eleven copies of one subtraction drifted into three different answers.
  *
+ * In so far: CI's memory ceiling, the room above the floor, the tenants' held
+ * memory and the CI line below it.
+ *
  * First in: CI's MEMORY CEILING on a node. Before this it was computed in the
  * dispatcher's probe, the warm cache (twice), the warm canary, the queue's
  * drain hold, the slice deployer, the slice installer's shell, the hosting
@@ -81,4 +84,25 @@ export function ciCeilingMb(
 	if (derived === null) return null;
 	const allowance = declaredCeilingMb(node);
 	return allowance === null ? derived : Math.min(derived, allowance);
+}
+
+/**
+ * The memory the tenant slices on a node hold, summed. The caller passes every
+ * slice still on the node (`slicesHeldOn` in runners/hosting-record.ts): a
+ * slice past its `until` keeps its units and its MemoryMin until `--remove`,
+ * so its memory is held until then.
+ */
+export function tenantMemoryMb(slices: readonly { memoryMb: number }[]): number {
+	return slices.reduce((sum, s) => sum + s.memoryMb, 0);
+}
+
+/**
+ * THE CI LINE on a hosting node (fleet-manager#191): CI's ceiling less every
+ * tenant slice held there. `runners.slice` gets it as `MemoryHigh`, so CI
+ * reclaims its own cache before the box does; admission counts heavy jobs
+ * against it; the warm cache plans a listener inside it. On a node with no
+ * tenant it equals the ceiling.
+ */
+export function ciLineMb(ceilingMb: number, tenantMb: number): number {
+	return ceilingMb - tenantMb;
 }

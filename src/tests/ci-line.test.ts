@@ -48,16 +48,13 @@ test('the probe line rides the ssh and comes off it, in MiB, with "max" meaning 
 });
 
 test('an unread line is the one CI_HEADROOM writes: the ceiling less every declared slice', () => {
-	const declaredSlicesMb = [4096, 1536];
-	assert.equal(ciLineMb({ read: { mb: 9000 }, sliceCeilingMb: 13867, declaredSlicesMb }), 9000);
-	assert.equal(ciLineMb({ read: 'unread', sliceCeilingMb: 13867, declaredSlicesMb }), CLAW8_LINE);
-	assert.equal(ciLineMb({ read: 'none', sliceCeilingMb: 13867, declaredSlicesMb }), undefined);
+	const heldSlices = [{ memoryMb: 4096 }, { memoryMb: 1536 }];
+	assert.equal(ciLineMb({ read: { mb: 9000 }, sliceCeilingMb: 13867, heldSlices }), 9000);
+	assert.equal(ciLineMb({ read: 'unread', sliceCeilingMb: 13867, heldSlices }), CLAW8_LINE);
+	assert.equal(ciLineMb({ read: 'none', sliceCeilingMb: 13867, heldSlices }), undefined);
+	assert.equal(ciLineMb({ read: 'unread', sliceCeilingMb: undefined, heldSlices }), undefined);
 	assert.equal(
-		ciLineMb({ read: 'unread', sliceCeilingMb: undefined, declaredSlicesMb }),
-		undefined
-	);
-	assert.equal(
-		ciLineMb({ read: 'unread', sliceCeilingMb: 4000, declaredSlicesMb }),
+		ciLineMb({ read: 'unread', sliceCeilingMb: 4000, heldSlices }),
 		undefined,
 		'a line at or under zero is a manifest error, not a ceiling of zero'
 	);

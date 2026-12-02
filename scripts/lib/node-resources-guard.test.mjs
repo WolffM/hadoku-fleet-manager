@@ -1,6 +1,6 @@
 /**
- * CI's memory ceiling has ONE answer: `ciCeilingMb` / `aboveFloorMb` /
- * `nodeFloorMb` in src/lib/node-resources.ts (the resource manager's first
+ * CI's memory ceiling, the room above a node's floor, the tenants' held
+ * memory and the CI line each have ONE answer, in src/lib/node-resources.ts (the resource manager's first
  * piece, claw-resource-ranks-2026-12-02). Until then it was summed in eleven
  * files, with the default floor spelled 1536 in six and 1024 in two, and four
  * of them disagreed. The behaviour tests pin the rule and the divergences;
@@ -20,10 +20,13 @@ import { fitProblems } from './hosting.mjs';
 import {
 	aboveFloorMb,
 	ciCeilingMb,
+	ciLineMb,
 	declaredCeilingMb,
 	NODE_FLOOR_DEFAULT_MB,
 	nodeFloorMb,
+	tenantMemoryMb,
 } from '../../dist/lib/node-resources.js';
+import { effectiveSlices, sharedMbOn, slicesHeld } from '../../dist/runners/hosting-record.js';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 
@@ -70,6 +73,41 @@ test("the queue's drain hold judges hokon at its slice, as the dispatcher does",
 	assert.equal(nodeFit({ ...CLAW9 }).ceilingMb, undefined, 'no total, no ceiling');
 });
 
+test("claw-8's CI line: its ceiling less cardtable's and watchparty's slices", () => {
+	const ceiling = ciCeilingMb({ minFreeMb: 2048 }, 15910);
+	const held = tenantMemoryMb([{ memoryMb: 4096 }, { memoryMb: 1536 }]);
+	assert.equal(ciLineMb(ceiling, held), 8230);
+	assert.equal(ciLineMb(ceiling, 0), ceiling, 'no tenant, the line is the ceiling');
+});
+
+test('a slice past its until still holds memory until --remove, for every reader', () => {
+	// It keeps its units and its MemoryMin until the record goes. The parent's
+	// protection and the CI line counted it; admission and the warm cache did
+	// not, and would admit CI into memory the slice was still guaranteed.
+	const now = Date.now();
+	const rec = (tenant, memoryMb, until) => ({
+		tenant,
+		memoryMb,
+		cores: 1,
+		port: 1,
+		since: new Date(now - 86_400_000).toISOString(),
+		by: 't',
+		reason: 't',
+		...(until ? { until } : {}),
+	});
+	const doc = {
+		nodes: {
+			'claw-4': [
+				rec('pygmalion', 512),
+				rec('archivebot', 1024, new Date(now - 3_600_000).toISOString()),
+			],
+		},
+	};
+	assert.equal(sharedMbOn(doc, 'claw-4'), 1536);
+	assert.equal(slicesHeld(doc)['claw-4'].length, 2);
+	assert.equal(effectiveSlices(doc, now)['claw-4'].length, 1, 'placement still sees it ended');
+});
+
 function code(abs) {
 	return blankComments(readFileSync(abs, 'utf8'));
 }
@@ -85,7 +123,8 @@ function files(dir, out = []) {
 }
 
 /** A floor subtracted, or a floor defaulted, outside the one module that may. */
-const SUM = /-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d/;
+const SUM =
+	/-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d|\+\s*\w+\.memoryMb\s*,\s*0\)/;
 
 test('nothing else sums or defaults the floor', () => {
 	const offenders = [];
@@ -98,7 +137,7 @@ test('nothing else sums or defaults the floor', () => {
 				if (SUM.test(line)) offenders.push(`${rel}:${i + 1}: ${line.trim()}`);
 			});
 	}
-	assert.deepEqual(offenders, [], 'call ciCeilingMb / aboveFloorMb / nodeFloorMb instead');
+	assert.deepEqual(offenders, [], 'call ciCeilingMb / aboveFloorMb / nodeFloorMb / tenantMemoryMb');
 });
 
 test('the guard sees a sum when one is written', () => {
@@ -106,6 +145,7 @@ test('the guard sees a sum when one is written', () => {
 		'const c = total - (m.minFreeMb ?? 1536);',
 		'usableMb: installedMb - minFreeMb,',
 		'const f = Number(ctx.machine?.minFreeMb) || 0;',
+		'const held = recs.reduce((s, r) => s + r.memoryMb, 0);',
 	])
 		assert.ok(SUM.test(s), s);
 	assert.ok(!SUM.test('const minFreeMb = nodeFloorMb(m);'));

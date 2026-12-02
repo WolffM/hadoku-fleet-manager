@@ -52,6 +52,7 @@ import {
 	hostingsOn,
 	issueEpoch,
 	readHostingDoc,
+	sharedMbOn,
 	withEnded,
 	withMoveClosed,
 	withMoveOpen,
@@ -68,7 +69,7 @@ import { readDrainDoc, writeDrainDoc } from './lib/expected-down.mjs';
 import { keepStdoutWhole } from './lib/emit.mjs';
 import { loadManifest, runOn } from './lib/fleet-exec.mjs';
 import { collectOffers } from './lib/collect-offers.mjs';
-import { checkSlice, hostingRecords, observeNode, slicesMb } from './lib/hosting-check.mjs';
+import { checkSlice, hostingRecords, observeNode } from './lib/hosting-check.mjs';
 import { keepArtifact } from './lib/hosting-artifacts.mjs';
 import { planFor } from './lib/hosting-plan.mjs';
 import { shrinkOf, unitsRefusal } from './lib/hosting-units.mjs';
@@ -303,8 +304,7 @@ const current =
 	hostingsOn(node, drainDoc, hostingDoc, NOW).find(
 		(h) => h.mode === 'whole' || h.tenant === recordTenant
 	) ?? null;
-/** Every OTHER tenant's slice on this node, summed. */
-const othersMb = slicesMb(hostingDoc, node) - (sharedRec?.memoryMb ?? 0);
+const othersMb = sharedMbOn(hostingDoc, node) - (sharedRec?.memoryMb ?? 0); // the OTHER tenants'
 
 if (action === 'install') {
 	const tenant = recordTenant ?? valueOf('--tenant');
@@ -403,7 +403,7 @@ async function reassertOne(hosting, nodeMb) {
 
 if (action === 'reassert') {
 	if (!current) refuse(`${node} holds no live hosting record, so there is nothing to re-assert.`);
-	const { row, why } = await reassertOne(current, slicesMb(hostingDoc, node));
+	const { row, why } = await reassertOne(current, sharedMbOn(hostingDoc, node));
 	if (why) refuse(why);
 	finish(row.state === 'guaranteed', {
 		state: row.state,
@@ -829,7 +829,7 @@ const r = await runOn(
 	deployScript(spec, resources, controller, {
 		shared,
 		ciUser: nodeUser(machine, 'ci'),
-		...(shared ? { nodeMb: slicesMb(hostingDoc, node) } : {}),
+		...(shared ? { nodeMb: sharedMbOn(hostingDoc, node) } : {}),
 	}),
 	{
 		as: 'admin',

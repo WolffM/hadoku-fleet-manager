@@ -101,7 +101,7 @@ test('withSlice adds or replaces ONE tenant and never another; withoutSlice drop
 			['pygmalion', 768],
 		]
 	);
-	assert.equal(sharedMbOn(doc, 'claw-4', NOW), 1024 + 768);
+	assert.equal(sharedMbOn(doc, 'claw-4'), 1024 + 768);
 	doc = withoutSlice(doc, 'claw-4', 'pygmalion');
 	assert.deepEqual(
 		doc.nodes['claw-4'].map((r) => r.tenant),
@@ -130,7 +130,9 @@ test('a slice past its end is no longer in force; an unparseable end still is', 
 		'claw-9',
 	]);
 	assert.deepEqual(Object.keys(effectiveSlices(shared(slice({ until: 'soon' })), NOW)), ['claw-9']);
-	// One tenant's lapsed slice leaves the other's in force, and out of the sum.
+	// One tenant's lapsed slice leaves the other's in force. It stays in the
+	// MEMORY sum: its units and MemoryMin last until --remove
+	// (scripts/hosting-converge.mjs), so CI may not plan into it until then.
 	const two: HostingDoc = {
 		nodes: {
 			'claw-4': [slice({ until: ago(1) }), slice({ tenant: 'archivebot', memoryMb: 1024 })],
@@ -140,8 +142,8 @@ test('a slice past its end is no longer in force; an unparseable end still is', 
 		effectiveSlices(two, NOW)['claw-4'].map((r) => r.tenant),
 		['archivebot']
 	);
-	assert.equal(sharedMbOn(two, 'claw-4', NOW), 1024);
-	assert.equal(sharedMbOn(two, 'claw-9', NOW), 0);
+	assert.equal(sharedMbOn(two, 'claw-4'), slice().memoryMb + 1024);
+	assert.equal(sharedMbOn(two, 'claw-9'), 0);
 });
 
 test('hostingsOn answers for both kinds, whole from the drain and shared from its own file', () => {

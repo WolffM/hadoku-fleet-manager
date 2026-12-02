@@ -28,6 +28,7 @@
  * this is the check that makes that true on a node with a line.
  */
 import { floorWithHeadroom } from '../lib/job-reserve.js';
+import { ciLineMb as lineBelow, tenantMemoryMb } from '../lib/node-resources.js';
 
 /** The probe line's tag, as `sliceUsageProbe`'s is `hosting-slice`. */
 const TAG = 'ci-line';
@@ -80,12 +81,12 @@ export function takeCiLine(out: string | null): { rest: string; line: CiLineRead
 export function ciLineMb(o: {
 	read: CiLineRead;
 	sliceCeilingMb: number | undefined;
-	declaredSlicesMb: readonly number[];
+	heldSlices: readonly { memoryMb: number }[];
 }): number | undefined {
 	if (o.read === 'none') return undefined;
 	if (o.read !== 'unread') return o.read.mb;
-	if (o.sliceCeilingMb === undefined || !o.declaredSlicesMb.length) return undefined;
-	const derived = o.sliceCeilingMb - o.declaredSlicesMb.reduce((a, b) => a + b, 0);
+	if (o.sliceCeilingMb === undefined || !o.heldSlices.length) return undefined;
+	const derived = lineBelow(o.sliceCeilingMb, tenantMemoryMb(o.heldSlices));
 	return derived > 0 ? derived : undefined;
 }
 

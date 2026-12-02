@@ -13,7 +13,7 @@
  */
 
 import { readDrain } from './drain.js';
-import { effectiveSlices, readHostingDoc } from './hosting-record.js';
+import { readHostingDoc, slicesHeld } from './hosting-record.js';
 import { backstopUnitMemoryMaxMb, JIT_UNIT_MAX_SEC } from './ephemeral-slice.js';
 import { unitMemoryMaxMb, type RepoReserve } from '../lib/job-reserve.js';
 import { orderCandidates, type TrafficNode } from './traffic.js';
@@ -169,7 +169,7 @@ export async function dispatchEphemeral(
 	// `ephemeral-tick-probe.ts`'s own doc for the full reasoning (why this is
 	// megabytes and not the tier probe's free-slot count, why space rides the
 	// same ssh, and the shared-hosting held-back share).
-	const sharedHosting = effectiveSlices(readHostingDoc());
+	const sharedHosting = slicesHeld(readHostingDoc());
 	const {
 		freeMbByNode,
 		sliceCeilingMbByNode,

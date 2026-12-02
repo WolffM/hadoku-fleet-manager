@@ -20,8 +20,8 @@
  * own writer's bookkeeping could not fail.
  *
  * ELIGIBLE is the same rule the dispatcher enforces: ephemeral, not drained,
- * not the backstop, and MEASURED usable memory (`ciCeilingMb`, with the hosting slices
- * already in `minFreeMb`) whose warm
+ * not the backstop, and MEASURED usable memory (the CI line: `ciCeilingMb` less the tenants'
+ * `tenantMb`) whose warm
  * half holds one busy listener — a job's worth — while the other half stays
  * reserved for cold mints, AND a concurrency cap with a whole JIT slot beside
  * it — see `warmListenerSlots`/`warmCacheEligible` in src/lib/warm-eligibility.ts, imported here rather than re-typed so there is
@@ -37,14 +37,15 @@
  * same split every I/O-vs-decision pair in this workstream keeps.
  */
 
-import { ciCeilingMb } from '../../dist/lib/node-resources.js';
+import { ciCeilingMb, ciLineMb } from '../../dist/lib/node-resources.js';
 
 /**
  * @typedef {object} WarmCanaryMeasurement
  * @property {string} node
  * @property {boolean} reachable
  * @property {number|null} totalMb - `free -m`'s total column, or null if unreachable.
- * @property {number} minFreeMb
+ * @property {number} minFreeMb - the node's floor
+ * @property {number} [tenantMb] - memory the node's hosting slices hold; 0 when absent
  * @property {number} jobMb - one job's worth on this node, the unit a mint and
  *   a busy listener both occupy — see `WarmEligibilityInput.jobMb`.
  * @property {string} [role] - the manifest's role; the backstop is never eligible.
@@ -144,7 +145,7 @@ export function warmCanaryVerdict(measurements, fns, { setAside = [] } = {}) {
 				// claw-1 and claw-3 not-warm on every run after their caps went to 1
 				// (fleet-manager#79): the tick may never place a listener there.
 				warmListenerSlots({
-					usableMb: ciCeilingMb(m, m.totalMb),
+					usableMb: ciLineMb(ciCeilingMb(m, m.totalMb), m.tenantMb ?? 0),
 					jobMb: m.jobMb,
 					role: m.role,
 					maxConcurrent: m.maxConcurrent,

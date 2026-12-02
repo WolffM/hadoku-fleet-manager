@@ -191,7 +191,7 @@ export async function probeNodeMemory(
 				const lineMb = ciLineMb({
 					read: line,
 					sliceCeilingMb: sliceCeilingMbByNode.get(name),
-					declaredSlicesMb: hosted.map((h) => h.memoryMb),
+					heldSlices: hosted,
 				});
 				if (lineMb !== undefined) ciLineMbByNode.set(name, lineMb);
 			}

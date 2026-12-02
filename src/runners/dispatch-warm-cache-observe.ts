@@ -10,7 +10,7 @@ import { logger } from '../host.js';
 import { sharedMbOn, type HostingDoc } from './hosting-record.js';
 import { warmListenerSlots } from './ephemeral.js';
 import { unitMemoryMaxMb, jobReserve } from '../lib/job-reserve.js';
-import { ciCeilingMb } from '../lib/node-resources.js';
+import { ciCeilingMb, ciLineMb } from '../lib/node-resources.js';
 import { warmCacheEligible } from '../lib/warm-eligibility.js';
 import { readWarmMarkerState, refreshWarmMarker, warmRegistration } from './ephemeral-exec.js';
 import { type GhLike } from '../lib/fleet-vocabulary.js';
@@ -90,7 +90,7 @@ export async function observeWarmNode(
 		// if the two ever disagreed, the node would carry a listener nobody
 		// reserved for, which is the 48 four-concurrent starts on claw-3.
 		const slots = warmListenerSlots({
-			usableMb: ceilingMb - hostedMb,
+			usableMb: ciLineMb(ceilingMb, hostedMb),
 			role: m.role,
 			maxConcurrent: m.maxConcurrent,
 			// A MINT's worth — the same figure admission reserves below for a

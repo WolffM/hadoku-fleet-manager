@@ -9,6 +9,7 @@
  * users, files and sockets, and a connection from the controller and a peer.
  */
 import { nodeUser } from '../../dist/lib/node-users.js';
+import { sharedMbOn } from '../../dist/runners/hosting-record.js';
 import {
 	NO_TENANT,
 	judgeHosting,
@@ -17,12 +18,6 @@ import {
 	peerCandidates,
 	probeReach,
 } from './hosting.mjs';
-
-/**
- * Every shared slice on `name` summed, lapsed ones included: a lapsed slice
- * keeps its units, and its protection, until `--remove`.
- */
-export const slicesMb = (doc, name) => (doc.nodes[name] ?? []).reduce((s, r) => s + r.memoryMb, 0);
 
 /** Every hosting record, either kind, lapsed or not — a lapsed one is still checked. One row per tenant. */
 export function hostingRecords(drainDoc, hostingDoc) {
@@ -83,7 +78,7 @@ export async function checkSlice(ctx, { name, mode, declared, until, shrinkTo })
 					run,
 				})
 			: null;
-	const nodeMb = mode === 'shared' ? slicesMb(hostingDoc, name) : declared.memoryMb;
+	const nodeMb = mode === 'shared' ? sharedMbOn(hostingDoc, name) : declared.memoryMb;
 	const judged = judgeHosting(declared, obs, mode, reach, spec, nodeMb);
 	if (!obs && error) judged.findings[0].why += ` (${error})`;
 	const blocking = judged.findings.some((f) => f.class === 'blocking');
