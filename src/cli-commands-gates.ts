@@ -1,4 +1,5 @@
 import type { Command } from './cli-types.js';
+import { DISK_BLOCKING_FREE_PCT } from './lib/node-resources.js';
 
 export const commandsGates: Record<string, Command> = {
 	bootcamp: {
@@ -131,7 +132,7 @@ export const commandsGates: Record<string, Command> = {
 		script: 'lib/doctor-run.mjs',
 		kind: 'gate',
 		args: ['--from-record', '--disk'],
-		summary: 'is any node root or _work under 10% free, from the $health record',
+		summary: `is any node root or _work under ${DISK_BLOCKING_FREE_PCT}% free, from the $health record`,
 	},
 	'label-floor': {
 		script: 'check-label-floor.mjs',

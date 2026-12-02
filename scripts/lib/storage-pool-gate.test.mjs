@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { POOL_FILL_ADVISORY_PCT, POOL_FILL_FULL_PCT } from './doctor-findings-pool.mjs';
+import { POOL_FILL_ADVISORY_PCT, POOL_FILL_FULL_PCT } from '../../dist/lib/node-resources.js';
 import { UNDER_REPLICATED_PAGE_MS, judgePool, judgeViews } from './storage-pool-gate.mjs';
 
 const TB = 1e12;

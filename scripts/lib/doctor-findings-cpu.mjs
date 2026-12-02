@@ -13,7 +13,7 @@
  * interval since the previous tick — and how many CI jobs were running at the
  * tick. A tick is AT ITS LIMIT when the jobs running reach `maxConcurrent`.
  * The judgement is the median CPU pressure over a day's at-limit ticks: a
- * node that stalls ≥ {@link CPU_OVERSUB_PCT} % of the time whenever it is
+ * node that stalls ≥ {@link CPU_PRESSURE_LINE_PCT} % of the time whenever it is
  * full is rated for more than it can run. A median, so one heavy build does
  * not raise it, and a floor of {@link CPU_OVERSUB_MIN_TICKS} at-limit ticks,
  * so an hour of evidence is the least it will judge on.
@@ -29,9 +29,8 @@
 
 import { ADVISORY } from './preflight.mjs';
 import { f } from './doctor-findings-record.mjs';
+import { CPU_PRESSURE_LINE_PCT } from '../../dist/lib/node-resources.js';
 
-/** Median CPU stall (avg300 %) at the limit at or above which the node is oversubscribed. */
-export const CPU_OVERSUB_PCT = 20;
 /** At-limit ticks (5 min each) needed before judging: one hour of evidence. */
 export const CPU_OVERSUB_MIN_TICKS = 12;
 /** The window judged. */
@@ -74,13 +73,15 @@ export function cpuLoadFacet(rows, maxConcurrent, { unreadable = null } = {}) {
 	const atLimit = byWorkers[maxConcurrent] ?? [];
 	const p50AtLimit = median(atLimit);
 	const oversubscribed =
-		atLimit.length >= CPU_OVERSUB_MIN_TICKS && p50AtLimit !== null && p50AtLimit >= CPU_OVERSUB_PCT;
+		atLimit.length >= CPU_OVERSUB_MIN_TICKS &&
+		p50AtLimit !== null &&
+		p50AtLimit >= CPU_PRESSURE_LINE_PCT;
 	// The highest lower count the same window shows running clean, with as much
 	// evidence as the limit itself needs.
 	let supports = null;
 	for (let k = maxConcurrent - 1; k >= 1 && oversubscribed; k--) {
 		const at = byWorkers[k] ?? [];
-		if (at.length >= CPU_OVERSUB_MIN_TICKS && median(at) < CPU_OVERSUB_PCT) {
+		if (at.length >= CPU_OVERSUB_MIN_TICKS && median(at) < CPU_PRESSURE_LINE_PCT) {
 			supports = k;
 			break;
 		}
@@ -122,7 +123,7 @@ export function cpuFindings(health) {
 			'cpu-oversubscribed',
 			`at its limit of ${c.maxConcurrent} CI jobs, this node's CPU was stalled a median ` +
 				`${c.p50AtLimit} % of the time (avg300) over ${c.atLimitTicks} five-minute ticks in the last ` +
-				`${CPU_WINDOW_HOURS} h, at or above the ${CPU_OVERSUB_PCT} % line: it is rated for more CI ` +
+				`${CPU_WINDOW_HOURS} h, at or above the ${CPU_PRESSURE_LINE_PCT} % line: it is rated for more CI ` +
 				'than it can run, and every job on it runs slower for it. ' +
 				(c.supports
 					? `At ${c.supports} job(s) the same day read a median ${c.byWorkers[c.supports].p50} %; ` +

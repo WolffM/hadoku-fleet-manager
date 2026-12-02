@@ -23,9 +23,8 @@ import assert from 'node:assert/strict';
 
 import { doctorFindings } from './doctor-findings.mjs';
 import { ADVISORY, BLOCKING, blockingFindings } from './preflight.mjs';
+import { DISK_ADVISORY_FREE_PCT, DISK_BLOCKING_FREE_PCT } from '../../dist/lib/node-resources.js';
 import {
-	DISK_ADVISORY_FREE_PCT,
-	DISK_BLOCKING_FREE_PCT,
 	SENSOR_DISAGREE_C,
 	SENSOR_MOVED_C,
 	SENSOR_TRACKS_DIVISOR,

@@ -1,12 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-	CPU_OVERSUB_MIN_TICKS,
-	CPU_OVERSUB_PCT,
-	cpuFindings,
-	cpuLoadFacet,
-} from './doctor-findings-cpu.mjs';
+import { CPU_OVERSUB_MIN_TICKS, cpuFindings, cpuLoadFacet } from './doctor-findings-cpu.mjs';
+import { CPU_PRESSURE_LINE_PCT } from '../../dist/lib/node-resources.js';
 import { doctorFindings } from './doctor-findings.mjs';
 import { healthRecord } from './doctor-facet.mjs';
 
@@ -46,7 +42,7 @@ test('under an hour at the limit is not enough evidence to judge', () => {
 
 test('the line is inclusive, and a count above the limit counts as at it', () => {
 	assert.equal(
-		cpuLoadFacet(many(CPU_OVERSUB_MIN_TICKS, 4, CPU_OVERSUB_PCT), 3).oversubscribed,
+		cpuLoadFacet(many(CPU_OVERSUB_MIN_TICKS, 4, CPU_PRESSURE_LINE_PCT), 3).oversubscribed,
 		true
 	);
 });

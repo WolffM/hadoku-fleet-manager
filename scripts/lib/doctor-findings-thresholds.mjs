@@ -55,12 +55,6 @@ export const THERMAL_ADVISORY_C = 90;
  */
 export const SENSOR_DISAGREE_C = 20;
 
-/** Free space on `/` below which a node is BLOCKING. §H names this one. */
-export const DISK_BLOCKING_FREE_PCT = 10;
-
-/** Free space on `/` below which a node is ADVISORY. */
-export const DISK_ADVISORY_FREE_PCT = 20;
-
 /**
  * The rise below which the die reading is ASKED TO PROVE IT TRACKS — not, on
  * its own, a verdict. See the `sensor-did-not-move` branch of

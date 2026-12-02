@@ -379,7 +379,7 @@ function ceilingChecks(declared, zones) {
 					rule: 'ceiling',
 					status: 'refused',
 					subject: name,
-					why: `${name}: declared ${gb(disk.capacityBytes)} is over its 80% ceiling of ${gb(c.ceiling)}`,
+					why: `${name}: declared ${gb(disk.capacityBytes)} is over its ${POOL_FILL_CEILING_PCT}% ceiling of ${gb(c.ceiling)}`,
 				});
 			} else {
 				out.push({

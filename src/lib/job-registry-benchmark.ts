@@ -1,4 +1,5 @@
 import type { JobEntry } from './job-registry-types.js';
+import { DISK_BLOCKING_FREE_PCT } from './node-resources.js';
 
 export const jobRegistryBenchmark: JobEntry[] = [
 	// ---- fleet-benchmark (0 12 * * *, daily; budget 48h = 2x unless noted) ----
@@ -39,7 +40,7 @@ export const jobRegistryBenchmark: JobEntry[] = [
 		hostBound: false,
 		mgmtApiFile: 'services/mgmt-api/src/routes/jobs/node-disk.ts',
 		contract: 'json',
-		why: "Is any node's root or _work under 10% free, read from the record ci:health-refresh writes just before it in the same fleet-benchmark profile (no ssh). health-refresh is a recorder and must never fail on a node finding, so a blocking disk-free only reached an INFO log: claw-5 went from 42% to 3% free between 2026-11-14 and 11-21 and nothing paged (fleet-manager-private#140). Disk only, backstop included: see scripts/lib/doctor-scope.mjs.",
+		why: `Is any node's root or _work under ${DISK_BLOCKING_FREE_PCT}% free, read from the record ci:health-refresh writes just before it in the same fleet-benchmark profile (no ssh). health-refresh is a recorder and must never fail on a node finding, so a blocking disk-free only reached an INFO log: claw-5 went from 42% to 3% free between 2026-11-14 and 11-21 and nothing paged (fleet-manager-private#140). Disk only, backstop included: see scripts/lib/doctor-scope.mjs.`,
 	},
 	{
 		name: 'ci:slice-inventory',

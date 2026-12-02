@@ -307,3 +307,26 @@ export const WORK_FREE_FLOOR_MB = 2048;
  * number, so the sizing and the alarm cannot drift apart.
  */
 export const POOL_FILL_CEILING_PCT = 80;
+
+// ── Alert lines ────────────────────────────────────────────────────────────
+
+/** Free space on a node's `/` or `_work` below which the doctor is BLOCKING (the `node-disk` gate fails). */
+export const DISK_BLOCKING_FREE_PCT = 10;
+/** Free space on a node's `/` or `_work` below which the doctor is ADVISORY. */
+export const DISK_ADVISORY_FREE_PCT = 20;
+
+/**
+ * A pool member's share of the pool at which it is worth a look (WARN), and the
+ * one at which it pages (`ci:storage-pool`, #142): Garage is close to refusing
+ * writes to it. Agreed with the operator for the gate; the doctor judges by
+ * the same two numbers.
+ */
+export const POOL_FILL_ADVISORY_PCT = 75;
+export const POOL_FILL_FULL_PCT = 85;
+
+/**
+ * CPU pressure (avg300 `cpu some`, %) at or above which every job on a node runs
+ * measurably slower. The doctor's oversubscription finding judges the median at
+ * the job limit against it; qualify's ramp judges each step's p90.
+ */
+export const CPU_PRESSURE_LINE_PCT = 20;

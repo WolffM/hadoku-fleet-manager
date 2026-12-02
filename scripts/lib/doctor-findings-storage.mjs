@@ -8,7 +8,7 @@
 
 import { ADVISORY, BLOCKING } from './preflight.mjs';
 import { f } from './doctor-findings-record.mjs';
-import { DISK_BLOCKING_FREE_PCT, DISK_ADVISORY_FREE_PCT } from './doctor-findings-thresholds.mjs';
+import { DISK_BLOCKING_FREE_PCT, DISK_ADVISORY_FREE_PCT } from '../../dist/lib/node-resources.js';
 
 /**
  * @param {ReturnType<import('./doctor-facet.mjs').healthFacet>} health

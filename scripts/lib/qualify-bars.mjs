@@ -12,13 +12,15 @@
  * A test reads the bar from here, never from a literal of its own, so the
  * ceiling has one home.
  */
+import { CPU_PRESSURE_LINE_PCT } from '../../dist/lib/node-resources.js';
+
 export const QUALIFY_BARS = Object.freeze({
 	/**
 	 * CPU pressure (avg300 `cpu some`, %) at the 90th percentile of a ramp step.
-	 * 20 is doctor's own oversubscription line (doctor-findings-cpu.mjs): at or
+	 * The doctor's own oversubscription line (`CPU_PRESSURE_LINE_PCT`): at or
 	 * above it every job on the node runs measurably slower.
 	 */
-	cpuPressureP90Pct: 20,
+	cpuPressureP90Pct: CPU_PRESSURE_LINE_PCT,
 	/**
 	 * Package temperature, °C. Doctor's advisory line (THERMAL_ADVISORY_C):
 	 * between 90 and the 100 °C trip a part boosts to its own limit, and
