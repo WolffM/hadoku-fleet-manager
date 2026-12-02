@@ -140,9 +140,12 @@ function files(dir, out = []) {
 	return out;
 }
 
-/** A floor subtracted, or a floor defaulted, outside the one module that may. */
+/**
+ * A floor subtracted or defaulted, or a node's jobs counted (`liveUnits` beside
+ * `standingBusy`, or `warmBusy` added to a count), outside the one module that may.
+ */
 const SUM =
-	/-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d|\+\s*\w+\.memoryMb\s*,\s*0\)/;
+	/-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d|\+\s*\w+\.memoryMb\s*,\s*0\)|\bliveUnits\s*\+\s*[\w.]*\bstandingBusy\b|\bstandingBusy\s*\+\s*[\w.]*\bliveUnits\b|\+\s*\(?[\w.]*\bwarmBusy\b/;
 
 test('nothing else sums or defaults the floor', () => {
 	const offenders = [];
@@ -155,7 +158,11 @@ test('nothing else sums or defaults the floor', () => {
 				if (SUM.test(line)) offenders.push(`${rel}:${i + 1}: ${line.trim()}`);
 			});
 	}
-	assert.deepEqual(offenders, [], 'call ciCeilingMb / aboveFloorMb / nodeFloorMb / tenantMemoryMb');
+	assert.deepEqual(
+		offenders,
+		[],
+		'call ciCeilingMb / aboveFloorMb / nodeFloorMb / tenantMemoryMb / slotsInFlight / jobsRunning'
+	);
 });
 
 test('the guard sees a sum when one is written', () => {
@@ -164,7 +171,11 @@ test('the guard sees a sum when one is written', () => {
 		'usableMb: installedMb - minFreeMb,',
 		'const f = Number(ctx.machine?.minFreeMb) || 0;',
 		'const held = recs.reduce((s, r) => s + r.memoryMb, 0);',
+		'const inFlight = i.liveUnits + i.standingBusy;',
+		'busy: m2.standingBusy + m2.liveUnits,',
+		'const busy = c.busy + (c.warmBusy ?? 0);',
 	])
 		assert.ok(SUM.test(s), s);
 	assert.ok(!SUM.test('const minFreeMb = nodeFloorMb(m);'));
+	assert.ok(!SUM.test('warmBusy: (m.warmBusy ?? 0) + Math.min(sib.warm, held),'));
 });

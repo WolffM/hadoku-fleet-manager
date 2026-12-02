@@ -17,6 +17,7 @@ import type { NodeState } from './placement-node-state.js';
 import { satisfiesLabels } from './placement-node-state.js';
 import { refusalFor, type SpillContext } from './placement-refusal.js';
 import { PACE_BAND_SEC } from './placement-slow.js';
+import { jobsRunning } from '../lib/node-resources.js';
 
 export interface Placement {
 	node?: string;
@@ -96,22 +97,6 @@ export interface Placement {
 export type WalkKey =
 	'heavy-jobs' | 'pace' | 'busy' | 'running-heavy' | 'warm-affinity' | 'baseline-order';
 
-/** This node's running jobs — standing registrations GitHub assigned directly,
- *  plus live (minted, not yet finished) units — see `traffic.ts`'s
- *  `TrafficNode.busy` for the ordering concept this mirrors. Computed fresh
- *  every call rather than cached on the node, because `planTick` mutates
- *  `standingBusy`/`liveUnits` on this SAME object between placements within
- *  one tick (#102.2) — a cached value here would go stale after the first
- *  placement.
- *
- * EXPORTED so `planTick` (dispatcher.ts) can read the SAME number it just
- * ranked on, for the dispatch log's `placed=node@busy` report (#102.4) —
- * never a second formula that could silently drift from the one the walk
- * actually used. */
-export function busyOf(m: NodeState): number {
-	return m.standingBusy + m.liveUnits + (m.warmBusy ?? 0);
-}
-
 /**
  * Pick a node, re-ranking `order` (the tick's once-per-pass baseline from
  * `orderCandidates`: speed/idle/schedulability/name) against the fleet's
@@ -132,7 +117,7 @@ export function busyOf(m: NodeState): number {
  *      ({@link NodeState.heavyJobs}) — and a node with any is refused
  *      outright until {@link HEAVY_DOUBLE_HOLD_SEC} (one there) or
  *      {@link HEAVY_HOLD_SEC} (two or more);
- *   1. busy — THIS node's running jobs plus live units ({@link busyOf}),
+ *   1. busy — THIS node's running jobs plus live units (`jobsRunning`, node-resources.ts),
  *      read off the SAME `NodeState` objects `planTick` mutates between
  *      placements (#102.2), so a burst of jobs in one tick sees each other's
  *      placements, not a tick-stale snapshot;
@@ -253,7 +238,7 @@ export function choosePlacement(
 	};
 	const compareWalk = (x: NodeState, y: NodeState): { key: WalkKey; diff: number } => {
 		// 1. Fewest jobs in flight — THIS is the fix for "busy counted distinct
-		//    repos, not jobs" (#102.1): `busyOf` reads the actual running+live
+		//    repos, not jobs" (#102.1): `jobsRunning` reads the actual running+live
 		//    count, and it is read fresh here, after whatever `planTick` has
 		//    already mutated onto these SAME objects this tick (#102.2).
 		// 0. A heavy job takes the node running the FEWEST heavy jobs first
@@ -270,8 +255,8 @@ export function choosePlacement(
 		const xp = paceOf(x);
 		const yp = paceOf(y);
 		if (xp !== yp) return { key: 'pace', diff: xp - yp };
-		const xb = busyOf(x);
-		const yb = busyOf(y);
+		const xb = jobsRunning(x);
+		const yb = jobsRunning(y);
 		if (xb !== yb) return { key: 'busy', diff: xb - yb };
 		// 2. Heavy avoidance (#102.4), ONLY for a job that is not itself heavy:
 		//    a node already running a heavy-kind job sorts after one that is

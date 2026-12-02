@@ -62,6 +62,7 @@ import { observeLanes } from './repo-lanes.js';
 import { closeWarmBesideHeavy } from './dispatch-pass-warm-heavy.js';
 import { isHeavyUnit, recordHeavyUnits } from './heavy-units.js';
 import { WarmYieldPass, publishWarmYieldPass } from './warm-yield.js';
+import { slotsInFlight } from '../lib/node-resources.js';
 
 /**
  * When the reap last swept, epoch ms. "Not yet this process" until the first
@@ -389,7 +390,7 @@ export async function runDispatchPass(
 				standingBusy: n.standingBusy,
 				warmHeld: n.warmHeld ?? 0,
 				budget: n.maxConcurrent,
-				inFlight: n.liveUnits + n.standingBusy,
+				inFlight: slotsInFlight(n),
 			};
 		}),
 		nowMs

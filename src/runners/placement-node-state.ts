@@ -208,7 +208,7 @@ export interface NodeState extends AdmissionInput {
 	/**
 	 * HELD warm listeners on this node SEEN running a job, by runner name, in
 	 * the queued runs' own job listings (`dispatch-pass.ts`'s `runningJobs`).
-	 * Load for the busy-ascending RANK (`busyOf`), never for admission: the
+	 * Load for the busy-ascending RANK (`jobsRunning`), never for admission: the
 	 * slot each occupies is already out of `maxConcurrent` via
 	 * {@link warmHeld}. A busy listener the node holds NO slot for is not
 	 * here — it is a standing job and lands in `standingBusy`. A lower bound,

@@ -247,3 +247,30 @@ export function ciLineFindings(i: {
 		];
 	return [];
 }
+
+/** A node's jobs as the dispatcher counts them (`NodeState`'s three fields). */
+export interface JobCounts {
+	/** Live JIT units, this pass's earlier placements included. */
+	liveUnits: number;
+	/** Jobs on standing registrations, and on warm listeners the node holds no slot for. */
+	standingBusy: number;
+	/** Held warm listeners seen running a job: their slot is out of the budget already. */
+	warmBusy?: number;
+}
+
+/**
+ * THE JOBS CHARGED AGAINST A NODE'S MINT BUDGET: live units plus standing
+ * jobs. A busy held warm listener is not among them, because its slot left
+ * `maxConcurrent` when the node took the listener (`mintBudget`). Admission's
+ * "at capacity" refusal, the ledger and the backstop's reserve all read this.
+ */
+export const slotsInFlight = (m: JobCounts): number => m.liveUnits + m.standingBusy;
+
+/**
+ * THE JOBS RUNNING ON A NODE, for ranking by load: {@link slotsInFlight} plus
+ * busy held warm listeners, which run work whatever slot they came from.
+ * The decision log records this number as `busy` (#102.4: the number the walk
+ * ranked on, never a second formula), so a reader of the log must not add
+ * `warmBusy` to it again.
+ */
+export const jobsRunning = (m: JobCounts): number => slotsInFlight(m) + (m.warmBusy ?? 0);

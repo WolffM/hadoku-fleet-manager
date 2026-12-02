@@ -6,7 +6,7 @@
  * boundary instead. `dispatch-pass.ts` is the only caller.
  */
 import type { PlanObservation } from './dispatcher.js';
-import { busyOf } from './placement.js';
+import { jobsRunning } from '../lib/node-resources.js';
 import { type NodeState } from './placement-node-state.js';
 import type { NodeFigures } from './decision-log-types.js';
 import type { JitPlacementObservation } from './decision-log-record.js';
@@ -25,7 +25,7 @@ export function makeCapacityOf(
 export function nodeFigures(m: NodeState): NodeFigures {
 	return {
 		node: m.name,
-		busy: busyOf(m),
+		busy: jobsRunning(m),
 		max: m.maxConcurrent,
 		units: m.liveUnits,
 		standing: m.standingBusy,

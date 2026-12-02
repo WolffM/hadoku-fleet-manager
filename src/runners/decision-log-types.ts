@@ -39,7 +39,7 @@ export type DecisionKind =
 /** What one node looked like to the walk at the moment of the decision. */
 export interface NodeFigures {
 	node: string;
-	/** `busyOf` — the walk's own ranking number. */
+	/** `jobsRunning` — the walk's own ranking number. */
 	busy: number;
 	max: number;
 	/** Live JIT units charged here, this pass's earlier placements included. */

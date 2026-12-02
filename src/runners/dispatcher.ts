@@ -7,7 +7,8 @@
  * every time this workstream learned something by pointing a probe at real
  * infrastructure it cost an outage (§12.9) or a leaked registration (§12.8).
  */
-import { choosePlacement, busyOf, type Placement } from './placement.js';
+import { choosePlacement, type Placement } from './placement.js';
+import { jobsRunning } from '../lib/node-resources.js';
 import { isForkSafe, type RunIdentity } from './placement-fork-safety.js';
 import { IMPLICIT_LABELS, satisfiesLabels, type NodeState } from './placement-node-state.js';
 import { jitRunnerName } from '../lib/jit-naming.js';
@@ -117,7 +118,7 @@ export interface MintAction {
 	 */
 	heavy: boolean;
 	/**
-	 * This node's `busyOf` reading AT THE MOMENT it was chosen — i.e. AFTER
+	 * This node's `jobsRunning` reading AT THE MOMENT it was chosen — i.e. AFTER
 	 * whatever earlier placements in this SAME tick already incremented, but
 	 * BEFORE this job's own increment. This is "say what the rule did"
 	 * (#102.4, §A.5's live check): the dispatch log's `placed=node@busy`
@@ -466,7 +467,7 @@ export function planTick(
 		// READ BEFORE THIS JOB'S OWN INCREMENT — the dispatch log's `placed=`
 		// report (#102.4) is "what the rule did", i.e. the load the walk
 		// actually chose THIS node at, not the load it leaves behind.
-		const busyAtChoice = busyOf(chosen);
+		const busyAtChoice = jobsRunning(chosen);
 		observe?.({
 			run,
 			passIndex,

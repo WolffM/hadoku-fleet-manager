@@ -14,6 +14,7 @@ import { heavyFitOnLine } from './ci-line.js';
 import { admitMint } from './ephemeral-admission.js';
 import type { NodeState } from './placement-node-state.js';
 import { satisfiesLabels } from './placement-node-state.js';
+import { slotsInFlight } from '../lib/node-resources.js';
 import {
 	BACKSTOP_SOLE_CARRIER_SLOTS,
 	HEAVY_DOUBLE_HOLD_SEC,
@@ -121,7 +122,7 @@ export function refusalFor(
 	// After admission, so a backstop that is plainly full still says so.
 	if (m.onDemandBackstop && overflow && m.maxConcurrent > BACKSTOP_SOLE_CARRIER_SLOTS) {
 		const reserved = `reserved for work only ${m.name} can run`;
-		const inFlight = m.liveUnits + m.standingBusy;
+		const inFlight = slotsInFlight(m);
 		const overflowSlots = m.maxConcurrent - BACKSTOP_SOLE_CARRIER_SLOTS;
 		if (inFlight >= overflowSlots) {
 			return {

@@ -128,7 +128,7 @@ export function buildFleet(args: {
 	const busyRows: { node: string; busy: number; freeMb: number }[] = [];
 	for (const snap of snaps) {
 		for (const c of snap.rows) {
-			const busy = c.busy + (c.warmBusy ?? 0);
+			const busy = c.busy;
 			if (busy === 0) {
 				const f = idleFree.get(c.node) ?? [];
 				f.push(c.freeMb);
@@ -160,7 +160,7 @@ export function buildFleet(args: {
 	const points = new Map<string, CapacityPoint[]>();
 	for (const snap of snaps) {
 		for (const c of snap.rows) {
-			const busy = c.busy + (c.warmBusy ?? 0);
+			const busy = c.busy;
 			const p: CapacityPoint = {
 				atMs: snap.atMs,
 				maxConcurrent: c.max + (c.warmHeld ?? 0),

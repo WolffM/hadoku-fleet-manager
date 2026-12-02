@@ -41,6 +41,7 @@ import { onDemandBackstops, recentJobsPerDay } from './ephemeral-tick-verdict.js
 
 import { probeNodeMemory, __resetSpaceProbeLogForTesting } from './ephemeral-tick-probe.js';
 import { buildNodeStates } from './ephemeral-tick-nodestate.js';
+import { jobsRunning } from '../lib/node-resources.js';
 
 // Bare re-export for runner-health.ts (lane A, untouched this wave).
 
@@ -236,7 +237,7 @@ export async function dispatchEphemeral(
 	const idleByNode = idleSecondsByNode(nodes.map((m2) => m2.name));
 	const trafficNodes: TrafficNode[] = nodes.map((m2) => ({
 		name: m2.name,
-		busy: m2.standingBusy + m2.liveUnits,
+		busy: jobsRunning(m2),
 		idleSeconds: idleByNode.get(m2.name) ?? null,
 		// From runner-health's last pass. A node whose registrations are all
 		// offline looks IDLE to a load-based ordering and would otherwise win

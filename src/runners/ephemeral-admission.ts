@@ -10,6 +10,7 @@
  */
 import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
 import { LOWER_BOUND_HEADROOM, floorWithHeadroom } from '../lib/job-reserve.js';
+import { slotsInFlight } from '../lib/node-resources.js';
 export { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
 
 export interface AdmissionInput {
@@ -176,7 +177,7 @@ export function admitMint(i: AdmissionInput): AdmissionResult {
 				: 'drained: held out of service for maintenance',
 		};
 	}
-	const inFlight = i.liveUnits + i.standingBusy;
+	const inFlight = slotsInFlight(i);
 	if (inFlight >= i.maxConcurrent) {
 		return { ok: false, reason: `at capacity: ${inFlight}/${i.maxConcurrent} in flight` };
 	}

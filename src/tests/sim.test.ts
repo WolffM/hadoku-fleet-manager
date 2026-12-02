@@ -543,3 +543,30 @@ test('reservation: a claw stays reserved lingerSec after its demand leaves the q
 	assert.equal(policy.warmAllowed!('claw-9'), true);
 	assert.deepEqual([policy.stats!().reservationStarts, policy.stats!().reservationEnds], [1, 1]);
 });
+
+test("fleet: a logged row's busy already holds its busy warm listener, so it is one job, not two", () => {
+	// claw-9, 2026-12-02: busy 3 = 2 units + 1 busy held listener (the log's
+	// busy is jobsRunning). 6,000 MB below idle over 3 jobs is 2,000 a job;
+	// counting the listener again made it 1,500.
+	const row = (busy: number, freeMb: number, warmBusy = 0) => ({
+		node: 'claw-9',
+		busy,
+		max: 3,
+		warmHeld: 1,
+		warmBusy,
+		freeMb,
+		requiredMb: 900,
+		minFreeMb: 2048,
+		healthy: true,
+		drained: false,
+	});
+	const fleet = buildFleet({
+		jobs: corpusOf([rec(1, 0, { runner: 'jit-claw-9-x-j1', labels: JDK })]).jobs,
+		capacity: [
+			{ atMs: T0, rows: [row(0, 20_000)] },
+			{ atMs: T0 + 60_000, rows: [row(3, 14_000, 1)] },
+		],
+		machines: {},
+	});
+	assert.equal(fleet.find((s) => s.name === 'claw-9')!.mbPerJob.light, 2000);
+});
