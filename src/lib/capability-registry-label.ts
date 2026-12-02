@@ -592,8 +592,15 @@ export const AVX2_CAPABILITY: Capability = {
 	 * knip (5.80.2, which runs anywhere) so the pinned global one runs, as in
 	 * every other repo. Its first version passed on claw-5 through that local
 	 * knip (run 46978293127). The evidence line prints only when the scan
-	 * finished and knip's findings reached the results. No budget yet: one is
-	 * set once two nodes have measured passes (`JobProof.budget`).
+	 * finished and knip's findings reached the results.
+	 *
+	 * THE BUDGET: `factor: 3, minProven: 2`. Measured passes 2026-12-02:
+	 * claw-8 225 s, claw-2 279 s, 306 s and 453 s (the last beside other
+	 * jobs). Same box, same scan, 1.6x apart. The label is about correctness,
+	 * not pace: what the budget buys is that a node with no fresh passing scan
+	 * is not offered it. So the bar is loose enough to clear ordinary
+	 * contention (453/225 = 2.0) and still refuse a node 3x the fleet's
+	 * median, which is a node thrashing, not a slow one.
 	 */
 	id: 'avx2',
 	label: 'Runs x86-64-v3 (AVX2) native code',
@@ -611,5 +618,6 @@ export const AVX2_CAPABILITY: Capability = {
 		ref: 'main',
 		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'avx2'] },
 		evidence: 'avx2 proof: knip reported [1-9]',
+		budget: { factor: 3, minProven: 2 },
 	},
 };

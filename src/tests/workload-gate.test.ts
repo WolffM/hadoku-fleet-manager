@@ -17,8 +17,9 @@ import { proof, jdk21Earner } from './capability-fixtures.js';
 
 const ago = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString();
 
-test('workloadGatedCapabilities is jdk21 alone — a budget is the discriminator, not merely having a jobProof', () => {
-	assert.deepEqual(workloadGatedCapabilities(), ['jdk21']);
+// avx2 joined jdk21 2026-12-02: its budget is set from four measured passes.
+test('workloadGatedCapabilities is avx2 and jdk21 — a budget is the discriminator, not merely having a jobProof', () => {
+	assert.deepEqual(workloadGatedCapabilities(), ['avx2', 'jdk21']);
 });
 
 test('isProofFresh: within the 30-day cadence is fresh, past it is not, and a tie is fresh', () => {

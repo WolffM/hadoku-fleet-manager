@@ -100,6 +100,7 @@ test('the registry proves avx2 on the ok line and only on it', () => {
 	assert.equal(meetsBar(avx2, true, 'x86-64-v3').proven, true);
 	assert.equal(meetsBar(avx2, false, 'sigill').proven, false);
 	assert.equal(avx2.measure, undefined);
+	assert.deepEqual(avx2.jobProof.budget, { factor: 3, minProven: 2 });
 	assert.match('avx2 proof: knip reported 126 findings', new RegExp(avx2.jobProof.evidence, 'i'));
 	assert.doesNotMatch(
 		'avx2 proof: knip reported 0 findings',
