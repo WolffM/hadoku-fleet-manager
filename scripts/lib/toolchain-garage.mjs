@@ -62,6 +62,7 @@
  * address, and `[::]:3900` answers on the tailnet (measured from hokon).
  */
 
+import { GARAGE_RESOURCES } from '../../dist/lib/node-resources.js';
 import { declaredMembers } from './garage-layout-declared.mjs';
 
 export const GARAGE_RELEASE = {
@@ -77,6 +78,7 @@ export const GARAGE_SECRET_DIR = '/etc/garage/secrets';
 export const GARAGE_CONFIG = '/etc/garage.toml';
 export const GARAGE_BIN = '/usr/local/bin/garage';
 export const GARAGE_UNIT_PATH = '/etc/systemd/system/garage.service';
+export const GARAGE_SLICE_PATH = `/etc/systemd/system/${GARAGE_RESOURCES.slice}`;
 const CRED = '/run/credentials/garage.service';
 
 /**
@@ -126,6 +128,27 @@ export const garageToml = (dataDirs, ip4) =>
 		...TOML_TAIL,
 	].join('\n');
 
+/**
+ * TIER 1 (claw-resource-ranks-2026-12-02): Garage serves the pool, so it is
+ * prod work and outranks CI. A top-level slice beside `hosting.slice`, at the
+ * tenants' CPU weight against `user.slice`, where CI runs; its memory floor
+ * and ceiling are the resource manager's declaration (`GARAGE_RESOURCES`).
+ * MemoryMin sits on the slice AND the service, as the hosting slices' does,
+ * so the protection reaches the process whatever the kernel's recursive-
+ * protection setting.
+ */
+export const GARAGE_SLICE_UNIT = [
+	'# Written by fleet-manager (scripts/lib/toolchain-garage.mjs); edits are replaced.',
+	'[Unit]',
+	'Description=Garage, tier 1 (fleet storage pool)',
+	'',
+	'[Slice]',
+	`CPUWeight=${GARAGE_RESOURCES.cpuWeight}`,
+	`MemoryMin=${GARAGE_RESOURCES.memoryMinMb}M`,
+	`MemoryMax=${GARAGE_RESOURCES.memoryMaxMb}M`,
+	'',
+].join('\n');
+
 export const GARAGE_UNIT = [
 	'# Written by fleet-manager (scripts/lib/toolchain-garage.mjs); edits are replaced.',
 	'[Unit]',
@@ -135,6 +158,8 @@ export const GARAGE_UNIT = [
 	...GARAGE_SECRET_ITEMS.map((i) => `AssertFileNotEmpty=${GARAGE_SECRET_DIR}/${i}`),
 	'',
 	'[Service]',
+	`Slice=${GARAGE_RESOURCES.slice}`,
+	`MemoryMin=${GARAGE_RESOURCES.memoryMinMb}M`,
 	`ExecStart=${GARAGE_BIN} -c ${GARAGE_CONFIG} server`,
 	'Environment=RUST_LOG=garage=info',
 	// systemd hands credentials over at 0440 in a directory only this unit can
@@ -189,6 +214,9 @@ const renderScript = (fail) => [
 	`cat > "$tmp/unit" <<'UNIT_EOF'`,
 	GARAGE_UNIT.replace(/\n$/, ''),
 	'UNIT_EOF',
+	`cat > "$tmp/slice" <<'SLICE_EOF'`,
+	GARAGE_SLICE_UNIT.replace(/\n$/, ''),
+	'SLICE_EOF',
 ];
 
 export const GARAGE_REPAIR = [
@@ -220,6 +248,10 @@ export const GARAGE_REPAIR = [
 	`  sudo -n install -D -m 0644 "$tmp/unit" ${GARAGE_UNIT_PATH}`,
 	'  changed=1',
 	'fi',
+	`if ! cmp -s "$tmp/slice" ${GARAGE_SLICE_PATH}; then`,
+	`  sudo -n install -D -m 0644 "$tmp/slice" ${GARAGE_SLICE_PATH}`,
+	'  changed=1',
+	'fi',
 	// 0711: any user may stat an item (the detect, as ci), only root may read one.
 	`sudo -n install -d -m 0711 ${GARAGE_SECRET_DIR}`,
 	'sudo -n systemctl daemon-reload',
@@ -239,7 +271,7 @@ export const GARAGE_REPAIR = [
 ].join('\n');
 
 /**
- * Present, keyed, running, and its config and unit are what this version
+ * Present, keyed, running, and its config, unit and slice are what this version
  * renders (`WHY drift: <files> ...` otherwise). The first line is the doctor's reason when it is
  * not `OK` (a `WHY ` line; toolchain-doctor.mjs), so a node without its secrets
  * is a finding that names the vault items.
@@ -258,6 +290,7 @@ export const GARAGE_DETECT = [
 	'  drift=""',
 	`  cmp -s "$tmp/toml" ${GARAGE_CONFIG} || drift="$drift ${GARAGE_CONFIG}"`,
 	`  cmp -s "$tmp/unit" ${GARAGE_UNIT_PATH} || drift="$drift ${GARAGE_UNIT_PATH}"`,
+	`  cmp -s "$tmp/slice" ${GARAGE_SLICE_PATH} || drift="$drift ${GARAGE_SLICE_PATH}"`,
 	'  if [ -n "$drift" ]; then echo "WHY drift:$drift not what this version renders"; else echo OK; fi',
 	'fi',
 ].join('\n');

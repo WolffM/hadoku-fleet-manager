@@ -106,3 +106,28 @@ export function tenantMemoryMb(slices: readonly { memoryMb: number }[]): number 
 export function ciLineMb(ceilingMb: number, tenantMb: number): number {
 	return ceilingMb - tenantMb;
 }
+
+/**
+ * TIER 1's CPU weight: what a node's prod work gets against CI (operator,
+ * 2026-12-02: "anything that claws need to perform their duties as a service
+ * host must come first"). `hosting.slice` and `garage.slice` carry it, both
+ * top-level beside `user.slice`, where CI runs at systemd's default 100. A
+ * weight set inside `system.slice` competes only with other system services,
+ * never with CI, which is why Garage gets a slice of its own.
+ */
+export const TIER1_CPU_WEIGHT = 10000;
+
+/**
+ * GARAGE ON A ZONE, tier 1: serving the pool is prod work for every tenant
+ * that stores in it. Measured 2026-12-02 on the three zones: 8-31 MiB anon,
+ * the rest page cache of the LMDB metadata (about 1.1 GB on each), peaks of
+ * 350-1203 MiB during backfill. `memoryMinMb` keeps the metadata resident
+ * under CI's pressure; `memoryMaxMb` bounds a leak, and since nearly all of
+ * it is reclaimable cache, reaching it reclaims rather than kills.
+ */
+export const GARAGE_RESOURCES = {
+	slice: 'garage.slice',
+	cpuWeight: TIER1_CPU_WEIGHT,
+	memoryMinMb: 1536,
+	memoryMaxMb: 4096,
+} as const;

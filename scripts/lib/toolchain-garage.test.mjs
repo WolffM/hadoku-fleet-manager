@@ -22,9 +22,12 @@ import {
 	GARAGE_REPAIR,
 	garageToml,
 	GARAGE_CONFIG,
+	GARAGE_SLICE_PATH,
+	GARAGE_SLICE_UNIT,
 	GARAGE_UNIT,
 	GARAGE_UNIT_PATH,
 } from './toolchain-garage.mjs';
+import { GARAGE_RESOURCES, TIER1_CPU_WEIGHT } from '../../dist/lib/node-resources.js';
 
 const garage = REPAIRS.garage;
 // Eight days after the pin: past its seven-day debounce, whatever today is.
@@ -98,6 +101,7 @@ function detectIn({
 	active = true,
 	toml = garageToml(null, TAILNET_IP),
 	unit = GARAGE_UNIT,
+	slice = GARAGE_SLICE_UNIT,
 }) {
 	const root = mkdtempSync(join(tmpdir(), 'garage-detect-'));
 	try {
@@ -118,9 +122,11 @@ function detectIn({
 				.replaceAll(GARAGE_SECRET_DIR, secrets)
 				.replaceAll(GARAGE_DATA_DIRS_FILE, join(root, 'data-dirs.toml'))
 				.replaceAll(GARAGE_CONFIG, join(root, 'garage.toml'))
-				.replaceAll(GARAGE_UNIT_PATH, join(root, 'garage.service'));
+				.replaceAll(GARAGE_UNIT_PATH, join(root, 'garage.service'))
+				.replaceAll(GARAGE_SLICE_PATH, join(root, 'garage.slice'));
 		writeFileSync(join(root, 'garage.toml'), toml);
 		writeFileSync(join(root, 'garage.service'), here(unit));
+		writeFileSync(join(root, 'garage.slice'), here(slice));
 		const text = here(garage.detect);
 		const r = spawnSync('bash', ['--noprofile', '--norc', '-c', text], {
 			encoding: 'utf8',
@@ -238,4 +244,28 @@ test('#153: a running daemon whose config or unit is not what this version rende
 	assert.equal(detectIn(running), 'OK', 'what this version renders is not drift');
 	const j = judgeTool('garage', garage, { detect: detectIn({ ...running, toml: pre152 }) });
 	assert.equal(j.finding, true, 'the floor repairs drift');
+});
+
+test("Garage runs in a tier-1 slice of its own, at the resource manager's numbers", () => {
+	// Top-level beside hosting.slice, so its weight is weighed against
+	// user.slice, where CI runs; inside system.slice it would only outrank
+	// other system services.
+	assert.match(GARAGE_UNIT, new RegExp(`^Slice=${GARAGE_RESOURCES.slice}$`, 'm'));
+	assert.ok(!GARAGE_RESOURCES.slice.includes('-'), 'a dash would nest it under another slice');
+	assert.match(GARAGE_SLICE_UNIT, new RegExp(`^CPUWeight=${TIER1_CPU_WEIGHT}$`, 'm'));
+	for (const text of [GARAGE_SLICE_UNIT, GARAGE_UNIT])
+		assert.match(text, new RegExp(`^MemoryMin=${GARAGE_RESOURCES.memoryMinMb}M$`, 'm'));
+	assert.match(GARAGE_SLICE_UNIT, new RegExp(`^MemoryMax=${GARAGE_RESOURCES.memoryMaxMb}M$`, 'm'));
+	assert.ok(GARAGE_RESOURCES.memoryMinMb < GARAGE_RESOURCES.memoryMaxMb);
+});
+
+test('a slice that is not what this version renders is drift, and the repair installs it', () => {
+	assert.match(
+		detectIn({
+			items: GARAGE_SECRET_ITEMS,
+			slice: GARAGE_SLICE_UNIT.replace('MemoryMin', 'MemoryLow'),
+		}),
+		/^WHY drift: .*garage\.slice/
+	);
+	assert.match(garage.repair, new RegExp(`install -D -m 0644 "\\$tmp/slice" ${GARAGE_SLICE_PATH}`));
 });

@@ -64,9 +64,6 @@ export const CI_OOM_SCORE_ADJ = 500;
 /** The hosting agent's OOM score. A system unit may go below 0, so the agent goes after all CI. */
 export const AGENT_OOM_SCORE_ADJ = -500;
 
-/** The hosting slice's CPU weight. CI's slice keeps systemd's default, 100. */
-export const HOSTING_CPU_WEIGHT = 10000;
-
 /** One shared slice: what the tenant was promised, and when the promise ends. */
 export interface SharedHosting extends HostingResources {
 	since: string;

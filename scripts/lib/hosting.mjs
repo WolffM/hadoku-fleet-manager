@@ -50,7 +50,7 @@
  * quota, so a tenant should size its pools explicitly
  * (`-XX:ActiveProcessorCount=N`) rather than trust the JVM's guess.
  */
-import { aboveFloorMb, ciLineMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
+import * as resources from '../../dist/lib/node-resources.js';
 import {
 	judgeServiceDeploy,
 	observedDeploy,
@@ -62,7 +62,6 @@ import { createHash } from 'node:crypto';
 import {
 	AGENT_OOM_SCORE_ADJ,
 	CI_OOM_SCORE_ADJ,
-	HOSTING_CPU_WEIGHT,
 	HOSTING_PARENT_SLICE,
 	hostingSliceCgroup,
 } from '../../dist/runners/hosting-record.js';
@@ -131,9 +130,9 @@ export function parseCores(spec) {
 export function fitProblems({ memoryMb, cores }, { memTotalMb, nproc }, machine) {
 	const out = [];
 	if (!Number.isFinite(memTotalMb)) out.push("could not read the node's MemTotal");
-	else if (memoryMb > aboveFloorMb(machine, memTotalMb)) {
+	else if (memoryMb > resources.aboveFloorMb(machine, memTotalMb)) {
 		out.push(
-			`${memoryMb} MiB declared, but the node measures ${memTotalMb} MiB and keeps ${nodeFloorMb(machine)} MiB for itself`
+			`${memoryMb} MiB declared, but the node measures ${memTotalMb} MiB and keeps ${resources.nodeFloorMb(machine)} MiB for itself`
 		);
 	}
 	if (!Number.isFinite(nproc)) out.push("could not read the node's CPU count");
@@ -307,8 +306,8 @@ const CI_SYSTEMCTL = `ci_systemctl() {
  * stalled 66 s in reclaim: protection keeps pages, not latency.
  *
  * So on a shared node CI's slice gets `MemoryHigh` = its observed MemoryMax less
- * every slice held there (`NODE_MB`; #32): the CI line, `ciLineMb`, in shell
- * because the max is read from the kernel on the node. Past it CI reclaims its own cache and is
+ * every slice held there (`NODE_MB`; #32): the CI line, `ciLineMb`, in shell as
+ * the max is read on the node. Past it CI reclaims its own cache and is
  * throttled, before the box is. Minted units run at `MemorySwapMax=0`
  * (`ciUnitProperties`), so that reclaim cannot be swap thrash, the reason
  * runners-slice-install.sh sets no MemoryHigh of its own. A persistent
@@ -375,7 +374,7 @@ export function deployScript(
 		MEMORY_MB: memoryMb,
 		NODE_MB: nodeMb,
 		CPU_PCT: cores * 100,
-		WEIGHT: HOSTING_CPU_WEIGHT,
+		WEIGHT: resources.TIER1_CPU_WEIGHT,
 		AGENT_OOM: AGENT_OOM_SCORE_ADJ,
 		CI_OOM: CI_OOM_SCORE_ADJ,
 		CONTROLLER_IP: controller.lan,
@@ -952,10 +951,10 @@ export function judgeHosting(
 				'hosting-memory-min',
 				`${HOSTING_PARENT_SLICE} memory.min reads "${obs.parentMemoryMin}", so the node's slices' protection is capped below their ${nodeMb} MiB`
 			);
-		if (obs.parentWeight !== HOSTING_CPU_WEIGHT)
+		if (obs.parentWeight !== resources.TIER1_CPU_WEIGHT)
 			block(
 				'hosting-cpu-weight',
-				`${HOSTING_PARENT_SLICE} cpu.weight is ${obs.parentWeight}, not ${HOSTING_CPU_WEIGHT}: CI would contend as an equal`
+				`${HOSTING_PARENT_SLICE} cpu.weight is ${obs.parentWeight}, not ${resources.TIER1_CPU_WEIGHT}: CI would contend as an equal`
 			);
 	}
 
@@ -1052,10 +1051,10 @@ export function judgeHosting(
 				'hosting-ci-headroom',
 				`runners.slice's memory.max reads "${obs.ciSliceMax}", so CI's headroom below the slice cannot be set or checked`
 			);
-		else if (ciHigh === null || ciHigh > ciLineMb(ciMax, nodeMb))
+		else if (ciHigh === null || ciHigh > resources.ciLineMb(ciMax, nodeMb))
 			block(
 				'hosting-ci-headroom',
-				`runners.slice's memory.high reads "${obs.ciSliceHigh}", not at most ${ciLineMb(ciMax, nodeMb)} MiB (its max less the node's slices): CI can push the box into global reclaim`
+				`runners.slice's memory.high reads "${obs.ciSliceHigh}", not at most ${resources.ciLineMb(ciMax, nodeMb)} MiB (its max less the node's slices): CI can push the box into global reclaim`
 			);
 	}
 
