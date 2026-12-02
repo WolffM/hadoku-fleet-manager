@@ -173,10 +173,27 @@ export function buildFleetReport(
 	// not the ladder's. Display-only: `clawsFree` below still carries the census
 	// sum, and the backstop reads the census directly rather than this payload,
 	// so nothing about scheduling moves.
+	const capLedger = getCapacityLedger();
+	const ledgerByNode = new Map<string, FleetMachineLedger>(
+		(capLedger?.nodes ?? []).map((e) => [
+			e.node,
+			{
+				at: capLedger!.at,
+				liveUnits: e.liveUnits,
+				probeWorkers: e.probeWorkers,
+				standingBusy: e.standingBusy,
+				warmHeld: e.warmHeld,
+				budget: e.budget,
+				inFlight: e.inFlight,
+				ok: e.ok,
+				why: e.why,
+			},
+		])
+	);
 	const ephemeralAdmissions = probe
 		? Object.entries(manifest)
 				.filter(([, m]) => m.ephemeral)
-				.map(([name, m]) => admission(m, probe.nodes[name]))
+				.map(([name, m]) => admission(m, probe.nodes[name], ledgerByNode.get(name) ?? null))
 		: null;
 	const mintableAdmission =
 		ephemeralAdmissions === null
@@ -220,23 +237,6 @@ export function buildFleetReport(
 	// JIT-only — `admitMint` never runs for a standing node, so a standing
 	// node's entry (if any leaked in) is never consulted below.
 	const admissionVerdicts = admissionVerdictsForReport();
-	const capLedger = getCapacityLedger();
-	const ledgerByNode = new Map<string, FleetMachineLedger>(
-		(capLedger?.nodes ?? []).map((e) => [
-			e.node,
-			{
-				at: capLedger!.at,
-				liveUnits: e.liveUnits,
-				probeWorkers: e.probeWorkers,
-				standingBusy: e.standingBusy,
-				warmHeld: e.warmHeld,
-				budget: e.budget,
-				inFlight: e.inFlight,
-				ok: e.ok,
-				why: e.why,
-			},
-		])
-	);
 	const nodes = names.map((name) => {
 		const m = manifest[name] ?? {};
 		const p = probe?.nodes[name];
@@ -323,7 +323,7 @@ export function buildFleetReport(
 			// Clamped at 0: `workers` can exceed a budget that was lowered while
 			// jobs were running, and a negative "free" renders as a bar running
 			// backwards.
-			...admission(m, p),
+			...admission(m, p, ledgerByNode.get(name) ?? null),
 			state: stateOf(name, m, p),
 			ephemeral: m.ephemeral === true,
 			...admissionRefusalField,

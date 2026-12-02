@@ -7,9 +7,14 @@
  */
 import type { NodeProbe } from '../lib/node-probe.js';
 import { mintBudget } from '../runners/ephemeral.js';
+import { LEDGER_FRESH_MS } from '../runners/capacity-ledger.js';
 import { activeForces, readForce } from '../runners/backstop-force.js';
 import type { FleetReport } from '../fleet-report-types.js';
-import type { AdmissionBasis, AdmissionCaveat } from '../fleet-report-types-machines.js';
+import type {
+	AdmissionBasis,
+	AdmissionCaveat,
+	FleetMachineLedger,
+} from '../fleet-report-types-machines.js';
 import type { ManifestNode } from './fleet-manifest.js';
 
 /**
@@ -41,7 +46,9 @@ export function forcedForReport(): FleetReport['fleet']['backstopForced'] {
  */
 export function admission(
 	m: ManifestNode,
-	p: NodeProbe | undefined
+	p: NodeProbe | undefined,
+	ledger: Pick<FleetMachineLedger, 'at' | 'budget' | 'inFlight'> | null = null,
+	nowMs: number = Date.now()
 ): {
 	admissionCapacity: number | null;
 	admissionFree: number | null;
@@ -67,7 +74,8 @@ export function admission(
 		const budget = mintBudget(m);
 		return {
 			admissionCapacity: budget.slots,
-			admissionFree: Math.max(0, budget.slots - p.workers),
+			admissionFree:
+				ledgerFree(ledger, budget.slots, nowMs) ?? Math.max(0, budget.slots - p.workers),
 			admissionBasis: 'dispatcher',
 			admissionCaveat: budget.basis === 'declared' ? null : 'undeclared',
 		};
@@ -78,4 +86,31 @@ export function admission(
 		admissionBasis: 'standing',
 		admissionCaveat: null,
 	};
+}
+
+/**
+ * FREE SLOTS AS THE DISPATCHER CHARGES THEM, from its own ledger
+ * (`capacity-ledger.ts`): `budget` is `maxConcurrent` less the held warm
+ * listeners, `inFlight` is `slotsInFlight`. The probe's guess beside it,
+ * capacity less every Runner.Worker the probe counted, charges a held
+ * listener's job against a slot already out of the budget, and on 2026-11-08
+ * 03:41Z read free 1 on every jdk21 claw while the dispatcher refused each
+ * one `at capacity: 1/1`. Until this moved here only the capacity sampler
+ * corrected it, so the panel and the mintable total kept the guess.
+ *
+ * `null` (use the probe) without a ledger entry, which is every standing node
+ * and every ephemeral node before this process's first pass, or with one older
+ * than `LEDGER_FRESH_MS`. Capped by today's capacity: a fresh ledger can still
+ * predate a `maxConcurrent` cut (2026-11-09 15:31:25Z, claw-1 cut 2 to 1, the
+ * last pass still budget 2).
+ */
+export function ledgerFree(
+	ledger: Pick<FleetMachineLedger, 'at' | 'budget' | 'inFlight'> | null,
+	capacity: number,
+	nowMs: number
+): number | null {
+	if (!ledger) return null;
+	const at = Date.parse(ledger.at);
+	if (!Number.isFinite(at) || nowMs - at > LEDGER_FRESH_MS) return null;
+	return Math.min(capacity, Math.max(0, Math.min(ledger.budget, capacity) - ledger.inFlight));
 }
