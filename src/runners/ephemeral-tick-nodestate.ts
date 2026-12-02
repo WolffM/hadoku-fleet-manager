@@ -61,6 +61,8 @@ export function buildNodeStates(args: {
 	tmpFreeMbByNode: ReadonlyMap<string, number | null>;
 	workFreeMbByNode: ReadonlyMap<string, number | null>;
 	heldBackByNode: ReadonlyMap<string, readonly HostingHold[]>;
+	/** Absent, no node has a CI line: every caller before fleet-manager#191. */
+	ciLineMbByNode?: ReadonlyMap<string, number>;
 }): NodeStateBuild {
 	const {
 		minting,
@@ -78,6 +80,7 @@ export function buildNodeStates(args: {
 		tmpFreeMbByNode,
 		workFreeMbByNode,
 		heldBackByNode,
+		ciLineMbByNode,
 	} = args;
 	const nodes: NodeState[] = [];
 	const candidates: string[] = [];
@@ -199,6 +202,9 @@ export function buildNodeStates(args: {
 			// must be assertable without a filesystem.
 			drained: drainedNodes.has(name),
 			drainedAs: drainRecords[name],
+			// The CI slice's memory.high on a hosting node (fleet-manager#191), read
+			// on this tick's probe; `refusalFor` holds heavy pairing to it.
+			...(ciLineMbByNode?.has(name) ? { ciLineMb: ciLineMbByNode.get(name) } : {}),
 			// NODE-WIDE `placement: "excluded"` (reconcile-fleet-runners.mjs's own
 			// `placementFor`/`mayRunRepo`: "the reconciler must not register here
 			// at all"). Found while writing the placement-keys guard (#82's shape,

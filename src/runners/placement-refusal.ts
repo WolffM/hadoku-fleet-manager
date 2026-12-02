@@ -9,7 +9,8 @@
  * module boundary. `SpillContext` is re-exported from `placement.ts` so its
  * existing importers compile unchanged.
  */
-import { floorForJob } from '../lib/job-reserve.js';
+import { LOWER_BOUND_HEADROOM, floorForJob, floorWithHeadroom } from '../lib/job-reserve.js';
+import { heavyFitOnLine } from './ci-line.js';
 import { admitMint } from './ephemeral-admission.js';
 import type { NodeState } from './placement-node-state.js';
 import { satisfiesLabels } from './placement-node-state.js';
@@ -149,6 +150,25 @@ export function refusalFor(
 	// `m.tuning` is the simulator's override (NodeState.tuning); live dispatch
 	// never sets it.
 	const heavyHere = m.heavyJobs ?? 0;
+
+	// THE CI LINE (fleet-manager#191, `ci-line.ts`). Ahead of the hold, and no
+	// clock lifts it: on a hosting node whose CI slice throttles at memory.high,
+	// a heavy job beyond what that line holds froze every job on the node for
+	// 20-51 min (claw-8, 12-01/12-02), however long it had queued. A lone heavy
+	// job is never refused here.
+	if (heavy && m.ciLineMb !== undefined) {
+		const reserveMb = requiredMb ?? m.requiredMb;
+		const fit = heavyFitOnLine(m.ciLineMb, reserveMb);
+		if (heavyHere >= fit) {
+			return {
+				reason:
+					`memory: CI line: ${m.name}'s CI slice throttles at ${m.ciLineMb}MB (memory.high), ` +
+					`which holds ${fit} heavy job(s) at ${floorWithHeadroom(reserveMb)}MB each ` +
+					`(${reserveMb}MB + ${Math.round(LOWER_BOUND_HEADROOM * 100)}%), and ${heavyHere} run here`,
+			};
+		}
+	}
+
 	const heavyFree = m.tuning?.heavyFree ?? heavyFreeOf(m);
 	if (heavy && heavyHere >= heavyFree) {
 		// A node's manifest `heavyThirdHoldSec` shortens the wait for the THIRD

@@ -186,6 +186,15 @@ export interface NodeState extends AdmissionInput {
 	heavyJobs?: number;
 
 	/**
+	 * The CI slice's `memory.high` in MiB, on a shared hosting node whose CI
+	 * slice carries one (`ci-line.ts`, fleet-manager#191). A heavy job is
+	 * refused while one more heavy reserve would cross it: past the line the
+	 * kernel throttles every CI job on the node instead of killing one. Absent,
+	 * the node has no line and the clause never fires.
+	 */
+	ciLineMb?: number;
+
+	/**
 	 * Warm listeners this node HOLDS a slot for — the same count `mintBudget`
 	 * already spent out of `maxConcurrent` (`ephemeral-tick.ts`). Carried here
 	 * so `dispatch-pass.ts` can keep a held listener's own Runner.Worker OUT of

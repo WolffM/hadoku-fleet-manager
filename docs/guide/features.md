@@ -26,7 +26,8 @@ than being specially excluded. Placement ranks candidates by how busy they
 are and how long they have been idle, plus two safety rules. A node slow at
 one kind of job keeps that kind off a faster node. A heavy job may double
 up on a node already running one heavy job, but only after it has waited
-long enough.
+long enough. It never doubles past the node's CI memory line: on a node that
+hosts a service, CI is throttled at a line below the node's RAM.
 
 **How to use it.** `fleet queue-health --json` and `fleet decisions [--job
 ID | --node X | --repo R]` read back what the dispatcher saw and why a job

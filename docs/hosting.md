@@ -166,6 +166,15 @@ reclaims its own cache and is throttled before the box is. Minted units run at
 `MemorySwapMax=0`, so this cannot become the swap thrash that keeps
 `MemoryHigh` off `runners.slice` everywhere else.
 
+**Placement reads that line (fleet-manager#191).** With no swap, CI memory
+that cannot be reclaimed and sits above the line is not killed. The kernel
+throttles every job on the node instead. On claw-8 (line 8,235 MB of 15.9 GB)
+two cardtable Forge jobs put the node in a memory stall of 75-95% for 20-51
+min at a time, with 3 GB still free on the host. The tick's probe reads
+`runners.slice/memory.high` on every hosting node (`src/runners/ci-line.ts`).
+A heavy job is refused when one more heavy reserve, plus 10%, would not fit
+under it. No queue wait lifts that, and a lone heavy job is never refused.
+
 **The firewall does not reach loopback.** A CI job on the same node connects to
 the agent over `127.0.0.1`, which ufw never filters. So the port being closed to
 other nodes is not authentication: the tenant authenticates every request

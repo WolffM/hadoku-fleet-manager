@@ -28,6 +28,7 @@ import {
 	shellOnNode,
 	type EphemeralTickInput,
 } from './ephemeral-shared.js';
+import { ciLineMb, ciLineProbe, takeCiLine } from './ci-line.js';
 
 /** #101: which nodes have already had their `/tmp`/`_work` free space logged
  * once this process's lifetime — see `probeNodeMemory`'s own call below.
@@ -109,6 +110,8 @@ export interface NodeMemoryProbe {
 	workFreeMbByNode: Map<string, number | null>;
 	/** Per node, each shared hosting slice's held-back share (fleet-manager#58). */
 	heldBackByNode: Map<string, HostingHold[]>;
+	/** Per hosting node with a CI line, the line in MiB (`ci-line.ts`, fleet-manager#191). */
+	ciLineMbByNode: Map<string, number>;
 }
 
 /**
@@ -157,6 +160,7 @@ export async function probeNodeMemory(
 	const tmpSizeMbByNode = new Map<string, number | null>();
 	const workFreeMbByNode = new Map<string, number | null>();
 	const heldBackByNode = new Map<string, HostingHold[]>();
+	const ciLineMbByNode = new Map<string, number>();
 	await Promise.all(
 		minting.map(async (name) => {
 			const hosted = sharedHosting[name] ?? [];
@@ -164,9 +168,12 @@ export async function probeNodeMemory(
 				name,
 				"free -m | awk '/^Mem:/{print $7, $2}'; " +
 					SPACE_PROBE_DF_CMD +
-					(hosted.length ? `; ${sliceUsageProbe(hosted.map((h) => h.tenant))}` : '')
+					(hosted.length
+						? `; ${sliceUsageProbe(hosted.map((h) => h.tenant))}; ${ciLineProbe()}`
+						: '')
 			);
-			const { rest: out, sliceCurrentMb } = takeSliceUsage(raw);
+			const { rest: afterLine, line } = takeCiLine(raw);
+			const { rest: out, sliceCurrentMb } = takeSliceUsage(afterLine);
 			if (hosted.length) heldBackByNode.set(name, sliceHolds(name, hosted, sliceCurrentMb));
 			const { first, tmpFreeMb, tmpSizeMb, workFreeMb } = parseSpaceProbe(out);
 			const [free, total] = first.split(/\s+/).map(Number);
@@ -189,6 +196,17 @@ export async function probeNodeMemory(
 					: floorCeiling;
 			if (Number.isFinite(total) && total > 0 && ceiling > 0)
 				sliceCeilingMbByNode.set(name, ceiling);
+			// THE CI LINE (fleet-manager#191): only a hosting node has one, and only
+			// there does the probe ask. An unreadable line falls back to the one
+			// CI_HEADROOM writes, so a reply without it never reads as no line.
+			if (hosted.length && raw !== null) {
+				const lineMb = ciLineMb({
+					read: line,
+					sliceCeilingMb: sliceCeilingMbByNode.get(name),
+					declaredSlicesMb: hosted.map((h) => h.memoryMb),
+				});
+				if (lineMb !== undefined) ciLineMbByNode.set(name, lineMb);
+			}
 			tmpFreeMbByNode.set(name, tmpFreeMb);
 			tmpSizeMbByNode.set(name, tmpSizeMb);
 			workFreeMbByNode.set(name, workFreeMb);
@@ -218,5 +236,6 @@ export async function probeNodeMemory(
 		tmpSizeMbByNode,
 		workFreeMbByNode,
 		heldBackByNode,
+		ciLineMbByNode,
 	};
 }
