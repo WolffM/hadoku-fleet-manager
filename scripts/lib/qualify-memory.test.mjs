@@ -307,12 +307,13 @@ function nodeJobs(n, peakMb) {
 	for (let i = 0; i < n; i++) {
 		metrics.push({
 			jobId: 1000 + i,
+			runner: `jit-node-j${1000 + i}`,
 			ts: new Date(NOW - (i + 1) * 3_600_000).toISOString(),
 			cpuUsageUsec: 300e6,
 			peakBytes: peakMb * 2 ** 20,
 			ioWriteBytes: 0,
 		});
-		history.push({ jobId: 1000 + i, durationSec: 300 });
+		history.push({ jobId: 1000 + i, runner: `jit-node-j${1000 + i}`, durationSec: 300 });
 	}
 	return { metrics, history };
 }

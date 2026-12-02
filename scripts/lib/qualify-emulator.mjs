@@ -56,12 +56,19 @@ const q = (xs, f) => {
 	return a.length ? a[Math.min(a.length - 1, Math.floor(f * (a.length - 1) + 0.5))] : null;
 };
 
-/** PURE. A node's job-metrics rows as `{cores, peakMb, writeMb}`, joined to job-history. */
+/**
+ * PURE. A node's job-metrics rows as `{cores, peakMb, writeMb}`, joined to
+ * job-history ON THE RUNNER that ran the job, never on the row's `jobId`.
+ * That id is the job the runner was minted for, and GitHub hands a runner any
+ * job its labels cover: on claw-6 (2026-12-02) 454 of 969 JIT rows named a
+ * job other than the one that ran, so a stolen runner's CPU was divided by
+ * another job's duration (fleet-manager#190).
+ */
 function jobCosts(metrics, dur, since) {
 	const out = [];
 	for (const m of metrics) {
-		if (!m?.jobId || !(Date.parse(m.ts) >= since)) continue;
-		const d = dur.get(String(m.jobId));
+		if (!m?.jobId || typeof m.runner !== 'string' || !(Date.parse(m.ts) >= since)) continue;
+		const d = dur.get(m.runner);
 		if (!(d >= MIN_JOB_SEC) || !(m.cpuUsageUsec > 0) || !(m.peakBytes > 0)) continue;
 		out.push({
 			cores: m.cpuUsageUsec / 1e6 / d,
@@ -104,10 +111,16 @@ export function ownJobPeak(metrics, history, nowMs) {
 	};
 }
 
+/** Runner name -> the duration of the one job it ran. A name seen twice joins nothing. */
 function durations(history) {
 	const dur = new Map();
-	for (const h of history)
-		if (h?.jobId && Number.isFinite(h.durationSec)) dur.set(String(h.jobId), h.durationSec);
+	const twice = new Set();
+	for (const h of history) {
+		if (typeof h?.runner !== 'string' || !Number.isFinite(h.durationSec)) continue;
+		if (dur.has(h.runner)) twice.add(h.runner);
+		dur.set(h.runner, h.durationSec);
+	}
+	for (const r of twice) dur.delete(r);
 	return dur;
 }
 

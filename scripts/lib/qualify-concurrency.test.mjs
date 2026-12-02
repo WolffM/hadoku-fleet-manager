@@ -30,11 +30,12 @@ function jobs(n, { cores = 2, peakMb = 2048, writeMb = 150, sec = 600, base = 10
 		metrics.push({
 			ts: '2026-11-10T12:00:00Z',
 			jobId: base + i,
+			runner: `jit-node-j${base + i}`,
 			cpuUsageUsec: cores * sec * 1e6,
 			peakBytes: peakMb * 2 ** 20,
 			ioWriteBytes: writeMb * 2 ** 20,
 		});
-		history.push({ jobId: base + i, durationSec: sec });
+		history.push({ jobId: base + i, runner: `jit-node-j${base + i}`, durationSec: sec });
 	}
 	return { metrics, history };
 }
@@ -61,20 +62,47 @@ void test('short and stale jobs do not count', () => {
 	fleet.metrics.push({
 		ts: '2026-11-10T12:00:00Z',
 		jobId: 1,
+		runner: 'jit-short',
 		cpuUsageUsec: 1e12,
 		peakBytes: 99 * 2 ** 30,
 	});
-	fleet.history.push({ jobId: 1, durationSec: MIN_JOB_SEC - 1 });
+	fleet.history.push({ jobId: 1, runner: 'jit-short', durationSec: MIN_JOB_SEC - 1 });
 	fleet.metrics.push({
 		ts: '2026-09-01T00:00:00Z',
 		jobId: 2,
+		runner: 'jit-stale',
 		cpuUsageUsec: 1e12,
 		peakBytes: 99 * 2 ** 30,
 	});
-	fleet.history.push({ jobId: 2, durationSec: 900 });
+	fleet.history.push({ jobId: 2, runner: 'jit-stale', durationSec: 900 });
 	const p = jobProfile({ other: fleet.metrics }, fleet.history, 'me', NOW);
 	assert.equal(p.fleetRows, MIN_FLEET_ROWS);
 	assert.equal(p.peakMb, 2048);
+});
+
+void test('#190: a row joins the job its RUNNER ran, not the job it was minted for', () => {
+	const fleet = jobs(MIN_FLEET_ROWS, { base: 10_000 });
+	// Minted for job 7 (a 60-minute job), but the runner was given a 10-minute
+	// job that used 8 cores. Joined on jobId it would read as 1.3 cores.
+	for (let i = 0; i < MIN_NODE_ROWS; i++) {
+		fleet.metrics.push({
+			ts: '2026-11-10T12:00:00Z',
+			jobId: 7,
+			runner: `jit-stolen-${i}`,
+			cpuUsageUsec: 8 * 600 * 1e6,
+			peakBytes: 2048 * 2 ** 20,
+		});
+		fleet.history.push({ jobId: 70 + i, runner: `jit-stolen-${i}`, durationSec: 600 });
+	}
+	fleet.history.push({ jobId: 7, runner: 'jit-elsewhere', durationSec: 3600 });
+	const own = fleet.metrics.slice(-MIN_NODE_ROWS);
+	const p = jobProfile(
+		{ other: fleet.metrics.slice(0, -MIN_NODE_ROWS), me: own },
+		fleet.history,
+		'me',
+		NOW
+	);
+	assert.equal(p.own.cores, 8);
 });
 
 void test('a node with too few jobs of its own is rated on the fleet alone, and says so', () => {
