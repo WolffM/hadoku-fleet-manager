@@ -79,7 +79,13 @@ import { knownDownNodes, knownDownNote } from './lib/known-down.mjs';
 // directly. All three source modules are config, the stratum below every
 // domain; ephemeral.ts re-exports the exact same names unchanged.
 import { unitMemoryMaxMb, jobReserve } from '../dist/lib/job-reserve.js';
-import { ciCeilingMb, nodeFloorMb } from '../dist/lib/node-resources.js';
+import {
+	ciCeilingMb,
+	nodeFloorMb,
+	takeTier1Min,
+	tier1HeldMb,
+	TIER1_MIN_PROBE,
+} from '../dist/lib/node-resources.js';
 import { warmCacheEligible, warmListenerSlots } from '../dist/lib/warm-eligibility.js';
 import { warmRunnerName } from '../dist/lib/jit-naming.js';
 import { readHostingDoc, sharedMbOn } from '../dist/runners/hosting-record.js';
@@ -140,9 +146,10 @@ const HOSTING_DOC = readHostingDoc(stateDir());
 
 function measure(node, m) {
 	const minFreeMb = nodeFloorMb(m);
-	// The verdict plans inside the CI line, below the tenants' slices, as the
-	// warm tick does; the per-unit cap below does not, as the minter's does not.
-	const tenantMb = sharedMbOn(HOSTING_DOC, node);
+	// The verdict plans inside the CI line, below the tenants' slices and
+	// Garage's guarantee, as the warm tick does; the per-unit cap below does
+	// not, as the minter's does not.
+	let tenantMb = sharedMbOn(HOSTING_DOC, node);
 	const unmeasured = {
 		node,
 		reachable: false,
@@ -153,9 +160,13 @@ function measure(node, m) {
 		role: m.role,
 		maxConcurrent: m.maxConcurrent,
 	};
-	const mem = runOnSync(node, "free -m | awk '/^Mem:/{print $2}'", { as: 'admin' });
+	const mem = runOnSync(node, `free -m | awk '/^Mem:/{print $2}'; ${TIER1_MIN_PROBE}`, {
+		as: 'admin',
+	});
 	if (!mem.ok) return { ...unmeasured, activeRepo: null };
-	const totalMb = Number(mem.stdout.trim());
+	const { rest, holds } = takeTier1Min(mem.stdout);
+	tenantMb += tier1HeldMb(holds);
+	const totalMb = Number(rest.trim());
 	if (!Number.isFinite(totalMb) || totalMb <= 0) return { ...unmeasured, activeRepo: null };
 	// A MINT's worth, derived exactly as the warm tick derives it — see the
 	// eligibility call in dispatchWarmCache.

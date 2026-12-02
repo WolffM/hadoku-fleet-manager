@@ -7,7 +7,7 @@
  * reaches the nodes; `dispatchEphemeral` itself only reads the maps back.
  */
 import { logger } from '../host.js';
-import { ciCeilingMb } from '../lib/node-resources.js';
+import { ciCeilingMb, takeTier1Min, TIER1_MIN_PROBE } from '../lib/node-resources.js';
 import { recordDiskReadings } from './disk-watch.js';
 import type { HostingHold } from './ephemeral-admission.js';
 import {
@@ -168,13 +168,18 @@ export async function probeNodeMemory(
 				name,
 				"free -m | awk '/^Mem:/{print $7, $2}'; " +
 					SPACE_PROBE_DF_CMD +
+					`; ${TIER1_MIN_PROBE}` +
 					(hosted.length
 						? `; ${sliceUsageProbe(hosted.map((h) => h.tenant))}; ${ciLineProbe()}`
 						: '')
 			);
-			const { rest: afterLine, line } = takeCiLine(raw);
+			const { rest: afterTier1, holds: tier1 } = takeTier1Min(raw);
+			const { rest: afterLine, line } = takeCiLine(afterTier1);
 			const { rest: out, sliceCurrentMb } = takeSliceUsage(afterLine);
-			if (hosted.length) heldBackByNode.set(name, sliceHolds(name, hosted, sliceCurrentMb));
+			// Every tier-1 hold on the node: each tenant's unused share, and the
+			// whole guarantee of a tier-1 system slice (Garage's) the kernel reports.
+			const holds = [...(hosted.length ? sliceHolds(name, hosted, sliceCurrentMb) : []), ...tier1];
+			if (holds.length) heldBackByNode.set(name, holds);
 			const { first, tmpFreeMb, tmpSizeMb, workFreeMb } = parseSpaceProbe(out);
 			const [free, total] = first.split(/\s+/).map(Number);
 			if (Number.isFinite(free) && free > 0) freeMbByNode.set(name, free);
@@ -191,7 +196,7 @@ export async function probeNodeMemory(
 				const lineMb = ciLineMb({
 					read: line,
 					sliceCeilingMb: sliceCeilingMbByNode.get(name),
-					heldSlices: hosted,
+					heldSlices: [...hosted, ...tier1.map((h) => ({ memoryMb: h.mb }))],
 				});
 				if (lineMb !== undefined) ciLineMbByNode.set(name, lineMb);
 			}

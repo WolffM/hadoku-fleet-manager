@@ -131,3 +131,119 @@ export const GARAGE_RESOURCES = {
 	memoryMinMb: 1536,
 	memoryMaxMb: 4096,
 } as const;
+
+/**
+ * TIER-1 SLICES OUTSIDE `hosting.slice` whose guaranteed memory CI must plan
+ * around, by the name each is held under in a refusal. Garage's, today.
+ */
+export const TIER1_SYSTEM_SLICES: Readonly<Record<string, string>> = {
+	garage: GARAGE_RESOURCES.slice,
+};
+
+/**
+ * Shell: `$t1` is the memory the kernel GUARANTEES the tier-1 system slices
+ * (`memory.min`), in BYTES, one `t1_<name>` per slice. Read from the node,
+ * never assumed from the declaration: a node whose slice is not installed
+ * (not a zone, or before the toolchain repair reached it) guarantees nothing,
+ * so there is nothing to hold. The CI line on the node and the dispatcher's
+ * probe both run it, so they cannot read two different guarantees.
+ */
+export const TIER1_MIN_SH = [
+	't1=0',
+	...Object.entries(TIER1_SYSTEM_SLICES).map(
+		([name, slice]) =>
+			`t1_${name}=$(cat /sys/fs/cgroup/${slice}/memory.min 2>/dev/null); ` +
+			`case "$t1_${name}" in '' | *[!0-9]*) t1_${name}=0 ;; esac; t1=$((t1 + t1_${name}))`
+	),
+].join('; ');
+
+/** Shell: {@link TIER1_MIN_SH}, then one `tier1-min <name> <bytes>` line per slice. */
+export const TIER1_MIN_PROBE = [
+	TIER1_MIN_SH,
+	...Object.keys(TIER1_SYSTEM_SLICES).map((name) => `echo "tier1-min ${name} $t1_${name}"`),
+].join('; ');
+
+/** One tier-1 system slice's guarantee, in MiB, as admission holds it. */
+export interface Tier1Hold {
+	tenant: string;
+	mb: number;
+}
+
+/**
+ * Split {@link TIER1_MIN_PROBE}'s lines off probe output: the rest, and each
+ * slice that holds a guarantee (a slice guaranteeing 0 is left out). The
+ * WHOLE guarantee is held, not guarantee less use: Garage's memory is nearly
+ * all page cache, which MemAvailable counts as free, so its use is not
+ * already out of the free figure the way a tenant's anon memory is.
+ */
+export function takeTier1Min(out: string | null): { rest: string; holds: Tier1Hold[] } {
+	const holds: Tier1Hold[] = [];
+	const rest: string[] = [];
+	for (const line of String(out ?? '').split(/\r?\n/)) {
+		const m = /^tier1-min (\S+) (\d+)$/.exec(line.trim());
+		if (!m) {
+			rest.push(line);
+			continue;
+		}
+		const mb = Math.round(Number(m[2]) / 1048576);
+		if (mb > 0) holds.push({ tenant: m[1], mb });
+	}
+	return { rest: rest.join('\n'), holds };
+}
+
+/** The memory the tier-1 system slices on a node are guaranteed, summed. */
+export const tier1HeldMb = (holds: readonly Tier1Hold[]): number =>
+	holds.reduce((sum, h) => sum + h.mb, 0);
+
+/** A finding about the CI line a node's `runners.slice` carries. */
+export interface CiLineFinding {
+	class: 'blocking' | 'advisory';
+	category: 'hosting-ci-headroom' | 'hosting-ci-headroom-tier1';
+	why: string;
+}
+
+/**
+ * Is the CI line the node's `runners.slice` carries the line this manager
+ * answers? `memory.high` must sit at or under {@link ciLineMb} of its own
+ * `memory.max`, less the tenants' slices (blocking: over it CI can push the box
+ * into global reclaim) and less the tier-1 system slices' guarantee. That last
+ * share is a NEW line, so it advises first (AGENTS.md, "ship a new check
+ * quiet"): the tenant's own memory is held either way, and `fleet hosting
+ * <node> --reassert` writes the line that leaves it.
+ */
+export function ciLineFindings(i: {
+	maxRead: string | null;
+	highRead: string | null;
+	maxMb: number | null;
+	highMb: number | null;
+	tenantMb: number;
+	tier1Mb: number;
+}): CiLineFinding[] {
+	if (i.maxMb === null)
+		return [
+			{
+				class: 'blocking',
+				category: 'hosting-ci-headroom',
+				why: `runners.slice's memory.max reads "${i.maxRead}", so CI's headroom below the slice cannot be set or checked`,
+			},
+		];
+	const line = ciLineMb(i.maxMb, i.tenantMb);
+	if (i.highMb === null || i.highMb > line)
+		return [
+			{
+				class: 'blocking',
+				category: 'hosting-ci-headroom',
+				why: `runners.slice's memory.high reads "${i.highRead}", not at most ${line} MiB (its max less the node's slices): CI can push the box into global reclaim`,
+			},
+		];
+	const tier1Line = ciLineMb(i.maxMb, i.tenantMb + i.tier1Mb);
+	if (i.highMb > tier1Line)
+		return [
+			{
+				class: 'advisory',
+				category: 'hosting-ci-headroom-tier1',
+				why: `runners.slice's memory.high is ${i.highMb} MiB, over ${tier1Line} (less the tier-1 slices' ${i.tier1Mb} MiB guarantee too): fleet hosting <node> --reassert`,
+			},
+		];
+	return [];
+}

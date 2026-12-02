@@ -4,7 +4,7 @@
   "scripts/ci-throttle.sh": 1036,
   "scripts/deploy-runners-slice.mjs": 1110,
   "scripts/hosting.mjs": 881,
-  "scripts/lib/hosting.mjs": 1125,
+  "scripts/lib/hosting.mjs": 1118,
   "scripts/lib/slice-placement-guard.test.mjs": 2214,
   "scripts/lib/toolchain-doctor.test.mjs": 1469,
   "scripts/lib/toolchain-floor.mjs": 899,

@@ -299,28 +299,21 @@ const CI_SYSTEMCTL = `ci_systemctl() {
 }`;
 
 /**
- * HEADROOM for the tenant (cardtable A6, 2026-10-27). runners.slice's
- * MemoryMax is the node's RAM less its own floor, and the tenant's slice is
- * not taken out of it, so CI alone can push the box into global direct
- * reclaim. Under that, the slice kept every page (memory.min held) and still
- * stalled 66 s in reclaim: protection keeps pages, not latency.
+ * HEADROOM for the tenant (cardtable A6, 2026-10-27). runners.slice's MemoryMax
+ * is the node's RAM less its floor, tenants not taken out, so CI alone could push
+ * the box into global reclaim: the slice kept every page (memory.min held) and
+ * still stalled 66 s. Protection keeps pages, not latency. So CI's slice gets
+ * `MemoryHigh` = its observed MemoryMax less every slice held there (`NODE_MB`;
+ * #32) and Garage's guarantee (`t1`): the CI line, `ciLineMb`, in shell since
+ * both are read on the node. Past it CI reclaims its own cache and is throttled
+ * before the box is; units run at `MemorySwapMax=0`, so not swap thrash. A
+ * persistent set-property, so it survives the slice's unit being rewritten.
  *
- * So on a shared node CI's slice gets `MemoryHigh` = its observed MemoryMax less
- * every slice held there (`NODE_MB`; #32): the CI line, `ciLineMb`, in shell as
- * the max is read on the node. Past it CI reclaims its own cache and is
- * throttled, before the box is. Minted units run at `MemorySwapMax=0`
- * (`ciUnitProperties`), so that reclaim cannot be swap thrash, the reason
- * runners-slice-install.sh sets no MemoryHigh of its own. A persistent
- * set-property, so it survives the slice's unit being rewritten.
- *
- * The slice is REALIZED and PINNED to the ci user's default.target first. A
- * slice nothing runs in has no cgroup, so there is no memory.max to take the
- * headroom from and node-status reads `hosting-ci-headroom` — blocking. On
- * 2026-10-31 the node-users cutover gave claw-8 and claw-6 a new ci user whose
- * runners.slice had never held a runner: both read not-guaranteed with no CI
- * running at all, and cardtable promoted hokon for want of claw-8. A reboot of
- * an idle hosting node does the same until its first mint. The pin is the
- * ci user's own wants link, so it holds across both.
+ * The slice is REALIZED and PINNED to the ci user's default.target first: a
+ * slice nothing runs in has no cgroup, so no memory.max to take the headroom
+ * from, and node-status reads `hosting-ci-headroom` (blocking). The node-users
+ * cutover (2026-10-31) did that to claw-8 and claw-6, and cardtable promoted
+ * hokon. The pin is the ci user's own wants link, so it survives a reboot.
  */
 const CI_HEADROOM = `
 ${CI_SYSTEMCTL}
@@ -328,8 +321,9 @@ ci_systemctl add-wants default.target runners.slice >/dev/null 2>&1
 ci_systemctl start runners.slice >/dev/null 2>&1
 ${CI_SLICE_CG}
 ci_max=$(cat "$CI_CG/memory.max" 2>/dev/null || echo max)
+${resources.TIER1_MIN_SH}
 if [ -n "$CI_CG" ] && [ "$ci_max" != max ]; then
-	ci_systemctl set-property runners.slice "MemoryHigh=$(( ci_max / 1048576 - NODE_MB ))M"
+	ci_systemctl set-property runners.slice "MemoryHigh=$(( ci_max / 1048576 - NODE_MB - t1 / 1048576 ))M"
 else
 	echo "HOSTING-NOTE runners.slice has no memory ceiling to take the slice from"
 fi`;
@@ -656,6 +650,7 @@ if [ -n "$CI_CG" ]; then
 	echo "ciSliceMax=$(r "$CI_CG/memory.max")"
 	echo "ciSliceHigh=$(r "$CI_CG/memory.high")"
 fi
+${resources.TIER1_MIN_SH}; echo "tier1MinB=$t1"
 echo "tailnet4=$(tailscale ip -4 2>/dev/null | head -n1)"
 echo "tailnet6=$(tailscale ip -6 2>/dev/null | head -n1)"
 ${t.kind === 'service' ? serviceObserveScript(t) : ''}echo OBSERVE-END
@@ -716,6 +711,7 @@ export function parseObserved(stdout) {
 		ciTooling: num('ciTooling'),
 		ciSliceMax: kv.ciSliceMax ?? null,
 		ciSliceHigh: kv.ciSliceHigh ?? null,
+		tier1Mb: /^\d+$/.test(kv.tier1MinB ?? '') ? Math.round(Number(kv.tier1MinB) / 1048576) : 0,
 		tailnet4: str('tailnet4'),
 		tailnet6: str('tailnet6'),
 		...parseServiceDeploy(kv),
@@ -1044,18 +1040,15 @@ export function judgeHosting(
 				'hosting-oom',
 				`${obs.ciBelowOom} CI process(es) have oom_score_adj below ${CI_OOM_SCORE_ADJ} (lowest ${obs.ciMinOom}), so a global OOM may not take CI first`
 			);
-		const ciMax = mibFromMemoryMax(obs.ciSliceMax);
-		const ciHigh = mibFromMemoryMax(obs.ciSliceHigh);
-		if (ciMax === null)
-			block(
-				'hosting-ci-headroom',
-				`runners.slice's memory.max reads "${obs.ciSliceMax}", so CI's headroom below the slice cannot be set or checked`
-			);
-		else if (ciHigh === null || ciHigh > resources.ciLineMb(ciMax, nodeMb))
-			block(
-				'hosting-ci-headroom',
-				`runners.slice's memory.high reads "${obs.ciSliceHigh}", not at most ${resources.ciLineMb(ciMax, nodeMb)} MiB (its max less the node's slices): CI can push the box into global reclaim`
-			);
+		for (const f of resources.ciLineFindings({
+			maxRead: obs.ciSliceMax,
+			highRead: obs.ciSliceHigh,
+			maxMb: mibFromMemoryMax(obs.ciSliceMax),
+			highMb: mibFromMemoryMax(obs.ciSliceHigh),
+			tenantMb: nodeMb,
+			tier1Mb: obs.tier1Mb,
+		}))
+			findings.push(f);
 	}
 
 	// 5. the port. A `tunnel` (or `none`) tenant binds loopback only, and that

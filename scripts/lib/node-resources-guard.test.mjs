@@ -10,6 +10,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,10 @@ import {
 	declaredCeilingMb,
 	NODE_FLOOR_DEFAULT_MB,
 	nodeFloorMb,
+	takeTier1Min,
 	tenantMemoryMb,
+	tier1HeldMb,
+	TIER1_MIN_PROBE,
 } from '../../dist/lib/node-resources.js';
 import { effectiveSlices, sharedMbOn, slicesHeld } from '../../dist/runners/hosting-record.js';
 
@@ -106,6 +110,20 @@ test('a slice past its until still holds memory until --remove, for every reader
 	assert.equal(sharedMbOn(doc, 'claw-4'), 1536);
 	assert.equal(slicesHeld(doc)['claw-4'].length, 2);
 	assert.equal(effectiveSlices(doc, now)['claw-4'].length, 1, 'placement still sees it ended');
+});
+
+test('the tier-1 probe runs in a real shell and reads an absent slice as nothing guaranteed', () => {
+	// This box has no garage.slice: the read must say 0, never fail the probe.
+	const r = spawnSync('bash', ['--noprofile', '--norc', '-c', TIER1_MIN_PROBE], {
+		encoding: 'utf8',
+	});
+	assert.equal(r.status, 0);
+	assert.match(r.stdout, /^tier1-min garage \d+$/m);
+	const { rest, holds } = takeTier1Min(`9000 15915\ntier1-min garage ${1536 * 1048576}\n`);
+	assert.deepEqual(holds, [{ tenant: 'garage', mb: 1536 }]);
+	assert.equal(rest.trim(), '9000 15915');
+	assert.deepEqual(takeTier1Min('tier1-min garage 0').holds, []);
+	assert.equal(tier1HeldMb([{ tenant: 'garage', mb: 1536 }]), 1536);
 });
 
 function code(abs) {

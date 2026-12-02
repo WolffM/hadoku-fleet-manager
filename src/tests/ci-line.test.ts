@@ -154,3 +154,27 @@ test('the tick probe reads the line on a hosting node only, and falls back when 
 	assert.equal(probe.freeMbByNode.get('claw-8'), 3000);
 	assert.equal(probe.tmpFreeMbByNode.get('claw-8'), 4000);
 });
+
+void test("the tick probe holds a Garage zone's guarantee, read from the node, whole", async () => {
+	const input = {
+		nodes: { 'claw-10': { minFreeMb: 2048 }, 'claw-3': { minFreeMb: 2048 } },
+	} as unknown as EphemeralTickInput;
+	const asked: Record<string, string> = {};
+	const replies: Record<string, string> = {
+		// garage.slice guarantees 1536 MiB; no tenant asked about here.
+		'claw-10': `9000 15915\n4000 7800\n90000\ntier1-min garage ${1536 * MIB}\n`,
+		// Not a zone: the slice is absent, the probe reads 0.
+		'claw-3': '14000 15918\n4000 7800\n90000\ntier1-min garage 0\n',
+	};
+	const sh = (node: string, cmd: string) => {
+		asked[node] = cmd;
+		return Promise.resolve(replies[node] ?? null);
+	};
+	const probe = await probeNodeMemory(['claw-10', 'claw-3'], input, sh, {});
+	assert.match(asked['claw-3'], /garage\.slice\/memory\.min/, 'every node is asked');
+	assert.deepEqual(probe.heldBackByNode.get('claw-10'), [{ tenant: 'garage', mb: 1536 }]);
+	assert.equal(probe.heldBackByNode.has('claw-3'), false, 'nothing guaranteed, nothing held');
+	// The tier-1 line comes off before the free/df parse reads the output.
+	assert.equal(probe.freeMbByNode.get('claw-10'), 9000);
+	assert.equal(probe.workFreeMbByNode.get('claw-10'), 90000);
+});

@@ -408,12 +408,20 @@ test('shared: CI is throttled below its ceiling by the slice, so it cannot push 
 	assert.deepEqual(categories(judge({ ciSliceHigh: 'max' }, 'whole')), []);
 });
 
+test("the guarantee Garage's slice reports reaches the CI-line verdict", () => {
+	const f = judge({ tier1MinB: String(1536 * MIB) }, 'shared').findings;
+	assert.deepEqual(
+		f.map((x) => [x.class, x.category]),
+		[['advisory', 'hosting-ci-headroom-tier1']]
+	);
+});
+
 test('only a shared deploy takes the slice out of CI; whole and remove put it back', () => {
 	const ctl = { lan: '192.0.2.10', tailnet4: '198.51.100.1', tailnet6: null };
 	const res = { memoryMb: 4096, cores: 4 };
 	assert.match(
 		deployScript(CARDTABLE, res, ctl, { shared: true }),
-		/set-property runners\.slice "MemoryHigh=\$\(\( ci_max \/ 1048576 - NODE_MB \)\)M"/
+		/set-property runners\.slice "MemoryHigh=\$\(\( ci_max \/ 1048576 - NODE_MB - t1 \/ 1048576 \)\)M"/
 	);
 	assert.match(
 		deployScript(CARDTABLE, res, ctl),

@@ -10,7 +10,13 @@ import { logger } from '../host.js';
 import { sharedMbOn, type HostingDoc } from './hosting-record.js';
 import { warmListenerSlots } from './ephemeral.js';
 import { unitMemoryMaxMb, jobReserve } from '../lib/job-reserve.js';
-import { ciCeilingMb, ciLineMb } from '../lib/node-resources.js';
+import {
+	ciCeilingMb,
+	ciLineMb,
+	takeTier1Min,
+	tier1HeldMb,
+	TIER1_MIN_PROBE,
+} from '../lib/node-resources.js';
 import { warmCacheEligible } from '../lib/warm-eligibility.js';
 import { readWarmMarkerState, refreshWarmMarker, warmRegistration } from './ephemeral-exec.js';
 import { type GhLike } from '../lib/fleet-vocabulary.js';
@@ -69,11 +75,16 @@ export async function observeWarmNode(
 		// tick to tick, but the manifest's ramGb is display-only and must
 		// never be gated on (fleet-runner-manifest.json's own
 		// $why-display-only note).
-		const totalOut = await sh(node, "free -m | awk '/^Mem:/{print $2}'; " + SPACE_PROBE_DF_CMD);
-		const { first, tmpFreeMb, workFreeMb } = parseSpaceProbe(totalOut);
+		const totalOut = await sh(
+			node,
+			"free -m | awk '/^Mem:/{print $2}'; " + SPACE_PROBE_DF_CMD + `; ${TIER1_MIN_PROBE}`
+		);
+		const { rest, holds: tier1 } = takeTier1Min(totalOut);
+		const { first, tmpFreeMb, workFreeMb } = parseSpaceProbe(rest);
 		// A SHARED HOSTING SLICE is not CI's to count on: installed memory
 		// includes it, so the whole declaration comes off what a listener
-		// may plan around (src/runners/hosting-record.ts).
+		// may plan around (src/runners/hosting-record.ts), and so does the
+		// guarantee of a tier-1 system slice (Garage's) the node reports.
 		const hostedMb = sharedMbOn(hostingDoc, node);
 		const installedMb = Number(first);
 		if (!Number.isFinite(installedMb) || installedMb <= 0) {
@@ -90,7 +101,7 @@ export async function observeWarmNode(
 		// if the two ever disagreed, the node would carry a listener nobody
 		// reserved for, which is the 48 four-concurrent starts on claw-3.
 		const slots = warmListenerSlots({
-			usableMb: ciLineMb(ceilingMb, hostedMb),
+			usableMb: ciLineMb(ceilingMb, hostedMb + tier1HeldMb(tier1)),
 			role: m.role,
 			maxConcurrent: m.maxConcurrent,
 			// A MINT's worth — the same figure admission reserves below for a
