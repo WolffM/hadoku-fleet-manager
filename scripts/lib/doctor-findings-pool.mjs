@@ -25,6 +25,7 @@
  */
 
 import { ADVISORY } from './preflight.mjs';
+import { POOL_FILL_CEILING_PCT } from '../../dist/lib/node-resources.js';
 
 export const POOL_COPIES = 3;
 /**
@@ -35,8 +36,6 @@ export const POOL_COPIES = 3;
 export const POOL_FILL_ADVISORY_PCT = 75;
 /** A member's share at which Garage is close to refusing writes to it (PAGE). */
 export const POOL_FILL_FULL_PCT = 85;
-/** A root-disk zone's `/` past this is over the line its quota was sized under (#141). */
-export const ROOT_FS_CEILING_PCT = 80;
 
 /**
  * PURE. Mark the root-disk zones: `rootFs[node]` is that node's `/` (the
@@ -198,13 +197,13 @@ function rootFill(n) {
 		];
 	}
 	const pct = Math.round(((fs.sizeBytes - fs.availBytes) / fs.sizeBytes) * 1000) / 10;
-	if (pct < ROOT_FS_CEILING_PCT) return [];
+	if (pct < POOL_FILL_CEILING_PCT) return [];
 	return [
 		q(
 			n.node,
 			'pool-fill',
 			'root-over-ceiling',
-			`${n.node}'s / is ${pct}% used, over the ${ROOT_FS_CEILING_PCT}% line its pool quota was sized ` +
+			`${n.node}'s / is ${pct}% used, over the ${POOL_FILL_CEILING_PCT}% line its pool quota was sized ` +
 				'under: the rest of the system has grown into the room the quota assumed.',
 			{ rootUsedPct: pct }
 		),

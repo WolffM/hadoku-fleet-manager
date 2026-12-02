@@ -141,11 +141,12 @@ function files(dir, out = []) {
 }
 
 /**
- * A floor subtracted or defaulted, or a node's jobs counted (`liveUnits` beside
- * `standingBusy`, or `warmBusy` added to a count), outside the one module that may.
+ * A floor subtracted or defaulted, a node's jobs counted (`liveUnits` beside
+ * `standingBusy`, or `warmBusy` added to a count), or a disk floor or fill line
+ * defined, outside the one module that may.
  */
 const SUM =
-	/-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d|\+\s*\w+\.memoryMb\s*,\s*0\)|\bliveUnits\s*\+\s*[\w.]*\bstandingBusy\b|\bstandingBusy\s*\+\s*[\w.]*\bliveUnits\b|\+\s*\(?[\w.]*\bwarmBusy\b/;
+	/-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d|\+\s*\w+\.memoryMb\s*,\s*0\)|\bliveUnits\s*\+\s*[\w.]*\bstandingBusy\b|\bstandingBusy\s*\+\s*[\w.]*\bliveUnits\b|\+\s*\(?[\w.]*\bwarmBusy\b|\bconst\s+\w*(?:FREE_FLOOR_MB|FILL_CEILING)\w*\s*=/;
 
 test('nothing else sums or defaults the floor', () => {
 	const offenders = [];
@@ -174,6 +175,8 @@ test('the guard sees a sum when one is written', () => {
 		'const inFlight = i.liveUnits + i.standingBusy;',
 		'busy: m2.standingBusy + m2.liveUnits,',
 		'const busy = c.busy + (c.warmBusy ?? 0);',
+		'export const TMP_FREE_FLOOR_MB = 2048;',
+		'export const FILL_CEILING = 0.8;',
 	])
 		assert.ok(SUM.test(s), s);
 	assert.ok(!SUM.test('const minFreeMb = nodeFloorMb(m);'));

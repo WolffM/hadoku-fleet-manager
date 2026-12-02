@@ -274,3 +274,36 @@ export const slotsInFlight = (m: JobCounts): number => m.liveUnits + m.standingB
  * `warmBusy` to it again.
  */
 export const jobsRunning = (m: JobCounts): number => slotsInFlight(m) + (m.warmBusy ?? 0);
+
+// ── Disk ──────────────────────────────────────────────────────────────────
+
+/**
+ * Free-MB floor on `/tmp` below which a node is refused a mint (#101).
+ *
+ * #101: claw-4's tmpfs filled 03:22-04:14Z and failed 4 jobs while memory
+ * admission still passed — a dataplatform pytest run plus a site build wrote
+ * GBs onto a 7.8 GB tmpfs. Chosen to refuse a node observed at 300 MB free
+ * and admit one observed at 3 GB free (the two reference points the wave that
+ * added this clause measured against), and to refuse NO claw on the fleet as
+ * measured 2026-10-06 (claw-4 itself sat at ~4.7 GB free that day). 2,048 MB:
+ * comfortably under the 3 GB admit case, comfortably over the 300 MB refuse
+ * case, round enough to reason about.
+ */
+export const TMP_FREE_FLOOR_MB = 2048;
+
+/**
+ * Free-MB floor on the filesystem holding `~/.hadoku/jit` below which a node
+ * is refused a mint (#101) — same reasoning and same value as
+ * {@link TMP_FREE_FLOOR_MB}: JIT payloads and job workspaces land here, and a
+ * node that cannot give a job `/tmp` space is no safer here.
+ */
+export const WORK_FREE_FLOOR_MB = 2048;
+
+/**
+ * THE FILL LINE A ROOT-DISK STORAGE ZONE IS SIZED UNDER, in percent used:
+ * `garage-layout` gives the pool what is left below it after everything else
+ * on `/`, and the doctor's `root-over-ceiling` finding fires when `/` crosses
+ * it (the rest of the system has grown into the room the quota assumed). One
+ * number, so the sizing and the alarm cannot drift apart.
+ */
+export const POOL_FILL_CEILING_PCT = 80;

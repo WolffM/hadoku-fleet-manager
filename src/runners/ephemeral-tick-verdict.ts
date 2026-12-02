@@ -22,7 +22,7 @@
 import { mintsOnDemand } from '../lib/node-role.js';
 import { jobsPerDayByRepo } from '../job-history-index.js';
 import { admitMint, spaceRefusal } from './ephemeral-admission.js';
-import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
+import { TMP_FREE_FLOOR_MB } from '../lib/node-resources.js';
 import { type EphemeralTickInput } from './ephemeral-shared.js';
 import { type ReserveSource } from '../lib/job-reserve.js';
 import { type NodeState } from './placement-node-state.js';

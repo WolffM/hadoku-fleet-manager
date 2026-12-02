@@ -46,7 +46,7 @@ import {
 	BACKLOG_QUEUE_SECONDS,
 	isHostIdle,
 } from '../dist/runners/backstop.js';
-import { TMP_FREE_FLOOR_MB } from '../dist/lib/jit-naming.js';
+import { TMP_FREE_FLOOR_MB } from '../dist/lib/node-resources.js';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import {
 	COOLDOWN_ENFORCED,

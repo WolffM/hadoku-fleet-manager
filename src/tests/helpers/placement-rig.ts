@@ -26,8 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { NodeState } from '../../runners/placement-node-state.js';
-import { TMP_FREE_FLOOR_MB } from '../../lib/jit-naming.js';
-import { WORK_FREE_FLOOR_MB } from '../../runners/ephemeral-admission.js';
+import { TMP_FREE_FLOOR_MB, WORK_FREE_FLOOR_MB } from '../../lib/node-resources.js';
 import {
 	__resetJobHistoryForTesting,
 	__setHistoryPathForTesting,

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { jitRoot } from './ephemeral.js';
-import { ROOT_ZONE_DIR } from '../lib/capability-registry-storage.js';
+import { ROOT_ZONE_DIR, ROOT_ZONE_RESERVE_FILE } from '../lib/capability-registry-storage.js';
 import { nodeShell } from '../node-shell.js';
 import { execFileOffLoop } from '../lib/spawner.js';
 import { logger, manifest } from '../host.js';
@@ -284,7 +284,7 @@ const JIT_PROBE_PARENT_DIR = JIT_PROBE_DIR.slice(0, JIT_PROBE_DIR.lastIndexOf('/
  * `rootZoneDir` is a parameter only so a test can run it against a temp dir.
  */
 export function spaceProbeCmd(rootZoneDir: string): string {
-	const reserve = `${rootZoneDir}/garage.reserve-mb`;
+	const reserve = `${rootZoneDir}/${ROOT_ZONE_RESERVE_FILE}`;
 	return (
 		"df -Pm /tmp | awk 'NR==2{print $4, $2}'; " +
 		`w=$( (df -Pm ${JIT_PROBE_DIR} 2>/dev/null || df -Pm ${JIT_PROBE_PARENT_DIR} 2>/dev/null || df -Pm ~) | awk 'NR==2{print $6, $4}'); ` +

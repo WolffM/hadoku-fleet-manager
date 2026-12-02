@@ -47,4 +47,5 @@ export const ROOT_ZONE_DATA_DIR = `${ROOT_ZONE_DIR}/garage`;
  * the same filesystem (`spaceProbeCmd` in runners/ephemeral-shared.ts): the
  * pool is a protected consumer of that disk, never space CI may grow into.
  */
-export const ROOT_ZONE_RESERVE = `${ROOT_ZONE_DIR}/garage.reserve-mb`;
+export const ROOT_ZONE_RESERVE_FILE = 'garage.reserve-mb';
+export const ROOT_ZONE_RESERVE = `${ROOT_ZONE_DIR}/${ROOT_ZONE_RESERVE_FILE}`;

@@ -19,7 +19,7 @@
  * carrying `ephemeral: true` in fleet-runner-manifest.json, and no node does.
  */
 
-export { TMP_FREE_FLOOR_MB, admitMint } from './ephemeral-admission.js';
+export { admitMint } from './ephemeral-admission.js';
 export { JIT_UNIT_MAX_SEC, unitMemoryMaxMb, backstopUnitMemoryMaxMb } from './ephemeral-slice.js';
 // Warm-cache eligibility moved to src/lib/warm-eligibility.ts (wave clean-2
 // lane C, cut (iii) layer debt): config, the stratum both this (ci-scheduling)

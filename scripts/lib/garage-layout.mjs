@@ -39,6 +39,7 @@
  */
 
 import { ROOT_ZONE_DATA_DIR } from '../../dist/lib/capability-registry-storage.js';
+import { POOL_FILL_CEILING_PCT } from '../../dist/lib/node-resources.js';
 import { admissionChecks } from './garage-admission.mjs';
 import { resultKey } from './qualify-results.mjs';
 import {
@@ -48,7 +49,6 @@ import {
 	rejectionReason,
 } from './storage-format.mjs';
 
-export const FILL_CEILING = 0.8;
 /** What a ROOT disk must pass: it is never burned in (F2 refuses), so SMR and SMART. */
 export const ROOT_QUALIFY_TESTS = ['disk-smr', 'disk-smart'];
 export const MIN_ZONES = 3;
@@ -87,11 +87,11 @@ export function diskCeiling(disk, obs) {
 		if (rz.dir && rz.duBytes === null)
 			return { why: `the size of ${ROOT_ZONE_DATA_DIR} was not read` };
 		const others = Math.max(0, obs.root.usedBytes - (rz.duBytes ?? 0));
-		return { ceiling: Math.floor(FILL_CEILING * obs.root.sizeBytes) - others };
+		return { ceiling: Math.floor((POOL_FILL_CEILING_PCT / 100) * obs.root.sizeBytes) - others };
 	}
 	const d = obs.disks.find((x) => x.serial === disk.serial);
 	if (!d) return { why: `the node reports no disk with serial ${disk.serial}` };
-	return { ceiling: Math.floor(FILL_CEILING * d.sizeBytes) };
+	return { ceiling: Math.floor((POOL_FILL_CEILING_PCT / 100) * d.sizeBytes) };
 }
 
 /**

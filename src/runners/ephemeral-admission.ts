@@ -8,10 +8,8 @@
  * here is re-exported from `ephemeral.ts` so its existing importers compile
  * unchanged.
  */
-import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
 import { LOWER_BOUND_HEADROOM, floorWithHeadroom } from '../lib/job-reserve.js';
-import { slotsInFlight } from '../lib/node-resources.js';
-export { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
+import { slotsInFlight, TMP_FREE_FLOOR_MB, WORK_FREE_FLOOR_MB } from '../lib/node-resources.js';
 
 export interface AdmissionInput {
 	/**
@@ -136,14 +134,6 @@ export interface AdmissionResult {
 	ok: boolean;
 	reason?: string;
 }
-
-/**
- * Free-MB floor on the filesystem holding `~/.hadoku/jit` below which a node
- * is refused a mint (#101) — same reasoning and same value as
- * {@link TMP_FREE_FLOOR_MB}: JIT payloads and job workspaces land here, and a
- * node that cannot give a job `/tmp` space is no safer here.
- */
-export const WORK_FREE_FLOOR_MB = 2048;
 
 /**
  * May this node take one more job right now?

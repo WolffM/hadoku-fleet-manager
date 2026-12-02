@@ -1,18 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-	JIT_PREFIX,
-	MAX_RUNNER_NAME,
-	TMP_FREE_FLOOR_MB,
-	jitRunnerName,
-	parseJitName,
-} from '../lib/jit-naming.js';
-import {
-	WORK_FREE_FLOOR_MB,
-	admitMint,
-	assertSafeJitConfig,
-} from '../runners/ephemeral-admission.js';
+import { JIT_PREFIX, MAX_RUNNER_NAME, jitRunnerName, parseJitName } from '../lib/jit-naming.js';
+import { TMP_FREE_FLOOR_MB, WORK_FREE_FLOOR_MB } from '../lib/node-resources.js';
+import { admitMint, assertSafeJitConfig } from '../runners/ephemeral-admission.js';
 import { LOWER_BOUND_HEADROOM } from '../lib/job-reserve.js';
 import { slotDir } from '../runners/ephemeral.js';
 import { choosePlacement } from '../runners/placement.js';

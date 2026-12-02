@@ -36,8 +36,7 @@ import { satisfiesLabels, type NodeState } from '../runners/placement-node-state
 import { nodeOffer } from '../lib/capability-offer.js';
 import { manifest as manifestPath } from '../lib/fleet-paths.js';
 import { fakeGh, fakeShell, type GhFake, type ShellFake } from './helpers/fleet-fakes.js';
-import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
-import { WORK_FREE_FLOOR_MB } from '../runners/ephemeral-admission.js';
+import { TMP_FREE_FLOOR_MB, WORK_FREE_FLOOR_MB } from '../lib/node-resources.js';
 
 /** What `vars.CI_RUNNER` resolves to on every covered repo. */
 const FLEET_LABELS = ['self-hosted', 'hadoku-builder'];

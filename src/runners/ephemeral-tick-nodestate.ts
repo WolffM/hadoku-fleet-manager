@@ -10,14 +10,14 @@ import { logger } from '../host.js';
 import { nodeFloorMb } from '../lib/node-resources.js';
 import { mintBudget, warmListenersHeld } from './ephemeral.js';
 import { backstopUnitMemoryMaxMb } from './ephemeral-slice.js';
-import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
 import {
 	unitMemoryMaxMb,
 	jobReserve,
 	type RepoFloor,
 	type RepoReserve,
 } from '../lib/job-reserve.js';
-import { WORK_FREE_FLOOR_MB, type HostingHold } from './ephemeral-admission.js';
+import { type HostingHold } from './ephemeral-admission.js';
+import { TMP_FREE_FLOOR_MB, WORK_FREE_FLOOR_MB } from '../lib/node-resources.js';
 import { isSchedulable } from './schedulable.js';
 import { offerFor, type EphemeralTickInput } from './ephemeral-shared.js';
 import type { WorkloadGateContext } from '../lib/workload-gate.js';
