@@ -114,6 +114,19 @@ export function buildCoverageDoc(ctx) {
 			.filter(([, r]) => r.lowerBound === true)
 			.map(([repo, r]) => `${repo} (${r.mb}MB)`);
 		if (lowered.length) log(`jobP95Mb: lower bound only (a run hit a cap): ${lowered.join(', ')}`);
+		// THE DISPLAY NAMES ARE SAID, found or not (#190). Without them a job
+		// whose display name is not its id keeps its repo's floor: stricter, not
+		// looser, so the write goes ahead, but a roster that lost them must say so.
+		const dn = reserves.displayNames;
+		if (dn) {
+			log(
+				dn.unreadable
+					? `jobP95Mb: job history unreadable (${dn.unreadable}), so no display name ` +
+							`resolves to its job id and those jobs keep their repo's floor`
+					: `jobP95Mb: ${dn.named} of ${dn.rows} job-metrics row(s) joined to their ` +
+							`display name by runner`
+			);
+		}
 		facets = {};
 		for (const repo of repoList) {
 			const { facets: repoFacets, unreadable } = deriveFacets(repo, mounted);
@@ -152,7 +165,8 @@ export function buildCoverageDoc(ctx) {
 			'ceiling — so `mb` is a FLOOR raised to the highest cap seen, never an exact ' +
 			'measurement; admission must not treat it as a number the job will stay under (#76). ' +
 			'Beside it, `jobFloorsMb` names each capped job (by GITHUB_JOB) and its own floor, and ' +
-			'`unclippedJobs` the jobs never capped: placement holds a job to its own floor, none ' +
+			'`unclippedJobs` the jobs never capped, and `jobNames` which job id each display name ran ' +
+			'as (observed, joined on the runner): placement holds a job to its own floor, none ' +
 			"for an uncapped job, and the repo's `mb` for a job name it has not seen (fleet-manager#187).",
 		repos: repoList,
 		...(facets ? { facets } : {}),

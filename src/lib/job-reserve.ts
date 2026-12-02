@@ -88,6 +88,14 @@ export interface RepoReserve {
 	jobFloorsMb?: Readonly<Record<string, number>>;
 	/** Jobs of this repo seen in the window and never capped (#187). */
 	unclippedJobs?: readonly string[];
+	/**
+	 * GitHub's display name -> the `GITHUB_JOB` it ran as (#190), for every
+	 * display name that is not its own job id. OBSERVED, never parsed: each
+	 * pair is one job that GitHub listed under the display name and whose own
+	 * job-metrics row named its `GITHUB_JOB`, joined on the JIT runner that
+	 * ran it. See `jobNameAliases` in `scripts/lib/demand-derive.mjs`.
+	 */
+	jobNames?: Readonly<Record<string, string>>;
 }
 
 /** One repo's proven floor, as placement holds it (`NodeState.requiredMbByRepo`). */
@@ -96,6 +104,7 @@ export interface RepoFloor {
 	lowerBound: boolean;
 	jobFloorsMb?: Readonly<Record<string, number>>;
 	unclippedJobs?: readonly string[];
+	jobNames?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -115,13 +124,20 @@ export interface RepoFloor {
  *     `GITHUB_JOB`; they differ for a job with `name:`, and "I could not
  *     match it" must never admit a job a slice cannot hold.
  *
- * A MATRIX SHARD IS LOOKED UP AS ITS JOB (#190). GitHub shows `unit (1/2)`
- * and `forge-e2e (3)`; job-metrics records `unit` and `forge-e2e`. On
- * 2026-11-30 cardtable's `unit` was in `unclippedJobs`, yet every `unit (N/2)`
- * shard fell through to the repo's 8192 MB floor and claw-2 refused it 313
- * times while the rest of the pool ran Forge. The exact name is asked first,
- * so a job whose own `name:` happens to end in a parenthesis keeps its entry;
- * only a name with no entry of its own is asked again as its {@link jobKind}.
+ * A DISPLAY NAME IS RESOLVED TO ITS JOB ID FIRST (#190). The floors are keyed
+ * on `GITHUB_JOB`; the dispatcher holds what GitHub displays, and the two
+ * differ for every matrix job (`publish (game-ui, NPMJS_GAME_UI)` runs as
+ * `publish`) and every job with a `name:` (`judge forge-jvm` runs as
+ * `forge-jvm-judge`). Folding the display name by its shape caught only the
+ * numbered matrix suffix, so on 2026-12-01..02 cardtable's publish matrix,
+ * judge and redeploy jobs fell to the repo's 8192 MB floor and were refused
+ * hundreds of times a day on every node whose slice was under ~9 GB. So the
+ * name is looked up in `jobNames`, the display-name -> job-id pairs the
+ * coverage roster OBSERVED, and a name found there is asked only as the job
+ * it ran as. Only a name with no observed pair is asked as itself, then as
+ * its {@link jobKind} (`unit (1/2)` -> `unit`): a shard of a job that has run
+ * before, under values this window has not seen. Anything still unmatched
+ * keeps the repo floor.
  */
 export function floorForJob(
 	own: RepoFloor | undefined,
@@ -130,7 +146,9 @@ export function floorForJob(
 	if (!own?.lowerBound) return undefined;
 	const floors = own.jobFloorsMb;
 	if (jobName !== undefined && floors) {
-		for (const name of new Set([jobName, jobKind(jobName)])) {
+		const ranAs =
+			own.jobNames && Object.hasOwn(own.jobNames, jobName) ? own.jobNames[jobName] : undefined;
+		for (const name of ranAs !== undefined ? [ranAs] : new Set([jobName, jobKind(jobName)])) {
 			const jobMb = Object.hasOwn(floors, name) ? floors[name] : undefined;
 			if (typeof jobMb === 'number') return { mb: jobMb, job: name };
 			if (own.unclippedJobs?.includes(name)) return undefined;
@@ -149,16 +167,30 @@ export function floorForJob(
 export function jobSplitOf(r: {
 	jobFloorsMb?: unknown;
 	unclippedJobs?: unknown;
-}): Pick<RepoReserve, 'jobFloorsMb' | 'unclippedJobs'> {
+	jobNames?: unknown;
+}): Pick<RepoReserve, 'jobFloorsMb' | 'unclippedJobs' | 'jobNames'> {
 	const f = r.jobFloorsMb;
 	if (typeof f !== 'object' || f === null || Array.isArray(f)) return {};
 	const floors = Object.entries(f as Record<string, unknown>);
 	if (!floors.length || !floors.every(([, mb]) => typeof mb === 'number' && mb > 0)) return {};
 	const u = r.unclippedJobs;
 	if (!Array.isArray(u) || !u.every((j) => typeof j === 'string')) return {};
+	// The display-name pairs are optional and read on their own: a malformed
+	// map drops only the pairs, which leaves every display name on the
+	// exact-name lookup the split had before #190.
+	const n = r.jobNames;
+	const names =
+		typeof n === 'object' && n !== null && !Array.isArray(n)
+			? Object.entries(n as Record<string, unknown>)
+			: [];
+	const jobNames =
+		names.length && names.every(([, job]) => typeof job === 'string' && job)
+			? { jobNames: Object.fromEntries(names) as Record<string, string> }
+			: {};
 	return {
 		jobFloorsMb: Object.fromEntries(floors) as Record<string, number>,
 		unclippedJobs: u,
+		...jobNames,
 	};
 }
 

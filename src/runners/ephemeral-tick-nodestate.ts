@@ -159,7 +159,11 @@ export function buildNodeStates(args: {
 				mb: r.mb,
 				lowerBound: true,
 				...(rr?.jobFloorsMb
-					? { jobFloorsMb: rr.jobFloorsMb, unclippedJobs: rr.unclippedJobs ?? [] }
+					? {
+							jobFloorsMb: rr.jobFloorsMb,
+							unclippedJobs: rr.unclippedJobs ?? [],
+							...(rr.jobNames ? { jobNames: rr.jobNames } : {}),
+						}
 					: {}),
 			});
 		}

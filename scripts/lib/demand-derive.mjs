@@ -385,7 +385,11 @@ export const RESERVE_DRIFT_PCT = 25;
  * raise a quiet repo's reserve relative to the old fleet-p95-only fallback,
  * never lower it below what that fallback would have given admission today.
  *
- * @param {Array<{repo?: string, ts?: string, peakBytes?: number|null, limitBytes?: number|null, oomKill?: number|null}>} rows
+ * Each row may carry `name`, GitHub's display name for the job that wrote it
+ * (the caller joins it from job history, see `reconcile-job-reserves.mjs`);
+ * {@link jobFloorSplit} turns those into the roster's `jobNames` (#190).
+ *
+ * @param {Array<{repo?: string, ts?: string, job?: string|null, name?: string|null, peakBytes?: number|null, limitBytes?: number|null, oomKill?: number|null}>} rows
  * @param {{repos: string[], nowMs: number, windowDays: number, minRuns?: number, previousByRepo?: Record<string, {mb: number, basis: string, runs: number, lowerBound?: boolean, measuredAt?: string, measuredMb?: number}>}} opts
  */
 export function deriveJobReserves(
@@ -406,6 +410,7 @@ export function deriveJobReserves(
 		usable.push({
 			repo: r.repo,
 			job: typeof r.job === 'string' && r.job ? r.job : null,
+			name: typeof r.name === 'string' && r.name ? r.name : null,
 			mb: mb(r.peakBytes),
 			clipped: isClippedRow(r),
 		});
@@ -503,8 +508,12 @@ export function deriveJobReserves(
  * A KEPT floor carries its split forward (`prev`), merged with this window's
  * rows: a floor only rises, and a job capped now leaves `unclippedJobs`.
  *
- * @param {Array<{job: string|null, mb: number, clipped: boolean}>} own
- * @param {{lowerBound?: boolean, jobFloorsMb?: Record<string, number>, unclippedJobs?: string[]}|null|undefined} prev
+ * With the split comes `jobNames`, from {@link jobNameAliases}: which job id
+ * each display name ran as, so placement can find the floor a display name
+ * belongs to (#190).
+ *
+ * @param {Array<{job: string|null, name?: string|null, mb: number, clipped: boolean}>} own
+ * @param {{lowerBound?: boolean, jobFloorsMb?: Record<string, number>, unclippedJobs?: string[], jobNames?: Record<string, string>}|null|undefined} prev
  * @param {number} minRuns
  */
 export function jobFloorSplit(own, prev, minRuns) {
@@ -536,10 +545,56 @@ export function jobFloorSplit(own, prev, minRuns) {
 		floors.set(job, Math.max(floors.get(job) ?? 0, ...capped, p95 ?? 0));
 	}
 	if (!floors.size) return null;
+	const jobNames = jobNameAliases(own, prev?.lowerBound ? prev.jobNames : undefined, floors);
 	return {
 		jobFloorsMb: Object.fromEntries([...floors].sort(([a], [b]) => a.localeCompare(b))),
 		unclippedJobs: [...seen].filter((j) => !floors.has(j)).sort(),
+		...(Object.keys(jobNames).length ? { jobNames } : {}),
 	};
+}
+
+/**
+ * Which `GITHUB_JOB` each of a repo's display names RAN AS (#190).
+ *
+ * The floors are keyed on `GITHUB_JOB`, the only name a job can write about
+ * itself. The dispatcher holds GitHub's display name, which differs for a
+ * matrix job (`publish (game-ui, NPMJS_GAME_UI)` runs as `publish`) and for
+ * any job with a `name:` (`judge forge-jvm` runs as `forge-jvm-judge`).
+ * Reading the workflow text cannot settle it: a `name:` is often an
+ * expression GitHub resolves only at run time (see {@link deriveJobName}).
+ * So the pair is OBSERVED: a row here is one job whose metrics named its
+ * `GITHUB_JOB` and whose job-history record named its display name.
+ *
+ * A display name seen as more than one job id (two workflows with a job of
+ * the same name) resolves to the one with the HIGHEST floor, an uncapped job
+ * counting as none, so a wrong pick can only refuse, never admit a job a
+ * slice cannot hold. Only a display name that is not simply its own job id
+ * gets an entry. A kept floor carries its pairs forward (`prev`).
+ *
+ * @param {Array<{job: string|null, name?: string|null}>} own
+ * @param {Record<string, string>|undefined} prev
+ * @param {Map<string, number>} floors
+ * @returns {Record<string, string>}
+ */
+export function jobNameAliases(own, prev, floors) {
+	const ranAs = new Map();
+	const add = (name, job) => {
+		if (!ranAs.has(name)) ranAs.set(name, new Set());
+		ranAs.get(name).add(job);
+	};
+	if (prev && typeof prev === 'object') {
+		for (const [name, job] of Object.entries(prev))
+			if (typeof job === 'string' && job) add(name, job);
+	}
+	for (const r of own) if (r.job !== null && r.name) add(r.name, r.job);
+	const out = [];
+	for (const [name, jobs] of ranAs) {
+		const job = [...jobs].sort(
+			(a, b) => (floors.get(b) ?? 0) - (floors.get(a) ?? 0) || a.localeCompare(b)
+		)[0];
+		if (job !== name || jobs.size > 1) out.push([name, job]);
+	}
+	return Object.fromEntries(out.sort(([a], [b]) => a.localeCompare(b)));
 }
 
 /**

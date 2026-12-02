@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { choosePlacement } from '../runners/placement.js';
 import { isForkSafe } from '../runners/placement-fork-safety.js';
 import { m, ORDER, installPlacementRig } from './helpers/placement-rig.js';
-import { floorForJob } from '../lib/job-reserve.js';
+import { floorForJob, jobSplitOf } from '../lib/job-reserve.js';
 
 installPlacementRig();
 
@@ -405,4 +405,80 @@ test("#190: an exact entry wins over the shard's kind", () => {
 	assert.deepEqual(floorForJob(own, 'unit (1/2)'), { mb: 9000, job: 'unit (1/2)' });
 	assert.equal(floorForJob(own, 'unit (2/2)'), undefined);
 	assert.deepEqual(floorForJob(own, 'forge-e2e (3)'), { mb: 8192 });
+});
+
+// --- a display name is resolved to the job id it ran as (fleet-manager#190) --
+
+/**
+ * cardtable's live roster on 2026-12-02, with the display-name pairs the
+ * runner join observed. Before them, every name below fell to the 8192 MB
+ * repo floor: 1,868 refusals on 12-01 and 12-02.
+ */
+function cardtableWithNames(): ReturnType<typeof m> {
+	return m('claw-2', {
+		freeMb: 6200 + 1536,
+		sliceCeilingMb: 6200,
+		requiredMbByRepo: new Map([
+			[
+				'WolffM/hadoku-cardtable',
+				{
+					mb: 8192,
+					lowerBound: true,
+					jobFloorsMb: { 'forge-e2e': 8192, 'forge-pvp': 6336 },
+					unclippedJobs: ['dispatch-redeploy', 'forge-jvm-judge', 'publish', 'report', 'unit'],
+					jobNames: {
+						'dispatch redeploy': 'dispatch-redeploy',
+						'judge forge-jvm': 'forge-jvm-judge',
+						'publish (game-ui, NPMJS_GAME_UI)': 'publish',
+						'report main': 'report',
+					},
+				},
+			],
+		]),
+	});
+}
+
+test('#190: a display name that is not its job id places as the job it ran as', () => {
+	for (const jobName of [
+		'publish (game-ui, NPMJS_GAME_UI)',
+		'judge forge-jvm',
+		'dispatch redeploy',
+		'report main',
+	]) {
+		const p = choosePlacement(ORDER, [cardtableWithNames()], [], 'WolffM/hadoku-cardtable', {
+			jobName,
+		});
+		assert.equal(p.node, 'claw-2', `${jobName} must place: ${JSON.stringify(p.passed)}`);
+	}
+});
+
+test('#190: an observed pair is the only answer for its display name', () => {
+	// `check` displays as `static`, and `static` is also another job's id: the
+	// observed pair says which one ran, so the exact-name entry is not asked.
+	const own = {
+		mb: 8192,
+		lowerBound: true,
+		jobFloorsMb: { static: 9000 },
+		unclippedJobs: ['check'],
+		jobNames: { static: 'check' },
+	};
+	assert.equal(floorForJob(own, 'static'), undefined);
+	// A pair to a job the roster holds neither way keeps the repo floor.
+	assert.deepEqual(floorForJob({ ...own, jobNames: { static: 'gone' } }, 'static'), {
+		mb: 8192,
+	});
+	// A display name with no pair is still asked as itself, then as its kind.
+	assert.equal(floorForJob(own, 'check (1/2)'), undefined);
+	assert.deepEqual(floorForJob(own, 'never seen'), { mb: 8192 });
+});
+
+test('#190: jobSplitOf keeps the display-name pairs, and drops only them when malformed', () => {
+	const split = { jobFloorsMb: { a: 9000 }, unclippedJobs: ['b'] };
+	assert.deepEqual(jobSplitOf({ ...split, jobNames: { 'b (x)': 'b' } }), {
+		...split,
+		jobNames: { 'b (x)': 'b' },
+	});
+	assert.deepEqual(jobSplitOf({ ...split, jobNames: { 'b (x)': 7 } }), split);
+	assert.deepEqual(jobSplitOf({ ...split, jobNames: ['b'] }), split);
+	assert.deepEqual(jobSplitOf(split), split);
 });
