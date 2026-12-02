@@ -1109,4 +1109,32 @@ ml_cpu_try() {
 # shellcheck disable=SC2046
 say ml-cpu $(ml_cpu_try)
 
+# --- avx2: does this CPU EXECUTE x86-64-v3 code ------------------------------
+# knip's native parser died with "Illegal instruction" on the two nodes without
+# AVX2 (2026-12-02). cpuinfo describes the CPU; this runs the instructions:
+# vpaddd ymm (AVX2), vfmadd231ps ymm (FMA), shlx (BMI2), vzeroupper, ret, from
+# one executable page, in a child python3. SIGILL is exit 132.
+avx2_try() {
+	if ! command -v python3 >/dev/null 2>&1; then
+		printf 'no no-python3'
+		return
+	fi
+	python3 -I -c '
+import ctypes, mmap
+code = bytes.fromhex("c5fdfec0" "c4e27db8c0" "c4e279f7c0" "c5f877" "c3")
+m = mmap.mmap(-1, mmap.PAGESIZE, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+m.write(code)
+ctypes.CFUNCTYPE(None)(ctypes.addressof(ctypes.c_char.from_buffer(m)))()
+' >/dev/null 2>&1
+	av_rc=$?
+	case $av_rc in
+	0) printf 'ok x86-64-v3' ;;
+	132) printf 'no sigill' ;;
+	*) printf 'no probe-failed-%s' "$av_rc" ;;
+	esac
+}
+
+# shellcheck disable=SC2046
+say avx2 $(avx2_try)
+
 printf 'PROBE-END %s\n' "$(hostname)"

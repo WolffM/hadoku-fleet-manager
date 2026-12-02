@@ -568,3 +568,45 @@ export const ML_CPU_CAPABILITY: Capability = {
 			'job cannot move it, so draining a node to read it would buy nothing.',
 	},
 };
+export const AVX2_CAPABILITY: Capability = {
+	/*
+	 * avx2 (2026-12-02): vibeCheck's scan job routes on it. knip 6.50.0's
+	 * native parser (oxc-parser 0.160.0) is built for x86-64-v3 and died with
+	 * "Illegal instruction" on claw-5 (AMD FX-8350) and claw-10 (i7-2700K),
+	 * the two nodes without AVX2, and the scan reported "0 findings" for the
+	 * crashed tool. Operator: "AVX2 should be a proper label then. anything
+	 * you want to run on the claws must be benchmarked and labels must be
+	 * earned."
+	 *
+	 * THE PROBE EXECUTES THE INSTRUCTIONS. It does not read /proc/cpuinfo,
+	 * which is a description of the CPU, not proof the kernel lets a process
+	 * run the code (XSAVE state can be disabled under a flag that still
+	 * shows). python3 maps one executable page holding vpaddd ymm (AVX2),
+	 * vfmadd231ps ymm (FMA) and shlx (BMI2), the x86-64-v3 additions native
+	 * builds like oxc's assume, and calls it in a child: SIGILL is exit 132.
+	 * By hand on 2026-12-02 it answered exactly as cpuinfo does on all ten
+	 * nodes: hokon and claw-1/2/3/4/6/8/9 ok, claw-5 and claw-10 sigill.
+	 *
+	 * THE JOB PROOF IS THE SCAN. vibecheck's workload-proof.yml runs the real
+	 * action on its own repo with nothing filed, and prints "=== Analysis
+	 * Complete ===" only when no tool crashed. No budget yet: one is set once
+	 * two nodes have measured passes (`JobProof.budget`).
+	 */
+	id: 'avx2',
+	label: 'Runs x86-64-v3 (AVX2) native code',
+	kind: 'identity',
+	surface: 'label',
+	verify: 'probe',
+	description:
+		'The CPU executes AVX2, FMA and BMI2 instructions (x86-64-v3), which native tool ' +
+		'builds such as knip’s oxc parser assume. Routed on by vibeCheck’s scan job. EARNED by ' +
+		'executing those instructions, never by reading /proc/cpuinfo; claw-5 and claw-10 lack it.',
+	jobProof: {
+		repo: 'WolffM/vibecheck',
+		workflow: 'workload-proof.yml',
+		job: 'vibeCheck scan (proof)',
+		ref: 'main',
+		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'avx2'] },
+		evidence: '=== Analysis Complete ===',
+	},
+};

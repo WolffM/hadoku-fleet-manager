@@ -242,7 +242,8 @@ const BASELINE = {
 	// 9: `taskauto`'s jobProof names WolffM/hadoku-tenhands (+8, see above);
 	// jdk21's own jobProof (wave 4e, #102) names WolffM/hadoku-cardtable — the
 	// same pattern, one more declared repo.
-	WolffM: 9,
+	// 10: avx2's jobProof (2026-12-02) names WolffM/vibecheck, the third.
+	WolffM: 10,
 	hokon: 39,
 	// 114: preflight's JIT_PAYLOAD_DIR, `.hadoku/jit/payload` (fleet-manager#1,
 	// 2026-10-24). It is where jit-provision.sh builds the payload on the node,

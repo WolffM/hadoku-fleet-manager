@@ -64,12 +64,14 @@ test('every label the committed manifest declares is a registry entry', () => {
 	// proving it can serve a placed service.
 	// `clamav` joined it 2026-11-15: earned by running clamscan on fresh signatures.
 	// `ml-cpu` joined it 2026-11-16: earned by the interpreter and memory it reads.
+	// `avx2` joined it 2026-12-02: earned by executing x86-64-v3 instructions.
 	// `storage` joined it 2026-11-23 (fleet-manager#135): earned by a qualified
 	// disk in the Garage layout, never declared.
 	const runtimeWritten = new Set([
 		'storage',
 		'clamav',
 		'ml-cpu',
+		'avx2',
 		'data-peer',
 		'service-host',
 		'docker',
