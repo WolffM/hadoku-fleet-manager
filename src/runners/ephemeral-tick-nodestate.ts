@@ -7,6 +7,7 @@
  * (speed, heavy) it was handed; no I/O of its own.
  */
 import { logger } from '../host.js';
+import { nodeFloorMb } from '../lib/node-resources.js';
 import { mintBudget, warmListenersHeld } from './ephemeral.js';
 import { backstopUnitMemoryMaxMb } from './ephemeral-slice.js';
 import { TMP_FREE_FLOOR_MB } from '../lib/jit-naming.js';
@@ -117,7 +118,7 @@ export function buildNodeStates(args: {
 		if (!sliceCeilingMbByNode.has(name)) {
 			logger.warn(
 				`[ephemeral-tick] ${name} mints but its installed memory could not be read ` +
-					`(or is not above minFreeMb=${m.minFreeMb ?? 1536}) — not minting there this tick`
+					`(or is not above minFreeMb=${nodeFloorMb(m)}) — not minting there this tick`
 			);
 			continue;
 		}
@@ -332,7 +333,7 @@ export function buildNodeStates(args: {
 			// A shared hosting slice's unused share is held back on top of the floor,
 			// so no job is admitted into memory the tenant was promised.
 			// Kept apart as well, so a refusal can name it (fleet-manager#58).
-			minFreeMb: (m.minFreeMb ?? 1536) + held.reduce((sum, h) => sum + h.mb, 0),
+			minFreeMb: nodeFloorMb(m) + held.reduce((sum, h) => sum + h.mb, 0),
 			heldForHosting: held,
 			heavyThirdHoldSec: m.heavyThirdHoldSec,
 			// #76: `refusalFor` (placement.ts) looks this up by the queued job's

@@ -20,7 +20,8 @@
  * own writer's bookkeeping could not fail.
  *
  * ELIGIBLE is the same rule the dispatcher enforces: ephemeral, not drained,
- * not the backstop, and MEASURED usable memory (`installed − minFreeMb`) whose warm
+ * not the backstop, and MEASURED usable memory (`ciCeilingMb`, with the hosting slices
+ * already in `minFreeMb`) whose warm
  * half holds one busy listener — a job's worth — while the other half stays
  * reserved for cold mints, AND a concurrency cap with a whole JIT slot beside
  * it — see `warmListenerSlots`/`warmCacheEligible` in src/lib/warm-eligibility.ts, imported here rather than re-typed so there is
@@ -35,6 +36,8 @@
  * `check-warm-canary.mjs` (ssh + gh live) and turns them into one verdict, the
  * same split every I/O-vs-decision pair in this workstream keeps.
  */
+
+import { ciCeilingMb } from '../../dist/lib/node-resources.js';
 
 /**
  * @typedef {object} WarmCanaryMeasurement
@@ -141,7 +144,7 @@ export function warmCanaryVerdict(measurements, fns, { setAside = [] } = {}) {
 				// claw-1 and claw-3 not-warm on every run after their caps went to 1
 				// (fleet-manager#79): the tick may never place a listener there.
 				warmListenerSlots({
-					usableMb: m.totalMb - m.minFreeMb,
+					usableMb: ciCeilingMb(m, m.totalMb),
 					jobMb: m.jobMb,
 					role: m.role,
 					maxConcurrent: m.maxConcurrent,

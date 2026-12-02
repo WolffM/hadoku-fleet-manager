@@ -1,0 +1,112 @@
+/**
+ * CI's memory ceiling has ONE answer: `ciCeilingMb` / `aboveFloorMb` /
+ * `nodeFloorMb` in src/lib/node-resources.ts (the resource manager's first
+ * piece, claw-resource-ranks-2026-12-02). Until then it was summed in eleven
+ * files, with the default floor spelled 1536 in six and 1024 in two, and four
+ * of them disagreed. The behaviour tests pin the rule and the divergences;
+ * the last test fails any file under src/ or scripts/ that subtracts a
+ * `minFreeMb` or defaults one itself. Comments are blanked first, so writing
+ * ABOUT the sum is allowed.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { blankComments } from './blank-comments.mjs';
+import { nodeFit } from './queue-drain-hold.mjs';
+import { fitProblems } from './hosting.mjs';
+import {
+	aboveFloorMb,
+	ciCeilingMb,
+	declaredCeilingMb,
+	NODE_FLOOR_DEFAULT_MB,
+	nodeFloorMb,
+} from '../../dist/lib/node-resources.js';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+
+/** hokon and claw-9 as the live manifest has them on 2026-12-02. */
+const HOKON = { role: 'backstop', minFreeMb: 8192, slice: { maxMb: 16384 } };
+const CLAW9 = { role: 'claw', minFreeMb: 4096, slice: { unitMaxMb: 4096 } };
+
+test('a claw: measured MemTotal less its floor', () => {
+	assert.equal(ciCeilingMb(CLAW9, 32003), 27907);
+	assert.equal(aboveFloorMb(CLAW9, 32003), 27907);
+});
+
+test('a declared allowance caps CI, and caps nothing else', () => {
+	assert.equal(ciCeilingMb(HOKON, 63402), 16384);
+	assert.equal(aboveFloorMb(HOKON, 63402), 55210);
+	assert.equal(declaredCeilingMb(HOKON), 16384);
+	assert.equal(declaredCeilingMb(CLAW9), null);
+	// An allowance above what the box has is not room the box has.
+	assert.equal(ciCeilingMb({ minFreeMb: 2048, slice: { maxMb: 99999 } }, 15910), 13862);
+});
+
+test('no declared floor is the default floor, in every reader', () => {
+	assert.equal(nodeFloorMb({}), NODE_FLOOR_DEFAULT_MB);
+	assert.equal(nodeFloorMb(null), 1536);
+	assert.equal(ciCeilingMb({}, 7872), 6336);
+	// The hosting fit check defaulted to 1024: 7000 MiB fitted an 8 GB box
+	// there and not where CI was sized.
+	assert.equal(
+		fitProblems({ memoryMb: 7000, cores: 1 }, { memTotalMb: 7872, nproc: 4 }, {}).length,
+		1
+	);
+});
+
+test('unmeasured is no ceiling, and a box under its floor is not quietly zero', () => {
+	for (const t of [null, undefined, 0, -1, Number.NaN]) assert.equal(ciCeilingMb(CLAW9, t), null);
+	assert.equal(ciCeilingMb(CLAW9, 3000), -1096);
+});
+
+test("the queue's drain hold judges hokon at its slice, as the dispatcher does", () => {
+	// It used to read MemTotal − minFreeMb, ~47 GB on hokon, and so counted
+	// hokon a carrier for jobs its 16 GiB slice cannot hold.
+	assert.equal(nodeFit({ ...HOKON, $measured: { memTotalMb: 63402 } }).ceilingMb, 16384);
+	assert.equal(nodeFit({ ...CLAW9, $measured: { memTotalMb: 32003 } }).ceilingMb, 27907);
+	assert.equal(nodeFit({ ...CLAW9 }).ceilingMb, undefined, 'no total, no ceiling');
+});
+
+function code(abs) {
+	return blankComments(readFileSync(abs, 'utf8'));
+}
+
+function files(dir, out = []) {
+	for (const entry of readdirSync(dir)) {
+		if (entry === 'node_modules' || entry === 'dist' || entry === 'tests') continue;
+		const p = join(dir, entry);
+		if (statSync(p).isDirectory()) files(p, out);
+		else if (/\.(ts|mjs|js)$/.test(entry) && !/\.test\.(ts|mjs)$/.test(entry)) out.push(p);
+	}
+	return out;
+}
+
+/** A floor subtracted, or a floor defaulted, outside the one module that may. */
+const SUM = /-\s*\(?\s*[\w.?]*\bminFreeMb\b|\bminFreeMb\s*\?\?\s*\d|\bminFreeMb\)?\s*\|\|\s*\d/;
+
+test('nothing else sums or defaults the floor', () => {
+	const offenders = [];
+	for (const abs of [...files(join(ROOT, 'src')), ...files(join(ROOT, 'scripts'))]) {
+		const rel = relative(ROOT, abs);
+		if (rel === 'src/lib/node-resources.ts') continue;
+		code(abs)
+			.split('\n')
+			.forEach((line, i) => {
+				if (SUM.test(line)) offenders.push(`${rel}:${i + 1}: ${line.trim()}`);
+			});
+	}
+	assert.deepEqual(offenders, [], 'call ciCeilingMb / aboveFloorMb / nodeFloorMb instead');
+});
+
+test('the guard sees a sum when one is written', () => {
+	for (const s of [
+		'const c = total - (m.minFreeMb ?? 1536);',
+		'usableMb: installedMb - minFreeMb,',
+		'const f = Number(ctx.machine?.minFreeMb) || 0;',
+	])
+		assert.ok(SUM.test(s), s);
+	assert.ok(!SUM.test('const minFreeMb = nodeFloorMb(m);'));
+});

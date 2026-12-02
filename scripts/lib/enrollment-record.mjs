@@ -39,6 +39,8 @@
  * @guards scripts/node-bootstrap.sh
  */
 
+import { ciCeilingMb, NODE_FLOOR_DEFAULT_MB } from '../../dist/lib/node-resources.js';
+
 /** The only version this parser understands. Bumped, never widened silently. */
 export const RECORD_VERSION = 'v1';
 
@@ -403,8 +405,8 @@ export function derivedCapacity(memTotalMb, physicalCores = null) {
 	// memory could not be read gets no capacity rather than a guessed one.
 	if (!memTotalMb || memTotalMb <= 0) return { minFreeMb: null, maxConcurrent: null };
 	const raw = Math.round(memTotalMb / 8 / 512) * 512;
-	const minFreeMb = Math.max(1536, Math.min(8192, raw));
-	const usable = memTotalMb - minFreeMb;
+	const minFreeMb = Math.max(NODE_FLOOR_DEFAULT_MB, Math.min(8192, raw));
+	const usable = ciCeilingMb({ minFreeMb }, memTotalMb);
 	const byMemory = Math.floor(usable / RUNNER_CEILING_MB);
 	const byCpu =
 		Number.isInteger(physicalCores) && physicalCores > 0

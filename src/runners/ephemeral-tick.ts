@@ -177,7 +177,7 @@ export async function dispatchEphemeral(
 		workFreeMbByNode,
 		heldBackByNode,
 		ciLineMbByNode,
-	} = await probeNodeMemory(minting, input, sh, isBackstop, sharedHosting);
+	} = await probeNodeMemory(minting, input, sh, sharedHosting);
 
 	// Once per tick. A drain is operator state on disk; re-reading it per node
 	// would let a node change status halfway through one placement decision.

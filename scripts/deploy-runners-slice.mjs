@@ -23,11 +23,12 @@
  *
  * WHAT IS DERIVED, AND WHAT IS DECLARED
  * -------------------------------------
- * `machines[].slice.maxMb` is normally ABSENT and derived on the node as
- * (measured MemTotal - minFreeMb). The manifest's `ramGb` is rounded — claw-1
- * says 11G and measures 11885 MiB — so a ceiling computed from it reserves the
- * wrong amount. hokon declares `maxMb` explicitly because it is the backstop on
- * the production host, and CI must not have most of the box.
+ * `machines[].slice.maxMb` is normally ABSENT and the ceiling is
+ * `ciCeilingMb()` (src/lib/node-resources.ts) of the MemTotal this run measures
+ * on the node. The manifest's `ramGb` is rounded — claw-1 says 11G and
+ * measures 11885 MiB — so a ceiling computed from it reserves the wrong
+ * amount. hokon declares `maxMb` explicitly because it is the backstop on the
+ * production host, and CI must not have most of the box.
  *
  * `machines[].slice.name` defaults to `runners.slice`. hokon overrides it to
  * `ci-runner.slice`, which already contains its system units: defaulting there
@@ -72,6 +73,7 @@ import { maySudo, rootAdvisory } from './lib/operator-sudo.mjs';
 // ci-scheduling, and the two domains may not import each other directly —
 // `job-reserve.js` (config) is where `unitMemoryMaxMb` actually lives.
 import { unitMemoryMaxMb } from '../dist/lib/job-reserve.js';
+import { ciCeilingMb, declaredCeilingMb, nodeFloorMb } from '../dist/lib/node-resources.js';
 import { ciIsSeparate } from '../dist/lib/node-users.js';
 import { ciNotes, mergeSplitSummary } from './lib/slice-split.mjs';
 import { CI_OOM_SCORE_ADJ } from '../dist/runners/hosting-record.js';
@@ -211,13 +213,12 @@ function parseMintFacts(out) {
  * THE NODE'S OWN MemTotal — the one input `unitMemoryMaxMb` cannot be given
  * from the manifest.
  *
- * The slice ceiling is `measured MemTotal - minFreeMb`, and the installer
- * derives it ON THE NODE for a reason its own header states: `ramGb` is
- * ROUNDED (claw-1 says 11G and measures 11885 MiB), so a ceiling computed from
- * the manifest reserves the wrong amount. But the per-unit cap has to be in the
- * payload BEFORE the payload runs, so this asks the node the same question one
- * ssh earlier and lets the JS rule — the minter's rule, the only one — do the
- * arithmetic.
+ * The slice ceiling is `ciCeilingMb()` of the node's measured MemTotal:
+ * `ramGb` is ROUNDED (claw-1 says 11G and measures 11885 MiB), so a ceiling
+ * computed from the manifest reserves the wrong amount. Both the slice's
+ * MAX_MB and the per-unit cap have to be in the payload BEFORE it runs, so
+ * this asks the node one ssh earlier and the resource manager's rule, the
+ * only one, does the arithmetic.
  *
  * A NODE THAT DOES NOT ANSWER IS NOT A NODE TO GUESS FOR. There is no fallback
  * number here: an unreadable MemTotal fails the node exactly as an unreadable
@@ -266,7 +267,7 @@ const MIB = 1024 * 1024;
  * — nothing is substituted into the script text, so the shell half stays a real
  * file that can be run and tested on its own.
  */
-function payload(sliceCfg, minFreeMb, apply, unitMb) {
+function payload(sliceCfg, ceilingMb, apply, unitMb) {
 	const pre = [
 		`APPLY=${apply ? 1 : 0}`,
 		`RESTART=${RESTART ? 1 : 0}`,
@@ -283,8 +284,9 @@ function payload(sliceCfg, minFreeMb, apply, unitMb) {
 		// carries properties this tool does not model — hokon's has MemoryHigh,
 		// CPUWeight and IOWeight — so it is placed into and audited, never written.
 		`MANAGE_UNIT=${sliceCfg.manageUnit === false ? 0 : 1}`,
-		// Exactly one of these: an explicit ceiling, or the floor to derive it from.
-		sliceCfg.maxMb ? `MAX_MB=${sliceCfg.maxMb}` : `MIN_FREE_MB=${minFreeMb}`,
+		// CI's ceiling on this node, `ciCeilingMb()`: the declared allowance, or
+		// the measured MemTotal less the floor. The installer derives nothing.
+		`MAX_MB=${ceilingMb}`,
 		'',
 	].join('\n');
 	return pre + readFileSync(INSTALL_SRC, 'utf8');
@@ -429,7 +431,7 @@ for (const [name, m] of nodes) {
 	}
 	log(
 		`── ${name}  slice ${sliceName}  ` +
-			`${cfg.maxMb ? `${cfg.maxMb}MB (declared)` : `MemTotal-${m.minFreeMb}MB (derived)`}` +
+			`${declaredCeilingMb(m) ? `${declaredCeilingMb(m)}MB (declared)` : `MemTotal-${nodeFloorMb(m)}MB (derived)`}` +
 			`  swap ${cfg.swapMb ?? 4096}MB`
 	);
 
@@ -448,7 +450,7 @@ for (const [name, m] of nodes) {
 	// the thing that keeps ONE runaway from spending the whole allowance: it
 	// stays at the declared number (decision 2026-09-19). Withholding the
 	// ceiling is how that is said.
-	let ceilingMb = cfg.maxMb ?? null;
+	let ceilingMb = declaredCeilingMb(m);
 	let probedMemTotalMb = null;
 	if (ceilingMb === null) {
 		const probe = await runOn(name, MEMTOTAL_PROBE, {
@@ -469,7 +471,18 @@ for (const [name, m] of nodes) {
 			);
 			continue;
 		}
-		ceilingMb = probedMemTotalMb - m.minFreeMb;
+		ceilingMb = ciCeilingMb(m, probedMemTotalMb);
+		if (!(ceilingMb > 0)) {
+			// A manifest error, said here because the installer no longer derives
+			// the number and so can no longer say it.
+			recordUnreadable(
+				name,
+				`MemTotal ${probedMemTotalMb}MB is not above minFreeMb ${nodeFloorMb(m)}MB, so CI has no ceiling here`,
+				'',
+				false
+			);
+			continue;
+		}
 	}
 	const unitMb = unitMemoryMaxMb({
 		requestedMb: cfg.unitMaxMb,
@@ -483,7 +496,7 @@ for (const [name, m] of nodes) {
 					`${probedMemTotalMb === null ? '' : ` from measured MemTotal ${probedMemTotalMb}MB`})`)
 	);
 
-	const r = await runOn(name, payload(cfg, m.minFreeMb, apply, unitMb), {
+	const r = await runOn(name, payload(cfg, ceilingMb, apply, unitMb), {
 		as: 'admin',
 		timeoutMs: SSH_TIMEOUT_MS,
 		manifest,
@@ -503,7 +516,7 @@ for (const [name, m] of nodes) {
 	// that user's, so the same payload runs again AS ci and that half is judged
 	// from its run (lib/slice-split.mjs). Admin's run above owns the system half.
 	if (ciIsSeparate(m)) {
-		const rc = await runOn(name, payload(cfg, m.minFreeMb, apply, unitMb), {
+		const rc = await runOn(name, payload(cfg, ceilingMb, apply, unitMb), {
 			as: 'ci',
 			timeoutMs: SSH_TIMEOUT_MS,
 			manifest,
@@ -551,24 +564,9 @@ for (const [name, m] of nodes) {
 		)
 	);
 
-	const wantMax = (cfg.maxMb ?? Number(kv.max_mb)) * MIB;
+	const wantMax = ceilingMb * MIB;
 	const wantSwap = (cfg.swapMb ?? 4096) * MIB;
 	const problems = [];
-	// TWO DERIVATIONS OF ONE NUMBER, compared rather than trusted. The installer
-	// derives MAX_MB from /proc/meminfo on the node; the probe above read the
-	// same file one ssh earlier to size the per-unit cap. MemTotal does not move
-	// while a kernel is up, so a disagreement means one of the two reads did not
-	// see what it thought it saw — and the per-unit cap this run just WROTE was
-	// computed from the probe's half.
-	if (probedMemTotalMb !== null && Number.isFinite(Number(kv.max_mb))) {
-		const derived = probedMemTotalMb - m.minFreeMb;
-		if (Number(kv.max_mb) !== derived)
-			problems.push(
-				`the node derived a slice ceiling of ${kv.max_mb}MB while the MemTotal probe derived ` +
-					`${derived}MB (${probedMemTotalMb} - ${m.minFreeMb}) — the per-unit cap applied here ` +
-					`was ${unitMb}MB, computed from the probe's figure`
-			);
-	}
 	// `changed`, both slice ceilings in both managers, and the minted units'
 	// kernel caps — every one REQUIRING its good value (#98). See
 	// lib/slice-summary.mjs; the user-manager half is explained there too.

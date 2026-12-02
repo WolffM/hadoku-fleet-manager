@@ -43,11 +43,14 @@ that produced was invisible. Three, all real:
 
 ## What is derived and what is declared (unchanged)
 
-`slice.maxMb` is normally **absent** and derived on the node as `measured
-MemTotal - minFreeMb` (confirmed: `scripts/deploy-runners-slice.mjs:26-29,
-202-227`). The manifest's `ramGb` is rounded — claw-1 says 11G and measures
-11,885 MiB — so a ceiling computed from the declared figure would reserve the
-wrong amount; the probe reads `/proc/meminfo` on the box itself. hokon
+`slice.maxMb` is normally **absent**, and the ceiling is `ciCeilingMb()`
+(`src/lib/node-resources.ts`): measured MemTotal less `minFreeMb`, never more
+than a declared `maxMb`. The deployer reads `/proc/meminfo` on the box and
+passes the result to the installer as `MAX_MB`; since 2026-12-02 the installer
+derives nothing itself, and every other reader of CI's ceiling (dispatcher,
+warm cache, drain hold, hosting, qualify, enrolment) calls the same function.
+The manifest's `ramGb` is rounded — claw-1 says 11G and measures 11,885 MiB —
+so a ceiling computed from the declared figure would reserve the wrong amount. hokon
 declares `maxMb: 16384` explicitly because CI there runs beside the
 production host's own services. `slice.name` defaults to `runners.slice`; hokon overrides it to
 `ci-runner.slice`, which already holds its system units — defaulting there

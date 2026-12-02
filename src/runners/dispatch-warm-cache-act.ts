@@ -8,6 +8,7 @@
  */
 import { logger } from '../host.js';
 import { unitMemoryMaxMb } from '../lib/job-reserve.js';
+import { ciCeilingMb } from '../lib/node-resources.js';
 import { warmRunnerName } from '../lib/jit-naming.js';
 import { evictWarmListener, mintWarmListener } from './ephemeral-exec.js';
 import { type GhLike } from '../lib/fleet-vocabulary.js';
@@ -95,15 +96,14 @@ export async function actOnWarmNode(args: {
 				return;
 			}
 		}
-		// THE SLICE CEILING for this node, from the SAME measured total the
-		// eligibility check above already read — `installedMb` is `free -m`'s
-		// `$2`, and `minFreeMb` is the floor that keeps the claw alive. A warm
+		// THE SLICE CEILING for this node (`ciCeilingMb`), from the SAME measured
+		// total the eligibility check above already read (`free -m`'s `$2`). A warm
 		// listener serves the same jobs a JIT unit does, so capping it lower
 		// would reintroduce #26 on exactly the path the cache exists to make
 		// faster.
 		const memoryMaxMb = unitMemoryMaxMb({
 			requestedMb: m.slice?.unitMaxMb,
-			sliceCeilingMb: installedMb - (m.minFreeMb ?? 1536),
+			sliceCeilingMb: ciCeilingMb(m, installedMb),
 		});
 		// The warm half of the containment assertion. A warm listener sits in
 		// its slice for HOURS rather than for one job, so a node whose declared

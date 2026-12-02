@@ -62,6 +62,7 @@ import {
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { readTenantRegistry, tenantSpec, withSteadyMb } from './lib/tenant-registry.mjs';
 import { isBackstopNode } from '../dist/lib/node-role.js';
+import { ciCeilingMb } from '../dist/lib/node-resources.js';
 import { nodeUser } from '../dist/lib/node-users.js';
 import { readDrainDoc, writeDrainDoc } from './lib/expected-down.mjs';
 import { keepStdoutWhole } from './lib/emit.mjs';
@@ -419,7 +420,7 @@ if (action === 'ci-shaped') {
 	if (!tail.length) refuse('--ci-shaped needs a command after --.');
 	const { obs, error } = await observe(node, specOf(recordTenant));
 	if (!obs?.memTotalMb) refuse(`could not read ${node}'s memory: ${error ?? 'no answer'}`);
-	const memoryMaxMb = obs.memTotalMb - (machine.minFreeMb ?? 1536);
+	const memoryMaxMb = ciCeilingMb(machine, obs.memTotalMb);
 	const r = await runOn(
 		node,
 		ciShapedScript(tail.join(' '), { memoryMaxMb, wait: has('--wait') }),
@@ -710,11 +711,8 @@ if (!before.obs) refuse(`could not observe ${node}: ${before.error ?? 'no answer
 const othersCores = sharedRecs
 	.filter((r) => r.tenant !== tenant)
 	.reduce((sum, r) => sum + r.cores, 0);
-const misfit = fitProblems(
-	{ memoryMb: resources.memoryMb + othersMb, cores: resources.cores + othersCores },
-	before.obs,
-	machine.minFreeMb ?? 1024
-);
+const fit = { memoryMb: resources.memoryMb + othersMb, cores: resources.cores + othersCores };
+const misfit = fitProblems(fit, before.obs, machine);
 if (misfit.length) refuse(`the declaration does not fit ${node}: ${misfit.join('; ')}`);
 
 // THE TENANT'S OWN RULES, at the moment a slice is promised. The same plan

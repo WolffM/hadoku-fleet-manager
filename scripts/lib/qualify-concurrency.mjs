@@ -29,6 +29,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { stateDir } from '../../dist/lib/fleet-paths.js';
+import { ciCeilingMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
 import { cpuSensor } from './doctor-parse.mjs';
 import { runOn } from './fleet-exec.mjs';
 import { metricsReadScript, metricsSince, parseMetrics, READ_END } from './job-metrics-read.mjs';
@@ -204,7 +205,7 @@ export function makeConcurrencyTest({
 		minutes: 75,
 		async run(ctx) {
 			const noDie = ctx.machine?.thermal?.noDieTemperature === true;
-			const minFreeMb = Number(ctx.machine?.minFreeMb) || 0;
+			const minFreeMb = nodeFloorMb(ctx.machine);
 
 			const facts = await ctx.exec(
 				[
@@ -275,7 +276,7 @@ export function makeConcurrencyTest({
 			if (!profile.ok) return { status: 'could-not-look', reason: profile.reason, metrics: {} };
 
 			const shape = unitShape(profile, hashRate);
-			const byMem = Math.floor((memMb - minFreeMb) / Math.max(1, profile.peakMb));
+			const byMem = Math.floor(ciCeilingMb(ctx.machine, memMb) / Math.max(1, profile.peakMb));
 			const kMax = Math.max(1, Math.min(phys, byMem, MAX_K));
 			const capWhy =
 				kMax === MAX_K

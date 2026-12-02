@@ -31,6 +31,7 @@
  */
 import { BUILDER_LABEL } from '../lib/capability-registry-ids.js';
 import { isBackstopNode } from '../lib/node-role.js';
+import { nodeFloorMb } from '../lib/node-resources.js';
 import type { SimJob } from './sim-corpus.js';
 
 export interface CapacityPoint {
@@ -212,7 +213,7 @@ export function buildFleet(args: {
 					healthy: true,
 					drained: false,
 					schedulable: true,
-					minFreeMb: m.minFreeMb ?? 1536,
+					minFreeMb: nodeFloorMb(m),
 					requiredMb: 3400,
 					baseFreeMb: memTotal ? Math.round(memTotal * 0.8) : 8000,
 				},

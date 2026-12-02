@@ -7,6 +7,7 @@
  * reaches the nodes; `dispatchEphemeral` itself only reads the maps back.
  */
 import { logger } from '../host.js';
+import { ciCeilingMb } from '../lib/node-resources.js';
 import { recordDiskReadings } from './disk-watch.js';
 import type { HostingHold } from './ephemeral-admission.js';
 import {
@@ -151,7 +152,6 @@ export async function probeNodeMemory(
 	minting: readonly string[],
 	input: EphemeralTickInput,
 	sh: typeof shellOnNode,
-	isBackstop: (name: string) => boolean,
 	sharedHosting: Record<string, SharedHosting[]>
 ): Promise<NodeMemoryProbe> {
 	const freeMbByNode = new Map<string, number>();
@@ -178,24 +178,12 @@ export async function probeNodeMemory(
 			const { first, tmpFreeMb, tmpSizeMb, workFreeMb } = parseSpaceProbe(out);
 			const [free, total] = first.split(/\s+/).map(Number);
 			if (Number.isFinite(free) && free > 0) freeMbByNode.set(name, free);
-			// The FLOOR that keeps the claw alive, subtracted here rather than on
-			// the node: `minFreeMb` is operator config and MemTotal is measured, so
-			// this is the one place both are in hand. A node whose total is smaller
-			// than its own floor is a manifest error — `runners-slice-install.sh`
-			// answers SLICE-FAIL for it — and it must not become a cap of zero.
-			//
-			// A BACKSTOP'S CEILING IS ITS ALLOWANCE. On the production host CI gets
-			// `slice.maxMb`, deliberately far below MemTotal − minFreeMb, and
-			// admission must measure a backstop job against what the slice will
-			// actually let it have, not against memory production is using.
-			const floorCeiling = total - (input.nodes[name]?.minFreeMb ?? 1536);
-			const allowance = isBackstop(name) ? input.nodes[name]?.slice?.maxMb : undefined;
-			const ceiling =
-				typeof allowance === 'number' && allowance > 0
-					? Math.min(floorCeiling, allowance)
-					: floorCeiling;
-			if (Number.isFinite(total) && total > 0 && ceiling > 0)
-				sliceCeilingMbByNode.set(name, ceiling);
+			// CI's ceiling, from the resource manager (`ciCeilingMb`): MemTotal less
+			// the node's floor, no more than a declared allowance (the backstop's).
+			// A node whose total is under its own floor is a manifest error and
+			// must not become a cap of zero, so it gets no ceiling at all.
+			const ceiling = ciCeilingMb(input.nodes[name], total);
+			if (ceiling !== null && ceiling > 0) sliceCeilingMbByNode.set(name, ceiling);
 			// THE CI LINE (fleet-manager#191): only a hosting node has one, and only
 			// there does the probe ask. An unreadable line falls back to the one
 			// CI_HEADROOM writes, so a reply without it never reads as no line.

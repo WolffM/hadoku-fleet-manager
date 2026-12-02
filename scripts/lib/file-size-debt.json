@@ -2,14 +2,14 @@
   "scripts/capability-probe.sh": 1112,
   "scripts/check-egress-slices.mjs": 1030,
   "scripts/ci-throttle.sh": 1036,
-  "scripts/deploy-runners-slice.mjs": 1112,
-  "scripts/hosting.mjs": 883,
+  "scripts/deploy-runners-slice.mjs": 1110,
+  "scripts/hosting.mjs": 881,
   "scripts/lib/hosting.mjs": 1126,
   "scripts/lib/slice-placement-guard.test.mjs": 2214,
   "scripts/lib/toolchain-doctor.test.mjs": 1469,
   "scripts/lib/toolchain-floor.mjs": 899,
   "scripts/lib/toolchain-floor.test.mjs": 1440,
   "scripts/node-bootstrap.sh": 2703,
-  "scripts/runners-slice-install.sh": 986,
+  "scripts/runners-slice-install.sh": 975,
   "scripts/service-inventory.mjs": 950
 }

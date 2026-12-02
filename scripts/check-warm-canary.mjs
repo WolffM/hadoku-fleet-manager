@@ -79,6 +79,7 @@ import { knownDownNodes, knownDownNote } from './lib/known-down.mjs';
 // directly. All three source modules are config, the stratum below every
 // domain; ephemeral.ts re-exports the exact same names unchanged.
 import { unitMemoryMaxMb, jobReserve } from '../dist/lib/job-reserve.js';
+import { ciCeilingMb, nodeFloorMb } from '../dist/lib/node-resources.js';
 import { warmCacheEligible, warmListenerSlots } from '../dist/lib/warm-eligibility.js';
 import { warmRunnerName } from '../dist/lib/jit-naming.js';
 import { readHostingDoc, sharedMbOn } from '../dist/runners/hosting-record.js';
@@ -138,7 +139,7 @@ function readJobHistory() {
 const HOSTING_DOC = readHostingDoc(stateDir());
 
 function measure(node, m) {
-	const floorMb = m.minFreeMb ?? 1536;
+	const floorMb = nodeFloorMb(m);
 	// The verdict's floor carries the slice, as the warm tick's `usableMb`
 	// does; the per-unit cap below does not, as the minter's does not.
 	const minFreeMb = floorMb + sharedMbOn(HOSTING_DOC, node);
@@ -161,7 +162,7 @@ function measure(node, m) {
 		nodeJobP95Mb: m.jobP95Mb,
 		capMb: unitMemoryMaxMb({
 			requestedMb: m.slice?.unitMaxMb,
-			sliceCeilingMb: totalMb - floorMb,
+			sliceCeilingMb: ciCeilingMb(m, totalMb),
 		}),
 	}).mb;
 

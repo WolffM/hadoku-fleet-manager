@@ -144,7 +144,7 @@ test('the tick probe reads the line on a hosting node only, and falls back when 
 		asked[node] = cmd;
 		return Promise.resolve(replies[node] ?? null);
 	};
-	const probe = await probeNodeMemory(['claw-8', 'claw-9', 'claw-3'], input, sh, () => false, {
+	const probe = await probeNodeMemory(['claw-8', 'claw-9', 'claw-3'], input, sh, {
 		'claw-8': [hosting('cardtable', 4096), hosting('watchparty', 1536)],
 		'claw-9': [hosting('archivebot', 1024)],
 	});

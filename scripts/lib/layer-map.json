@@ -684,6 +684,11 @@
     "why": "Wave clean-1 lane C/D (cut (iii)): JOB_RESERVE_DEFAULT_MB/RepoReserve/ReserveSource/jobReserve, moved out of src/runners/ephemeral-slice.ts and ephemeral-shared.ts (ci-scheduling) because jobReserve is pure and scripts/check-warm-canary.mjs (observation) needs the same answer admitMint does \u2014 same shape as fleet-vocabulary.ts above."
   },
   {
+    "glob": "src/lib/node-resources.ts",
+    "layer": "config",
+    "why": "The resource manager's answers (claw-resource-ranks-2026-12-02): CI's memory ceiling and the node floor, pure, read by the dispatcher, the warm cache, the slice deployer, hosting, qualify, enrolment and the drain hold, so it sits below every one of them."
+  },
+  {
     "glob": "src/lib/fast-loop-cadence.ts",
     "layer": "config",
     "why": "Wave clean-1 lane C/D (cut (iii)): FAST_LOOP_SECONDS/RECONCILE_EVERY_TICKS, moved out of fleet-loop.ts (ci-scheduling) because scripts/reconcile-fleet-runners.mjs (lifecycle) derives a minutes-between-reconciles figure from both \u2014 same shape as fleet-vocabulary.ts above."

@@ -50,6 +50,7 @@
  * quota, so a tenant should size its pools explicitly
  * (`-XX:ActiveProcessorCount=N`) rather than trust the JVM's guess.
  */
+import { aboveFloorMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
 import {
 	judgeServiceDeploy,
 	observedDeploy,
@@ -124,16 +125,15 @@ export function parseCores(spec) {
 }
 
 /**
- * Would this declaration fit the node as MEASURED? Returns the reasons it
- * would not; empty when it fits. `memTotalMb`/`nproc` come from the node at
- * deploy time, never the manifest's rounded `ramGb`.
+ * Would this declaration fit the node as MEASURED, above its floor? The reasons
+ * it would not; empty when it fits. Never the manifest's rounded `ramGb`.
  */
-export function fitProblems({ memoryMb, cores }, { memTotalMb, nproc }, minFreeMb = 1024) {
+export function fitProblems({ memoryMb, cores }, { memTotalMb, nproc }, machine) {
 	const out = [];
 	if (!Number.isFinite(memTotalMb)) out.push("could not read the node's MemTotal");
-	else if (memoryMb > memTotalMb - minFreeMb) {
+	else if (memoryMb > aboveFloorMb(machine, memTotalMb)) {
 		out.push(
-			`${memoryMb} MiB declared, but the node measures ${memTotalMb} MiB and keeps ${minFreeMb} MiB for itself`
+			`${memoryMb} MiB declared, but the node measures ${memTotalMb} MiB and keeps ${nodeFloorMb(machine)} MiB for itself`
 		);
 	}
 	if (!Number.isFinite(nproc)) out.push("could not read the node's CPU count");

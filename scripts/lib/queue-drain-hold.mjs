@@ -70,6 +70,7 @@ import { satisfiesLabels } from '../../dist/lib/capability-labels.js';
 import { nodeOffer } from '../../dist/lib/capability-offer.js';
 import { manifest as manifestFile, stateDir } from '../../dist/lib/fleet-paths.js';
 import { floorForJob, floorWithHeadroom, jobSplitOf } from '../../dist/lib/job-reserve.js';
+import { ciCeilingMb } from '../../dist/lib/node-resources.js';
 import { readDrains } from './expected-down.mjs';
 import { loadManifest } from './fleet-exec.mjs';
 
@@ -131,8 +132,8 @@ function couldTake(fit, repo, floor) {
 
 /**
  * A node's static fit, from its manifest entry: the repos it excludes and its
- * slice ceiling, MemTotal − minFreeMb (the dispatcher's probe reads MemTotal
- * live). MemTotal is `$measured.memTotalMb`; without it, `(ramGb + 1) × 1024`
+ * slice ceiling, `ciCeilingMb` (the dispatcher's probe reads MemTotal live;
+ * a declared allowance caps it, so hokon is judged at its 16 GiB slice). MemTotal is `$measured.memTotalMb`; without it, `(ramGb + 1) × 1024`
  * is an UPPER bound, since `ramGb` is the measured total rounded down to a
  * GiB (claw-1 11885 MiB → 11, claw-2 7872 → 7, claw-3 15918 → 15, read with
  * `free -m` on 11-30). An upper bound can only keep a node a carrier, never
@@ -143,9 +144,8 @@ export function nodeFit(node) {
 	const measured = Number(node?.$measured?.memTotalMb);
 	const ramGb = Number(node?.ramGb);
 	const total = measured > 0 ? measured : ramGb > 0 ? (ramGb + 1) * 1024 : undefined;
-	const minFree = Number(node?.minFreeMb ?? 1536);
-	const ceilingMb = total && Number.isFinite(minFree) ? total - minFree : undefined;
-	return { excludes, ...(ceilingMb !== undefined ? { ceilingMb } : {}) };
+	const ceilingMb = ciCeilingMb(node, total);
+	return { excludes, ...(ceilingMb !== null ? { ceilingMb } : {}) };
 }
 
 /**

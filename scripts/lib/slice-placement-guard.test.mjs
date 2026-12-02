@@ -474,7 +474,7 @@ test('the payload writes the DECLARED slice name and ceiling, so the backstop is
 	// of that slice — a containment change wearing a cap's clothes.
 	const src = code(mjs());
 	assert.match(src, /`SLICE_NAME=\$\{sliceCfg\.name \?\? 'runners\.slice'\}`/);
-	assert.match(src, /sliceCfg\.maxMb \? `MAX_MB=\$\{sliceCfg\.maxMb\}`/);
+	assert.match(src, /`MAX_MB=\$\{ceilingMb\}`[\s\S]*let ceilingMb = declaredCeilingMb\(m\);/);
 	assert.match(src, /MANAGE_UNIT=\$\{sliceCfg\.manageUnit === false \? 0 : 1\}/);
 });
 

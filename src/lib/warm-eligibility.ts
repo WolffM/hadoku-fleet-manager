@@ -9,6 +9,7 @@
  * the one layer both can legally reach. `ephemeral.ts` re-exports every
  * name here under its original path, so no existing importer changes.
  */
+import { ciCeilingMb } from './node-resources.js';
 import { isBackstopNode } from './node-role.js';
 
 /** What {@link warmEligibleSlots} needs to know about one node. */
@@ -74,11 +75,11 @@ export interface WarmEligibilityInput {
  */
 export function warmEligibleSlots(i: WarmEligibilityInput): number {
 	if (isBackstopNode(i)) return 0;
-	return warmMemorySlots(i.installedMb - i.minFreeMb, i.jobMb);
+	return warmMemorySlots(ciCeilingMb(i, i.installedMb) ?? 0, i.jobMb);
 }
 
 /** The memory half of {@link warmEligibleSlots}, over the node's USABLE figure
- * — the one both readers already have in hand (`installedMb − minFreeMb` in the
+ * — the one both readers already have in hand (`ciCeilingMb` in the
  * warm tick, `sliceCeilingMbByNode` in the dispatch tick). */
 export function warmMemorySlots(usableMb: number, jobMb: number): number {
 	if (!Number.isFinite(usableMb) || usableMb <= 0) return 0;

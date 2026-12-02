@@ -22,6 +22,7 @@
  * `not-beside-unbounded` reads it. Nothing about the
  * node is taken from the manifest's rounded figures.
  */
+import { aboveFloorMb, nodeFloorMb } from '../../dist/lib/node-resources.js';
 import { ciIsSeparate } from '../../dist/lib/node-users.js';
 import { parseInstalledVersion } from './version-algebra.mjs';
 import { EFFECTIVE_MEMORY_MAX_SH } from './cgroup-ceiling.mjs';
@@ -159,7 +160,6 @@ export function offerFor({
 	if (pm2Peer === null) unknown.push("the app layer's pm2 host list was unreadable");
 	if (labels === null) unknown.push('the labels it offers are unknown');
 
-	const minFreeMb = machine?.minFreeMb ?? 1024;
 	const tenantMb = tenants.reduce((s, t) => s + t.memoryMb, 0);
 	const tenantCores = tenants.reduce((s, t) => s + t.cores, 0);
 	// A tenant's own manager, in the slice of a tenant declared HERE, is already
@@ -180,7 +180,7 @@ export function offerFor({
 			? null
 			: Math.max(
 					0,
-					facts.memTotalMb - minFreeMb - ciReserveMb - tenantMb - unboundedMb - boundedMb
+					aboveFloorMb(machine, facts.memTotalMb) - ciReserveMb - tenantMb - unboundedMb - boundedMb
 				);
 	// CI keeps at least one core; a tenant quota beyond that is a promise the node cannot keep.
 	const cores = facts.nproc === null ? null : Math.max(0, facts.nproc - tenantCores - 1);
@@ -189,7 +189,7 @@ export function offerFor({
 		reachable: true,
 		hostable: { memoryMb, cores, diskFreeGb: facts.diskFreeGb },
 		measured: { memTotalMb: facts.memTotalMb, nproc: facts.nproc },
-		minFreeMb,
+		minFreeMb: nodeFloorMb(machine),
 		link: facts.link,
 		ci: {
 			jobMb: ciJobMb,
@@ -222,8 +222,7 @@ export function ciJobsAfter(offer, extraMb) {
 	if (!offer.reachable || offer.ci.jobMb === null || offer.measured.memTotalMb === null)
 		return null;
 	const room =
-		offer.measured.memTotalMb -
-		offer.minFreeMb -
+		aboveFloorMb(offer, offer.measured.memTotalMb) -
 		offer.tenants.reduce((s, t) => s + t.memoryMb, 0) -
 		offer.pm2.unboundedMb -
 		(offer.pm2.boundedMb ?? 0) -

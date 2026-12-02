@@ -10,6 +10,7 @@ import { logger } from '../host.js';
 import { sharedMbOn, type HostingDoc } from './hosting-record.js';
 import { warmListenerSlots } from './ephemeral.js';
 import { unitMemoryMaxMb, jobReserve } from '../lib/job-reserve.js';
+import { ciCeilingMb } from '../lib/node-resources.js';
 import { warmCacheEligible } from '../lib/warm-eligibility.js';
 import { readWarmMarkerState, refreshWarmMarker, warmRegistration } from './ephemeral-exec.js';
 import { type GhLike } from '../lib/fleet-vocabulary.js';
@@ -82,14 +83,14 @@ export async function observeWarmNode(
 		// #101: this pass's OWN measurement — see `ObservedWarmNode`'s
 		// docblock for why the pre-pass below must not borrow
 		// `dispatchEphemeral`'s verdict instead.
-		const minFreeMb = m.minFreeMb ?? 1536;
+		const ceilingMb = ciCeilingMb(m, installedMb) ?? 0;
 		// THE SAME CALL dispatchEphemeral makes to decide how many slots of
 		// this node's cap to hold BACK for the listener this may place —
 		// same `usableMb`, same `jobMb`, same tick. See warmListenerSlots:
 		// if the two ever disagreed, the node would carry a listener nobody
 		// reserved for, which is the 48 four-concurrent starts on claw-3.
 		const slots = warmListenerSlots({
-			usableMb: installedMb - minFreeMb - hostedMb,
+			usableMb: ceilingMb - hostedMb,
 			role: m.role,
 			maxConcurrent: m.maxConcurrent,
 			// A MINT's worth — the same figure admission reserves below for a
@@ -98,7 +99,7 @@ export async function observeWarmNode(
 				nodeJobP95Mb: m.jobP95Mb,
 				capMb: unitMemoryMaxMb({
 					requestedMb: m.slice?.unitMaxMb,
-					sliceCeilingMb: installedMb - minFreeMb,
+					sliceCeilingMb: ceilingMb,
 				}),
 			}).mb,
 		});

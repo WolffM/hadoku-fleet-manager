@@ -5,7 +5,12 @@
 # Inputs (leading assignments on stdin, as the other node-half scripts do):
 #   APPLY=0|1        write anything
 #   RESTART=0|1      restart idle runners so Slice= takes effect
-#   MAX_MB=<n>       MemoryMax for the whole runner set
+#   MAX_MB=<n>       MemoryMax for the whole runner set. REQUIRED: it is CI's
+#                    ceiling on this node, `ciCeilingMb()` in
+#                    src/lib/node-resources.ts, which the caller computes from
+#                    the MemTotal it measured on this node. This script derived
+#                    it itself until 2026-12-02; a second copy of the rule is
+#                    how three answers to one number came about.
 #   SWAP_MB=<n>      MemorySwapMax for the whole runner set
 #   UNIT_MB=<n>      MemoryMax for EACH runner unit (0 = leave unset).
 #                    REQUIRED — there is NO default. See step 6 below: the
@@ -29,11 +34,6 @@
 #                    left the box unusable for 11 minutes on 2026-08-04.
 #                    The ceilings are still AUDITED against the manifest, so a
 #                    hand-authored unit cannot quietly drift.
-#   MIN_FREE_MB=<n>  derive MAX_MB as (measured MemTotal - MIN_FREE_MB).
-#                    Ignored when MAX_MB is given. Deriving on the NODE is
-#                    deliberate: the manifest's ramGb is rounded (claw-1 says
-#                    11G and measures 11885MiB), and a ceiling computed from
-#                    the rounded figure silently reserves the wrong amount.
 #
 # WHY AN AGGREGATE SLICE AND NOT PER-UNIT LIMITS
 # ----------------------------------------------
@@ -55,12 +55,12 @@
 # a sample that contained no such build cannot bound one. GitHub recorded the
 # step as CANCELLED, so nothing in CI said "out of memory" either.
 #
-# THE RULE NOW IS `unitMemoryMaxMb()` IN src/runners/ephemeral.ts, and it is
+# THE RULE NOW IS `unitMemoryMaxMb()` IN src/lib/job-reserve.ts, and it is
 # ONE rule with ONE implementation: the per-unit cap is the node's own slice
-# ceiling (measured MemTotal - MIN_FREE_MB), and a declared `unitMaxMb` may
-# only WIDEN it. The operator's rule of 2026-09-12 is that there is no hard
-# per-job cap; the floor that keeps the claw alive is MIN_FREE_MB, and the
-# slice ceiling already expresses it.
+# ceiling (MAX_MB, `ciCeilingMb()`), and a declared `unitMaxMb` may only WIDEN
+# it. The operator's rule of 2026-09-12 is that there is no hard per-job cap;
+# the floor that keeps the claw alive is the node's minFreeMb, and the slice
+# ceiling already expresses it.
 #
 # WHY NO DEFAULT HERE. Until 2026-09-19 this script defaulted to 4096 while the
 # MINTER computed the ceiling — two provisioning paths, two rules, and measured
@@ -177,7 +177,6 @@ SWAP_MB="${SWAP_MB:-0}"
 UNIT_MB="${UNIT_MB-}"
 CI_OOM="${CI_OOM-}"
 SLICE_NAME="${SLICE_NAME:-runners.slice}"
-MIN_FREE_MB="${MIN_FREE_MB:-0}"
 MANAGE_UNIT="${MANAGE_UNIT:-1}"
 case "$SLICE_NAME" in
 *.slice) ;;
@@ -195,21 +194,11 @@ esac
 case "$CI_OOM" in
 '') echo "SLICE-FAIL CI_OOM is required and has no default — the caller passes CI_OOM_SCORE_ADJ"; exit 0 ;;
 esac
-for v in MAX_MB SWAP_MB UNIT_MB MIN_FREE_MB CI_OOM; do
+for v in MAX_MB SWAP_MB UNIT_MB CI_OOM; do
 	eval "val=\${$v}"
 	case "$val" in '' | *[!0-9]*) echo "SLICE-FAIL $v='$val' is not a number"; exit 0 ;; esac
 done
-# Derive the ceiling from what this box actually has, when asked to.
-if [ "$MAX_MB" = 0 ] && [ "$MIN_FREE_MB" -gt 0 ]; then
-	memtotal_mb=$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
-	case "$memtotal_mb" in '' | *[!0-9]*) memtotal_mb=0 ;; esac
-	if [ "$memtotal_mb" -le "$MIN_FREE_MB" ]; then
-		echo "SLICE-FAIL MemTotal=${memtotal_mb}MiB is not above MIN_FREE_MB=${MIN_FREE_MB}"
-		exit 0
-	fi
-	MAX_MB=$((memtotal_mb - MIN_FREE_MB))
-fi
-[ "$MAX_MB" -gt 0 ] || { echo "SLICE-FAIL MAX_MB must be set (or MIN_FREE_MB, to derive it)"; exit 0; }
+[ "$MAX_MB" -gt 0 ] || { echo "SLICE-FAIL MAX_MB must be set: the caller computes it with ciCeilingMb()"; exit 0; }
 
 # Overridable ONLY so the write path can be exercised against a scratch root —
 # nothing in production sets these, and `deploy-runners-slice.mjs` prepends no
@@ -452,8 +441,8 @@ place() { # $1=unit $2=scope(system|user)
 	# THE NUMBER IS THE CALLER'S, AND IT IS THIS NODE'S SLICE CEILING. Not one
 	# fleet-wide constant and not twenty-six per-repo ones: `unitMemoryMaxMb()`
 	# says a unit may reach everything the slice is allowed to hold, because the
-	# floor that protects the box is MIN_FREE_MB and the ceiling already carries
-	# it. A cap BELOW that ceiling is a second, tighter limit nobody declared —
+	# floor that protects the box is the node's minFreeMb and the ceiling
+	# already carries it. A cap BELOW that ceiling is a second, tighter limit nobody declared —
 	# which is what killed brave-quartet's build (#26).
 	unit_cap=""
 	[ "$UNIT_MB" -gt 0 ] && unit_cap="MemoryMax=${UNIT_MB}M
