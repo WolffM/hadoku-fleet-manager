@@ -314,7 +314,8 @@ Tenants share a node with the storage pool, and both come before CI. Garage
 runs in a protected slice of its own on every storage node, with memory held
 for it and CPU weighed level with the tenants. CI's memory line leaves room
 for both. When a protected share changes, the hourly hosting check moves
-CI's line to match, and no tenant restarts. The five-minute performance
+CI's line to match, and no tenant restarts. Both also carry a disk priority
+above CI's, which takes effect once the disks are set to honour one. The five-minute performance
 sample also reads each of them separately: how often Garage, each tenant and
 CI were stalled waiting for CPU, memory or disk. That is the evidence for
 deciding disk priorities on the claws. Nothing warns on it yet.

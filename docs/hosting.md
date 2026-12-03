@@ -80,6 +80,16 @@ re-assert restarts a tenant only when a unit's text changed). On 2026-12-03 the
 first such line was moved by hand on claw-8, claw-9 and claw-10. An advisory
 that survives its re-assert stays an advisory, never a page.
 
+The same way, `hosting.slice` and Garage's `garage.slice` carry tier 1's IO
+weight (`TIER1_IO_WEIGHT`, 1000 against CI's default 100, both top-level
+beside `user.slice`). It is inert until a disk enforces weights (io.cost or
+BFQ), which no claw did on 2026-12-03; it is declared first so the A/B that
+decides io.cost measures the weights tier 1 will really carry. A parent
+without it is the advisory `hosting-io-weight`, which the hourly re-assert
+writes: only the parent's unit changes, set on the live cgroup, no tenant
+restarts. Garage's toolchain repair applies a slice-only change the same
+way, without restarting Garage.
+
 The same pass sweeps **every** node's pm2 daemons, not only the nodes a tenant
 holds, for a pm2 tenant's app under another user: running, or saved in a dump
 that a reboot brings back (`lib/hosting-pm2-strays.mjs`, fleet-manager#43). A

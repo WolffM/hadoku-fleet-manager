@@ -118,6 +118,15 @@ export function ciLineMb(ceilingMb: number, tenantMb: number): number {
 export const TIER1_CPU_WEIGHT = 10000;
 
 /**
+ * TIER 1's IO weight, on the same two top-level slices, against CI's default
+ * 100. INERT until a disk enforces weights (io.cost or BFQ, plan step 2): on
+ * 2026-12-03 no zone did. Declared first so the A/B that decides io.cost
+ * judges the weights tier 1 will really carry. 1000 is hokon's production
+ * weight; the A/B may move it.
+ */
+export const TIER1_IO_WEIGHT = 1000;
+
+/**
  * GARAGE ON A ZONE, tier 1: serving the pool is prod work for every tenant
  * that stores in it. Measured 2026-12-02 on the three zones: 8-31 MiB anon,
  * the rest page cache of the LMDB metadata (about 1.1 GB on each), peaks of
@@ -128,6 +137,7 @@ export const TIER1_CPU_WEIGHT = 10000;
 export const GARAGE_RESOURCES = {
 	slice: 'garage.slice',
 	cpuWeight: TIER1_CPU_WEIGHT,
+	ioWeight: TIER1_IO_WEIGHT,
 	memoryMinMb: 1536,
 	memoryMaxMb: 4096,
 } as const;
@@ -200,7 +210,47 @@ export const tier1HeldMb = (holds: readonly Tier1Hold[]): number =>
  * the NODE's, written by every tenant's re-assert, so one re-assert per node
  * clears it. hosting-verify re-asserts a guaranteed slice only for these.
  */
-export const REASSERT_REPAIRS: ReadonlySet<string> = new Set(['hosting-ci-headroom-tier1']);
+export const REASSERT_REPAIRS: ReadonlySet<string> = new Set([
+	'hosting-ci-headroom-tier1',
+	'hosting-io-weight',
+]);
+
+/** A finding about the tier-1 weights a node's parent `hosting.slice` carries. */
+export interface WeightFinding {
+	class: 'blocking' | 'advisory';
+	category: 'hosting-cpu-weight' | 'hosting-io-weight';
+	why: string;
+}
+
+/**
+ * Does `slice` (the parent `hosting.slice`) carry tier 1's weights, as read
+ * from the node? CPU at {@link TIER1_CPU_WEIGHT} is blocking: below it CI
+ * contends as an equal. IO at {@link TIER1_IO_WEIGHT} is a NEW line, so it
+ * advises, and the hourly hosting-verify's re-assert writes it
+ * ({@link REASSERT_REPAIRS}); no disk enforces it yet either way.
+ * `ioWeightRead` is the `io.weight` file's text (`default 1000`).
+ */
+export function tier1WeightFindings(
+	slice: string,
+	cpuWeight: number | null,
+	ioWeightRead: string | null
+): WeightFinding[] {
+	const out: WeightFinding[] = [];
+	if (cpuWeight !== TIER1_CPU_WEIGHT)
+		out.push({
+			class: 'blocking',
+			category: 'hosting-cpu-weight',
+			why: `${slice} cpu.weight is ${cpuWeight}, not ${TIER1_CPU_WEIGHT}: CI would contend as an equal`,
+		});
+	const io = /^default (\d+)$/m.exec(ioWeightRead ?? '');
+	if (!io || Number(io[1]) !== TIER1_IO_WEIGHT)
+		out.push({
+			class: 'advisory',
+			category: 'hosting-io-weight',
+			why: `${slice} io.weight reads "${ioWeightRead ?? ''}", not default ${TIER1_IO_WEIGHT}: hosting-verify re-asserts it within the hour`,
+		});
+	return out;
+}
 
 /** A finding about the CI line a node's `runners.slice` carries. */
 export interface CiLineFinding {

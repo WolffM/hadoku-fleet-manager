@@ -17,11 +17,10 @@
  * WHAT IS SERVED, EACH WITH ITS OWN WRITER AND READER:
  *   1. RESOURCES. The system slice `hosting.slice/hosting-<tenant>.slice`:
  *      `MemoryMax`, `MemoryMin` and `MemorySwapMax=0`, plus `CPUQuota` at the
- *      declared cores. The parent `hosting.slice` carries `CPUWeight=10000` and
- *      a `MemoryMin` of EVERY slice on the node summed, because the root cgroup
- *      weighs the parent against `user.slice` (CI) and `system.slice` (pm2),
- *      and a parent's protection bounds its children's. READ BACK FROM THE
- *      KERNEL under each cgroup, never from the unit files written here.
+ *      declared cores. The parent `hosting.slice` carries tier 1's CPU and IO
+ *      weights and a `MemoryMin` of EVERY slice on the node summed: the root
+ *      weighs it against `user.slice` (CI) and `system.slice` (pm2), and a
+ *      parent bounds its children. READ BACK FROM THE KERNEL, never the units.
  *   2. THE AGENT, AS ITS OWN USER (§9). A system user with no login shell, no
  *      sudo and no group shared with the CI user, home 0700. A system unit with
  *      `User=` that user, in the slice, `Restart=always`, at
@@ -369,6 +368,7 @@ export function deployScript(
 		NODE_MB: nodeMb,
 		CPU_PCT: cores * 100,
 		WEIGHT: resources.TIER1_CPU_WEIGHT,
+		IOWEIGHT: resources.TIER1_IO_WEIGHT,
 		AGENT_OOM: AGENT_OOM_SCORE_ADJ,
 		CI_OOM: CI_OOM_SCORE_ADJ,
 		CONTROLLER_IP: controller.lan,
@@ -401,6 +401,7 @@ Description=fleet hosting: every tenant slice, weighed against user.slice (CI) a
 [Slice]
 CPUAccounting=yes
 CPUWeight=$WEIGHT
+IOWeight=$IOWEIGHT
 MemoryAccounting=yes
 MemoryMin=\${NODE_MB}M
 EOF
@@ -427,7 +428,7 @@ ${t.ingress === 'controller' ? CONTROLLER_PORT_START : ''}
 ${t.pathUnit ? '$S systemctl enable --now "$PATH_UNIT" >/dev/null 2>&1' : ''}
 $S systemctl enable "$SERVICE" >/dev/null 2>&1
 # A resize (k units) rewrites only the slices: daemon-reload leaves a running cgroup's limits as they were (measured on claw-5, 2026-11-04), so set them now, and leave the agent running.
-case "$CHANGED" in *" $SLICE "*|*" $PARENT "*) $S systemctl set-property --runtime "$PARENT" "MemoryMin=\${NODE_MB}M" && $S systemctl set-property --runtime "$SLICE" "MemoryMin=\${MEMORY_MB}M" "MemoryMax=\${MEMORY_MB}M" "CPUQuota=\${CPU_PCT}%" ;; esac
+case "$CHANGED" in *" $SLICE "*|*" $PARENT "*) $S systemctl set-property --runtime "$PARENT" "MemoryMin=\${NODE_MB}M" "CPUWeight=$WEIGHT" "IOWeight=$IOWEIGHT" && $S systemctl set-property --runtime "$SLICE" "MemoryMin=\${MEMORY_MB}M" "MemoryMax=\${MEMORY_MB}M" "CPUQuota=\${CPU_PCT}%" ;; esac
 if ${t.exec ? '[ -x "$EXEC" ]' : 'true'}; then
 	case "$CHANGED" in
 		*" $SERVICE "*) $S systemctl restart "$SERVICE" ;;
@@ -616,6 +617,7 @@ if [ -d "$c" ]; then
 fi
 if [ -d "$p" ]; then
 	echo "parentWeight=$(r $p/cpu.weight)"
+	echo "parentIoWeight=$(r $p/io.weight | head -n1)"
 	echo "parentMemoryMin=$(r $p/memory.min)"
 fi
 if pw=$(getent passwd "$AGENT_USER"); then
@@ -686,6 +688,7 @@ export function parseObserved(stdout) {
 		oomKills: num('oomKills'),
 		throttledUsec: num('throttledUsec'),
 		parentWeight: num('parentWeight'),
+		parentIoWeight: kv.parentIoWeight ?? null,
 		parentMemoryMin: kv.parentMemoryMin ?? null,
 		agentUid: num('agentUid'),
 		agentShell: str('agentShell'),
@@ -947,11 +950,8 @@ export function judgeHosting(
 				'hosting-memory-min',
 				`${HOSTING_PARENT_SLICE} memory.min reads "${obs.parentMemoryMin}", so the node's slices' protection is capped below their ${nodeMb} MiB`
 			);
-		if (obs.parentWeight !== resources.TIER1_CPU_WEIGHT)
-			block(
-				'hosting-cpu-weight',
-				`${HOSTING_PARENT_SLICE} cpu.weight is ${obs.parentWeight}, not ${resources.TIER1_CPU_WEIGHT}: CI would contend as an equal`
-			);
+		const w = [HOSTING_PARENT_SLICE, obs.parentWeight, obs.parentIoWeight];
+		for (const f of resources.tier1WeightFindings(...w)) findings.push(f);
 	}
 
 	// 2. the agent's own user

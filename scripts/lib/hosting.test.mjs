@@ -80,6 +80,7 @@ const answer = (over = {}) =>
 			oomKills: 0,
 			throttledUsec: 0,
 			parentWeight: 10000,
+			parentIoWeight: 'default 1000',
 			parentMemoryMin: String(8192 * MIB),
 			agentUid: 996,
 			agentShell: '/usr/sbin/nologin',
@@ -139,6 +140,8 @@ test("a parent at memory.min 0 caps the slice's protection at 0, and equal weigh
 	assert.deepEqual(categories(judge({ parentMemoryMin: '0' })), ['hosting-memory-min']);
 	assert.deepEqual(categories(judge({ parentMemoryMin: '' })), ['hosting-memory-min']);
 	assert.deepEqual(categories(judge({ parentWeight: 100 })), ['hosting-cpu-weight']);
+	const io = judge({ parentIoWeight: 'default 100' }).findings.map((f) => [f.class, f.category]);
+	assert.deepEqual(io, [['advisory', 'hosting-io-weight']]);
 });
 
 test("the agent's own user: no login shell, no sudo, no group shared with CI", () => {
@@ -305,9 +308,10 @@ test('a re-deploy restarts the agent only for its own unit; a resized slice take
 	assert.doesNotMatch(s, /\$SLICE "\*\|\*" \$SERVICE "\*\) \$S systemctl restart/);
 	assert.match(
 		s,
-		/\*" \$SLICE "\*\|\*" \$PARENT "\*\) \$S systemctl set-property --runtime "\$PARENT" "MemoryMin=\$\{NODE_MB\}M" && \$S systemctl set-property --runtime "\$SLICE" "MemoryMin=\$\{MEMORY_MB\}M" "MemoryMax=\$\{MEMORY_MB\}M" "CPUQuota=\$\{CPU_PCT\}%"/
+		/\*" \$SLICE "\*\|\*" \$PARENT "\*\) \$S systemctl set-property --runtime "\$PARENT" "MemoryMin=\$\{NODE_MB\}M" "CPUWeight=\$WEIGHT" "IOWeight=\$IOWEIGHT" && \$S systemctl set-property --runtime "\$SLICE" "MemoryMin=\$\{MEMORY_MB\}M" "MemoryMax=\$\{MEMORY_MB\}M" "CPUQuota=\$\{CPU_PCT\}%"/
 	);
 	assert.doesNotMatch(s, /then \$S systemctl restart "\$SERVICE"; fi/);
+	for (const re of [/^IOWeight=\$IOWEIGHT$/m, /^IOWEIGHT='?1000'?$/m]) assert.match(s, re);
 });
 
 test('an agent outside the slice escapes the limits — BLOCKING; one not yet installed is the tenant’s step', () => {

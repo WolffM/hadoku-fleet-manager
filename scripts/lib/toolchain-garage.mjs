@@ -144,10 +144,17 @@ export const GARAGE_SLICE_UNIT = [
 	'',
 	'[Slice]',
 	`CPUWeight=${GARAGE_RESOURCES.cpuWeight}`,
+	`IOWeight=${GARAGE_RESOURCES.ioWeight}`,
 	`MemoryMin=${GARAGE_RESOURCES.memoryMinMb}M`,
 	`MemoryMax=${GARAGE_RESOURCES.memoryMaxMb}M`,
 	'',
 ].join('\n');
+
+/** The slice's `[Slice]` keys, as one `set-property` argument list. */
+const GARAGE_SLICE_PROPS = GARAGE_SLICE_UNIT.slice(GARAGE_SLICE_UNIT.indexOf('[Slice]'))
+	.split('\n')
+	.filter((l) => /^[A-Z]\w*=/.test(l))
+	.join(' ');
 
 export const GARAGE_UNIT = [
 	'# Written by fleet-manager (scripts/lib/toolchain-garage.mjs); edits are replaced.',
@@ -248,9 +255,12 @@ export const GARAGE_REPAIR = [
 	`  sudo -n install -D -m 0644 "$tmp/unit" ${GARAGE_UNIT_PATH}`,
 	'  changed=1',
 	'fi',
+	// A slice-only change is applied to the live cgroup, never by restarting
+	// Garage: a daemon-reload leaves a running cgroup's limits as they were.
+	'slice_changed=0',
 	`if ! cmp -s "$tmp/slice" ${GARAGE_SLICE_PATH}; then`,
 	`  sudo -n install -D -m 0644 "$tmp/slice" ${GARAGE_SLICE_PATH}`,
-	'  changed=1',
+	'  slice_changed=1',
 	'fi',
 	// 0711: any user may stat an item (the detect, as ci), only root may read one.
 	`sudo -n install -d -m 0711 ${GARAGE_SECRET_DIR}`,
@@ -265,6 +275,7 @@ export const GARAGE_REPAIR = [
 	'fi',
 	'sudo -n systemctl enable -q garage.service',
 	'if [ "$changed" = 1 ]; then sudo -n systemctl restart garage.service; else sudo -n systemctl start garage.service; fi',
+	`if [ "$slice_changed" = 1 ]; then sudo -n systemctl set-property --runtime ${GARAGE_RESOURCES.slice} ${GARAGE_SLICE_PROPS}; fi`,
 	'sleep 3',
 	'systemctl is-active -q garage.service ||',
 	'  { echo "garage.service did not stay up: $(sudo -n journalctl -u garage.service -n 5 --no-pager -o cat)" >&2; exit 1; }',

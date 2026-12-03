@@ -27,7 +27,11 @@ import {
 	GARAGE_UNIT,
 	GARAGE_UNIT_PATH,
 } from './toolchain-garage.mjs';
-import { GARAGE_RESOURCES, TIER1_CPU_WEIGHT } from '../../dist/lib/node-resources.js';
+import {
+	GARAGE_RESOURCES,
+	TIER1_CPU_WEIGHT,
+	TIER1_IO_WEIGHT,
+} from '../../dist/lib/node-resources.js';
 
 const garage = REPAIRS.garage;
 // Eight days after the pin: past its seven-day debounce, whatever today is.
@@ -253,6 +257,7 @@ test("Garage runs in a tier-1 slice of its own, at the resource manager's number
 	assert.match(GARAGE_UNIT, new RegExp(`^Slice=${GARAGE_RESOURCES.slice}$`, 'm'));
 	assert.ok(!GARAGE_RESOURCES.slice.includes('-'), 'a dash would nest it under another slice');
 	assert.match(GARAGE_SLICE_UNIT, new RegExp(`^CPUWeight=${TIER1_CPU_WEIGHT}$`, 'm'));
+	assert.match(GARAGE_SLICE_UNIT, new RegExp(`^IOWeight=${TIER1_IO_WEIGHT}$`, 'm'));
 	for (const text of [GARAGE_SLICE_UNIT, GARAGE_UNIT])
 		assert.match(text, new RegExp(`^MemoryMin=${GARAGE_RESOURCES.memoryMinMb}M$`, 'm'));
 	assert.match(GARAGE_SLICE_UNIT, new RegExp(`^MemoryMax=${GARAGE_RESOURCES.memoryMaxMb}M$`, 'm'));
@@ -268,4 +273,62 @@ test('a slice that is not what this version renders is drift, and the repair ins
 		/^WHY drift: .*garage\.slice/
 	);
 	assert.match(garage.repair, new RegExp(`install -D -m 0644 "\\$tmp/slice" ${GARAGE_SLICE_PATH}`));
+});
+
+/**
+ * Run the repair's install-and-start span with `sudo` and `systemctl` stubbed
+ * to record their calls, against installed files that differ from what this
+ * version renders only where `differ` says. The calls, one per line.
+ */
+function installCalls(differ) {
+	const root = mkdtempSync(join(tmpdir(), 'garage-install-'));
+	try {
+		const lines = GARAGE_REPAIR.split('\n');
+		const from = lines.findIndex((l) => l.startsWith('if ! cmp -s "$tmp/toml"'));
+		const to = lines.findIndex((l) => l.includes('set-property --runtime'));
+		assert.ok(from > 0 && to > from, 'the repair installs, then starts, then sets the slice');
+		const rendered = { toml: 'toml', unit: GARAGE_UNIT, slice: GARAGE_SLICE_UNIT };
+		const installed = { toml: GARAGE_CONFIG, unit: GARAGE_UNIT_PATH, slice: GARAGE_SLICE_PATH };
+		let text = lines.slice(from, to + 1).join('\n');
+		for (const [k, path] of Object.entries(installed)) {
+			writeFileSync(join(root, k), rendered[k]);
+			writeFileSync(
+				join(root, `installed-${k}`),
+				differ.includes(k) ? `${rendered[k]}old` : rendered[k]
+			);
+			text = text.replaceAll(path, join(root, `installed-${k}`));
+		}
+		spawnSync('mkdir', ['-p', join(root, 'secrets')]);
+		for (const item of GARAGE_SECRET_ITEMS) writeFileSync(join(root, 'secrets', item), 'x');
+		text = text.replaceAll(GARAGE_SECRET_DIR, join(root, 'secrets'));
+		const stubs = [
+			`tmp=${root}`,
+			'changed=0',
+			'sudo() { shift; case "$1 $2" in "install -D") cp "$5" "$6";; "install -d") ;; *) "$@";; esac; }',
+			'systemctl() { echo "systemctl $*"; }',
+		];
+		const r = spawnSync('bash', ['--noprofile', '--norc', '-c', [...stubs, text].join('\n')], {
+			encoding: 'utf8',
+		});
+		assert.equal(r.status, 0, r.stderr);
+		return r.stdout.trim().split('\n');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}
+
+test('a slice-only change is set on the live slice, and Garage is not restarted', () => {
+	const props = `CPUWeight=${TIER1_CPU_WEIGHT} IOWeight=${TIER1_IO_WEIGHT} MemoryMin=${GARAGE_RESOURCES.memoryMinMb}M MemoryMax=${GARAGE_RESOURCES.memoryMaxMb}M`;
+	const slice = installCalls(['slice']);
+	assert.ok(slice.includes('systemctl start garage.service'), slice.join('\n'));
+	assert.ok(!slice.some((c) => c.includes('restart')), 'a slice change restarts nothing');
+	assert.ok(slice.includes(`systemctl set-property --runtime ${GARAGE_RESOURCES.slice} ${props}`));
+
+	const unit = installCalls(['unit']);
+	assert.ok(unit.includes('systemctl restart garage.service'), 'a unit change still restarts');
+	assert.ok(!unit.some((c) => c.includes('set-property')));
+
+	const none = installCalls([]);
+	assert.ok(none.includes('systemctl start garage.service'));
+	assert.ok(!none.some((c) => c.includes('restart') || c.includes('set-property')));
 });
