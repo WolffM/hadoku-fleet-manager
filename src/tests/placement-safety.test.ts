@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { choosePlacement } from '../runners/placement.js';
 import { isForkSafe } from '../runners/placement-fork-safety.js';
 import { m, ORDER, installPlacementRig } from './helpers/placement-rig.js';
-import { floorForJob, jobSplitOf } from '../lib/job-reserve.js';
+import { UNSEEN_JOB_FLOOR_HOLD_SEC, floorForJob, jobSplitOf } from '../lib/job-reserve.js';
 
 installPlacementRig();
 
@@ -199,14 +199,98 @@ test('#187: a job name the metrics never saw keeps the repo floor', () => {
 	}
 });
 
+/**
+ * dataplatform on 2026-12-03: `pytest-gpu`/`train` capped at 8,192/8,833 MB,
+ * and its first vibeCheck `Static Analysis` (labels `avx2`) never ran, so the
+ * roster held no name for it. Run 47086788741 sat 7 h: claw-2's 6,336 MB
+ * slice never clears 8,192 + 10%, and claw-8 never had 8,192 + 3,876 MB free.
+ */
+function dataplatformNodes(): ReturnType<typeof m>[] {
+	const requiredMbByRepo = new Map([
+		[
+			'WolffM/hadoku-dataplatform',
+			{
+				mb: 8192,
+				lowerBound: true,
+				jobFloorsMb: { 'pytest-gpu': 8192, train: 8833 },
+				unclippedJobs: ['e2e', 'lint', 'pytest', 'update'],
+				jobNames: { 'pytest (gpu)': 'pytest-gpu' },
+			},
+		],
+	]);
+	return [
+		m('claw-2', { freeMb: 6611, requiredMb: 3400, sliceCeilingMb: 6336, requiredMbByRepo }),
+		// claw-8's figures, under a name the rig's ORDER walks.
+		m('claw-1', {
+			freeMb: 11084,
+			requiredMb: 3400,
+			minFreeMb: 3876,
+			sliceCeilingMb: 13862,
+			requiredMbByRepo,
+		}),
+	];
+}
+
+test('#187: a job with no history of its own is held to the repo floor, then places', () => {
+	const ask = (queuedSec: number | undefined) =>
+		choosePlacement(ORDER, dataplatformNodes(), [], 'WolffM/hadoku-dataplatform', {
+			jobName: 'Static Analysis',
+			queuedSec,
+		});
+	const young = ask(30);
+	assert.equal(young.node, undefined, 'held while young: the floor may be an unpaired alias');
+	assert.deepEqual(
+		young.passed.filter((x) => x.node === 'claw-2' || x.node === 'claw-1').map((x) => x.holdSec),
+		[UNSEEN_JOB_FLOOR_HOLD_SEC, UNSEEN_JOB_FLOOR_HOLD_SEC],
+		'each refusal is one the clock lifts, so the dispatcher re-asks at the hold'
+	);
+	assert.match(young.passed[0].reason, /has no history of its own/);
+	assert.equal(ask(undefined).node, undefined, 'an unknown queue age keeps the floor');
+	const placed = ask(UNSEEN_JOB_FLOOR_HOLD_SEC);
+	assert.ok(placed.node, `placed at the hold: ${JSON.stringify(placed.passed)}`);
+	assert.equal(placed.node, 'claw-2', 'claw-2 takes it once its slice need not clear 8,192 MB');
+	assert.equal(placed.requiredMb, undefined, 'as an ordinary job, at the node reserve');
+});
+
+test('#187: the lifted hold never loosens a job with history of its own', () => {
+	for (const jobName of ['train', 'pytest (gpu)']) {
+		const p = choosePlacement(ORDER, dataplatformNodes(), [], 'WolffM/hadoku-dataplatform', {
+			jobName,
+			queuedSec: 7 * 3600,
+		});
+		assert.equal(p.node, undefined, `${jobName} still clears its own floor`);
+		assert.ok(
+			p.passed.every((x) => x.holdSec === undefined),
+			`${jobName}: no clock lifts a capped job's floor`
+		);
+	}
+});
+
+test('#187: a floor refusal for an unseen job that the node would refuse anyway is no hold', () => {
+	// Full node: the floor is not what refuses, so the refusal carries no hold.
+	const [, big] = dataplatformNodes();
+	const full = { ...big, freeMb: 3000 };
+	const p = choosePlacement(ORDER, [full], [], 'WolffM/hadoku-dataplatform', {
+		jobName: 'Static Analysis',
+		queuedSec: 30,
+	});
+	assert.equal(p.node, undefined);
+	assert.equal(p.passed[0].holdSec, undefined);
+});
+
 test('#187: a roster without the split applies the repo floor to every job, as before', () => {
 	const node = m('claw-2', {
 		freeMb: 13830 + 1536,
 		sliceCeilingMb: 13830,
 		requiredMbByRepo: new Map([['WolffM/hadoku-bomberman', { mb: 13596, lowerBound: true }]]),
 	});
-	const p = choosePlacement(ORDER, [node], [], 'WolffM/hadoku-bomberman', { jobName: 'update' });
-	assert.equal(p.node, undefined);
+	for (const queuedSec of [undefined, 7 * 3600]) {
+		const p = choosePlacement(ORDER, [node], [], 'WolffM/hadoku-bomberman', {
+			jobName: 'update',
+			queuedSec,
+		});
+		assert.equal(p.node, undefined, 'no split cannot say which job was capped: never lifted');
+	}
 });
 
 test('#187: a smaller job floor is still a floor', () => {
@@ -404,7 +488,7 @@ test("#190: an exact entry wins over the shard's kind", () => {
 	};
 	assert.deepEqual(floorForJob(own, 'unit (1/2)'), { mb: 9000, job: 'unit (1/2)' });
 	assert.equal(floorForJob(own, 'unit (2/2)'), undefined);
-	assert.deepEqual(floorForJob(own, 'forge-e2e (3)'), { mb: 8192 });
+	assert.deepEqual(floorForJob(own, 'forge-e2e (3)'), { mb: 8192, unseen: true });
 });
 
 // --- a display name is resolved to the job id it ran as (fleet-manager#190) --
@@ -466,10 +550,12 @@ test('#190: an observed pair is the only answer for its display name', () => {
 	// A pair to a job the roster holds neither way keeps the repo floor.
 	assert.deepEqual(floorForJob({ ...own, jobNames: { static: 'gone' } }, 'static'), {
 		mb: 8192,
+		unseen: true,
 	});
 	// A display name with no pair is still asked as itself, then as its kind.
 	assert.equal(floorForJob(own, 'check (1/2)'), undefined);
-	assert.deepEqual(floorForJob(own, 'never seen'), { mb: 8192 });
+	assert.deepEqual(floorForJob(own, 'never seen'), { mb: 8192, unseen: true });
+	assert.deepEqual(floorForJob(own, undefined), { mb: 8192 }, 'an unknown name is not unseen');
 });
 
 test('#190: jobSplitOf keeps the display-name pairs, and drops only them when malformed', () => {

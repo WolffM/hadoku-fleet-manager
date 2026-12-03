@@ -9,7 +9,12 @@
  * module boundary. `SpillContext` is re-exported from `placement.ts` so its
  * existing importers compile unchanged.
  */
-import { LOWER_BOUND_HEADROOM, floorForJob, floorWithHeadroom } from '../lib/job-reserve.js';
+import {
+	LOWER_BOUND_HEADROOM,
+	UNSEEN_JOB_FLOOR_HOLD_SEC,
+	floorForJob,
+	floorWithHeadroom,
+} from '../lib/job-reserve.js';
 import { heavyFitOnLine } from './ci-line.js';
 import { admitMint } from './ephemeral-admission.js';
 import type { NodeState } from './placement-node-state.js';
@@ -105,8 +110,17 @@ export function refusalFor(
 	// THE JOB'S floor, not the repo's (#187): `floorForJob` gives a capped job
 	// its own floor, a job known to be uncapped none, and a job name it cannot
 	// match the repo's, so an unmatched name never loosens anything.
+	//
+	// A job with no history of its own (`unseen`) is held to the repo floor
+	// only for UNSEEN_JOB_FLOOR_HOLD_SEC of queue time, then places as an
+	// ordinary job: a floor other jobs made must never strand it (#187). An
+	// unknown queue age keeps the floor, the rule every hold here follows.
 	const own = repo ? m.requiredMbByRepo?.get(repo) : undefined;
-	const floor = floorForJob(own, spill?.jobName);
+	const found = floorForJob(own, spill?.jobName);
+	const queuedSec = spill?.queuedSec;
+	const unseenLifted =
+		found?.unseen === true && queuedSec !== undefined && queuedSec >= UNSEEN_JOB_FLOOR_HOLD_SEC;
+	const floor = unseenLifted ? undefined : found;
 	// `undefined` unless the lower-bound clause actually raises the number —
 	// the SAME condition that builds the override below, so this can never
 	// disagree with what `admitMint` was actually asked about.
@@ -116,7 +130,20 @@ export function refusalFor(
 			? { ...m, requiredMb, requiredIsLowerBound: true, floorOfJob: floor?.job }
 			: m
 	);
-	if (!admit.ok) return { reason: admit.reason ?? 'refused' };
+	if (!admit.ok) {
+		const reason = admit.reason ?? 'refused';
+		// Said as a hold only when the floor is what refused: the same node
+		// without it would admit, so the clock alone lifts this refusal.
+		if (floor?.unseen && admitMint(m).ok) {
+			return {
+				reason:
+					`${reason}; held: job ${JSON.stringify(spill?.jobName)} has no history of its ` +
+					`own, so the repo floor applies until it has queued ${UNSEEN_JOB_FLOOR_HOLD_SEC}s`,
+				holdSec: UNSEEN_JOB_FLOOR_HOLD_SEC,
+			};
+		}
+		return { reason };
+	}
 
 	// THE BACKSTOP'S SOLE-CARRIER RESERVE (#15) — see BACKSTOP_SOLE_CARRIER_SLOTS.
 	// After admission, so a backstop that is plainly full still says so.

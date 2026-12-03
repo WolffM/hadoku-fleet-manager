@@ -137,12 +137,22 @@ export interface RepoFloor {
  * it ran as. Only a name with no observed pair is asked as itself, then as
  * its {@link jobKind} (`unit (1/2)` -> `unit`): a shard of a job that has run
  * before, under values this window has not seen. Anything still unmatched
- * keeps the repo floor.
+ * keeps the repo floor, marked `unseen`.
+ *
+ * AN UNSEEN JOB'S REPO FLOOR IS A HOLD, NOT A VERDICT (#187, 2026-12-03). The
+ * repo floor was made by OTHER jobs' capped runs, and a job that cannot run
+ * is never measured, so it can never earn a name of its own: dataplatform's
+ * first `Static Analysis` (labels `avx2`, two carriers) sat 7 h under its
+ * siblings' 8,192 MB floor. So `unseen` tells placement the floor is only a
+ * guess about an alias it has not observed, which {@link UNSEEN_JOB_FLOOR_HOLD_SEC}
+ * of queue time lifts. A roster with no split (`jobFloorsMb` absent) cannot
+ * say which job was capped, so its floor is never `unseen`; neither is a job
+ * whose name is unknown.
  */
 export function floorForJob(
 	own: RepoFloor | undefined,
 	jobName: string | undefined
-): { mb: number; job?: string } | undefined {
+): { mb: number; job?: string; unseen?: true } | undefined {
 	if (!own?.lowerBound) return undefined;
 	const floors = own.jobFloorsMb;
 	if (jobName !== undefined && floors) {
@@ -153,9 +163,24 @@ export function floorForJob(
 			if (typeof jobMb === 'number') return { mb: jobMb, job: name };
 			if (own.unclippedJobs?.includes(name)) return undefined;
 		}
+		return { mb: own.mb, unseen: true };
 	}
 	return { mb: own.mb };
 }
+
+/**
+ * How long a job with no history of its own is held to its repo's floor
+ * before it places as an ordinary job (#187). See {@link floorForJob}.
+ *
+ * The floor guards one case: a capped job queued under a display name the
+ * roster has not paired with its `GITHUB_JOB` yet. #190's observed pairs
+ * leave that case only for a job whose first run under the name is this
+ * one. 600 s gives a node that clears the floor that long to free (the
+ * same span as `HEAVY_DOUBLE_HOLD_SEC`, and twice queue-health's 300 s p95
+ * floor); past it, a wrong guess costs one capped run, which itself writes
+ * the pair that floors the next, while holding on costs the job forever.
+ */
+export const UNSEEN_JOB_FLOOR_HOLD_SEC = 600;
 
 /**
  * The per-job floor split (#187), or nothing when it is absent or malformed.

@@ -42,7 +42,10 @@ a credential. A job that waits past a long ceiling is reported as queued, not
 silently retried. A job whose every possible node is under a drain that ends
 by itself on a date is reported as held by that drain, with its reason and end
 time. It is not treated as a sign the fleet stopped serving, and it counts
-again once the drain ends.
+again once the drain ends. A job that every node refuses while the
+dispatcher goes on placing other work is reported as unplaceable, with each
+node's refusal, rather than as an outage: it is still a finding, and the fix
+is a placement rule or a missing label.
 
 **When most of the fleet goes dark at once.** If at least three claws, and
 at least half of those in service, stop answering for two fast-loop passes in
@@ -74,6 +77,13 @@ GitHub and run on for an hour holding the memory it was starving for. On the
 shared workstation node, CI is the first thing the kernel reclaims and the
 first thing oomd kills under memory pressure, before the production services
 beside it.
+
+A job that hit its memory cap leaves a floor: the next run of that job is
+placed only on a node whose slice clears it. The floor belongs to the job
+that was capped, not to its repo's other jobs. A job the metrics have never
+seen waits under its repo's floor for its first ten minutes, in case it is a
+capped job under a new name. After that it places like any other job, so a
+new job can never be stranded by its siblings' floors.
 
 ## Node onboarding
 

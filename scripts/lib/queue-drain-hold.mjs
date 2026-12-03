@@ -45,6 +45,8 @@
  *   - the manifest's `excludeRepos` names the run's repo;
  *   - the job's floor (`floorForJob`, from coverage) does not fit the node's
  *     `MemTotal − minFreeMb` (`floorWithHeadroom`, MemTotal per `nodeFit`).
+ *     Not an `unseen` job's repo floor: placement lifts that one after
+ *     `UNSEEN_JOB_FLOOR_HOLD_SEC` (#187), so it is not static.
  *     A node with no known total stays a carrier: an unknown fit must never
  *     hold more.
  *
@@ -125,7 +127,9 @@ export function drainHoldOf(queuedJobs, { offers, drains, nowMs = Date.now(), re
 /** Could a node with this `fit` ever take a job of `repo` with this `floor`? */
 function couldTake(fit, repo, floor) {
 	if (repo && fit?.excludes?.has(repo)) return false;
-	if (floor && typeof fit?.ceilingMb === 'number')
+	// An unseen job's floor is a hold that queue time lifts (#187), not a
+	// static fact: it never drops a carrier.
+	if (floor && !floor.unseen && typeof fit?.ceilingMb === 'number')
 		return fit.ceilingMb >= floorWithHeadroom(floor.mb);
 	return true;
 }

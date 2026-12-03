@@ -233,6 +233,12 @@ test('#188: a sibling job with no floor of its own is NOT held: every node fits 
 	assert.equal(gameCheck('update', { 'claw-9': tournament }), null);
 });
 
+test('#187: a job with no history of its own drops no carrier: its floor is a lifted hold', () => {
+	// Placement lifts an unseen job's repo floor after UNSEEN_JOB_FLOOR_HOLD_SEC,
+	// so claw-5 and claw-8 can take it and claw-9's drain holds nothing.
+	assert.equal(gameCheck('Static Analysis', { 'claw-9': tournament }), null);
+});
+
 test('#188: no $measured falls back to (ramGb + 1) GiB, an upper bound on MemTotal', () => {
 	// claw-3: ramGb 15, MemTotal 15918 measured 11-30; 16384 − 2048 still misses 14956.
 	assert.equal(nodeFit({ ramGb: 15, minFreeMb: 2048 }).ceilingMb, 14336);
