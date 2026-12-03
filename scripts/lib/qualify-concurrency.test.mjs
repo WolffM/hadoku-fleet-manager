@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
 	judgeStep,
@@ -20,6 +23,39 @@ import {
 import { validateTest } from './qualify-registry.mjs';
 
 const NOW = Date.parse('2026-11-11T18:00:00Z');
+
+/**
+ * Run the emulator under a cache dir of its own, and return its output and
+ * whatever of ITS run is still alive once the group has had time to die.
+ *
+ * The run's processes carry `<cache>/qualify-emu/run.*` in their command line.
+ * A host-wide `pgrep -f qualify-emu/run` also saw any other checkout's suite
+ * running at the same time, and an instant check saw a worker that had been
+ * sent TERM but not yet scheduled to exit (load 70: a stray pid failed the
+ * timeout test). A real orphan keeps hashing; a dying one is gone within
+ * seconds, so the check waits for the group to empty, up to 10 s.
+ */
+function runEmulator(script) {
+	const cache = mkdtempSync(join(tmpdir(), 'qualify-emu-test-'));
+	try {
+		const out = execFileSync('bash', ['-s'], {
+			input: script,
+			encoding: 'utf8',
+			env: { ...process.env, XDG_CACHE_HOME: cache },
+		});
+		const ours = () =>
+			spawnSync('pgrep', ['-f', `${cache}/qualify-emu/run`], { encoding: 'utf8' }).stdout.trim();
+		const deadline = Date.now() + 10_000;
+		let left = ours();
+		while (left && Date.now() < deadline) {
+			spawnSync('sleep', ['0.2']);
+			left = ours();
+		}
+		return { out, left };
+	} finally {
+		rmSync(cache, { recursive: true, force: true });
+	}
+}
 const DIE = 'hwmon.3.coretemp.Package_id_0';
 
 /** n jobs (ids from `base`), joined to the controller's history. */
@@ -141,10 +177,7 @@ void test('the emulator runs k units, reports each, and leaves nothing running o
 	// The run must END when its units do, not at the deadline: an orphaned
 	// watchdog `sleep` holding stdout made every step last its full timeout.
 	const started = Date.now();
-	const out = execFileSync('bash', ['-s'], {
-		input: emulatorScript({ k: 2, shape, timeoutSec: 120 }),
-		encoding: 'utf8',
-	});
+	const { out, left } = runEmulator(emulatorScript({ k: 2, shape, timeoutSec: 120 }));
 	assert.ok(
 		Date.now() - started < 60_000,
 		`the run took ${Date.now() - started} ms: it waited out the watchdog`
@@ -158,25 +191,16 @@ void test('the emulator runs k units, reports each, and leaves nothing running o
 	);
 	assert.ok(Number.isFinite(r.oomKills));
 	assert.ok(r.t1 >= r.t0);
-	assert.equal(
-		spawnSync('pgrep', ['-f', 'qualify-emu/run'], { encoding: 'utf8' }).stdout.trim(),
-		''
-	);
+	assert.equal(left, '');
 });
 
 void test('a unit past its deadline is killed with its whole process group, and says it timed out', () => {
 	const shape = { workers: 2, duty: 0.2, chunks: 500, chunkMb: 64, holdMb: 16, writeMb: 1 };
-	const out = execFileSync('bash', ['-s'], {
-		input: emulatorScript({ k: 1, shape, timeoutSec: 2 }),
-		encoding: 'utf8',
-	});
+	const { out, left } = runEmulator(emulatorScript({ k: 1, shape, timeoutSec: 2 }));
 	const r = parseEmulator(out);
 	assert.equal(r.units[0].timedOut, true, out);
 	// Killed as a GROUP: no orphaned worker is still hashing.
-	assert.equal(
-		spawnSync('pgrep', ['-f', 'qualify-emu/run'], { encoding: 'utf8' }).stdout.trim(),
-		''
-	);
+	assert.equal(left, '');
 });
 
 void test('emulatorScript refuses a shape that is not whole numbers', () => {
