@@ -65,7 +65,6 @@ import {
 	hostingSliceCgroup,
 } from '../../dist/runners/hosting-record.js';
 import { hostingSliceName } from '../../dist/lib/hosting-slice.js';
-import { ciUnitProperties } from '../../dist/runners/ci-unit-properties.js';
 import { runtimeFor } from './hosting-runtimes.mjs';
 import { CI_OBSERVE_SCRIPT } from './hosting-ci-rank.mjs';
 import { isBackstopNode } from '../../dist/lib/node-role.js';
@@ -557,30 +556,6 @@ set -eu
 sudo -n systemctl restart "$SERVICE"
 echo "RESTARTED $(systemctl show "$SERVICE" -p MainPID --value)"
 `;
-}
-
-/**
- * A process contained EXACTLY as a CI job is (`ciUnitProperties`), with no
- * GitHub job behind it: the load and the intruder in cardtable's tests
- * A2/A5/A6/A10. `memoryMaxMb` is the node's own slice ceiling, as the
- * minter's is. Runs in the background unless `wait`.
- */
-export function ciShapedScript(
-	command,
-	{ memoryMaxMb, wait = false, unit = `ci-shaped-${Date.now()}` }
-) {
-	const argv = [
-		'systemd-run',
-		'--user',
-		`--unit=${unit}`,
-		'--collect',
-		...(wait ? ['--wait', '--pipe'] : []),
-		...ciUnitProperties({ memoryMaxMb }),
-		'/bin/sh',
-		'-c',
-		command,
-	];
-	return `set -eu\n${argv.map(shellQuote).join(' ')}\necho ${shellQuote(`CI-SHAPED ${unit}`)}\n`;
 }
 
 /**

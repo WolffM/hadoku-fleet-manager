@@ -94,6 +94,12 @@ const EXEMPT = new Map([
 			'never ssh, and a controller that is down is not running this at all.',
 	],
 	[
+		'io-cost-ab-tier1.mjs',
+		'an operator-run measurement of the one node named on its command line, never on a schedule: ' +
+			'an unreachable node is the answer to that invocation, not a finding anything pages on, ' +
+			'and it switches nothing on a node it cannot reach.',
+	],
+	[
 		'node-users-cutover.mjs',
 		'operator-invoked against ONE named node that it REQUIRES to be drained: ' +
 			'the drain is its precondition, not a reason to defer. An unreachable node ' +
