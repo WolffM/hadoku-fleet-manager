@@ -111,8 +111,12 @@ with the same fonts on every claw.
 non-zero until an operator commits it — enrollment is the one place a node
 describes itself; everywhere else the manifest declares and a probe observes.
 `fleet provision`, then `fleet bootcamp` to prove the capabilities a node
-should have, `fleet qualify` to run a one-node playlist of load tests
-(network, disk, concurrency) before trusting its numbers. A qualification
+should have. `fleet bootcamp --prove` also runs the workload proofs that are
+due, the most urgent first. It starts none it cannot finish inside
+`--budget-min` (an hour by default) and leaves the rest for a later night. A
+bootcamp that is killed lifts its own drains and records nothing. Then
+`fleet qualify` runs a one-node playlist of load tests (network, disk,
+concurrency) before the node's numbers are trusted. A qualification
 judges each node against its own learned range, not one bar for every box.
 A bar the hardware cannot meet is recorded as that node's weak point. A
 reading outside the node's usual range is a drift finding, and the range
@@ -416,7 +420,9 @@ schedules, and this line is what tells them apart.
 command table rather than hand-copied. Every machine-scoped subcommand takes
 `--machine <name>`; a bare positional machine name is refused rather than
 silently guessed. `FLEET_NO_BANNER=1` silences the provenance line for a
-caller that compares stderr byte for byte.
+caller that compares stderr byte for byte. A signal sent to `fleet` (a
+caller's timeout, Ctrl-C) is passed to the subcommand it is running, so a
+killed command stops rather than running on unseen.
 
 **What it does not do.** A subcommand under the `--json` contract always
 answers on stdout as JSON, even on a finding that also sets a non-zero exit

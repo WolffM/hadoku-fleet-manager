@@ -13,8 +13,21 @@ import { printReport } from './bootcamp-report-print.mjs';
 const REASON =
 	'claw-fixture is leased (cardtable tournament hold); a borrowed node is never loaded';
 
+/** The run stop's surface (bootcamp-stop.mjs); counts what is still registered. */
+function stopStub() {
+	const live = new Set();
+	return {
+		live,
+		onStop(fn) {
+			live.add(fn);
+			return () => live.delete(fn);
+		},
+	};
+}
+
 void test('PASS 2 skips a node with prod work: no drain, no probe, a prodSkip hold recorded', async () => {
 	const idleHolds = {};
+	const stop = stopStub();
 	const asked = [];
 	const lines = [];
 	await runIdlePass2({
@@ -24,6 +37,7 @@ void test('PASS 2 skips a node with prod work: no drain, no probe, a prodSkip ho
 		IDLE_ONLY: ['cargo-bevy'],
 		IDLE_TIMING: { pollMs: 1, settleMs: 1, timeoutMs: 1 },
 		idleHolds,
+		stop,
 		log: (m) => lines.push(m),
 		probe: () => {
 			throw new Error('the node was probed');
@@ -31,6 +45,7 @@ void test('PASS 2 skips a node with prod work: no drain, no probe, a prodSkip ho
 		prodWorkOn: async (n) => (asked.push(n), REASON),
 	});
 	assert.deepEqual(asked, ['claw-fixture']);
+	assert.equal(stop.live.size, 0, 'the pass unregisters its stop cleanup when it ends');
 	assert.deepEqual(idleHolds['claw-fixture'], {
 		status: 'inconclusive',
 		reason: `not re-measured idle: ${REASON}`,
@@ -45,6 +60,7 @@ void test('PASS 2 skips a node with prod work: no drain, no probe, a prodSkip ho
 
 void test('PASS 2 with no prod-work check wired skips too: could-not-look is never clear', async () => {
 	const idleHolds = {};
+	const stop = stopStub();
 	await runIdlePass2({
 		WRITE: true,
 		nodes: [['claw-fixture', { role: 'claw' }]],
@@ -52,6 +68,7 @@ void test('PASS 2 with no prod-work check wired skips too: could-not-look is nev
 		IDLE_ONLY: ['cargo-bevy'],
 		IDLE_TIMING: { pollMs: 1, settleMs: 1, timeoutMs: 1 },
 		idleHolds,
+		stop,
 		log: () => {},
 		probe: () => {
 			throw new Error('the node was probed');

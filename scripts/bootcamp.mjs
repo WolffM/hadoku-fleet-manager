@@ -132,6 +132,14 @@
  *                                          # (default: `WORKLOAD_PROOF_DUE_DAYS`,
  *                                          # the same 30-day cadence the GATE
  *                                          # itself uses)
+ *   fleet bootcamp --prove --budget-min 70  # start no canary that cannot end
+ *                                          # inside 70 min of the run's start
+ *                                          # (default 60, #198); the rest wait
+ *                                          # for a later run, most urgent first
+ *
+ * A TERMINATION SIGNAL STOPS THE RUN (lib/bootcamp-stop.mjs, #198): the
+ * in-flight canary is signalled and waited out, every drain this run placed
+ * is lifted, and it exits 143 having recorded nothing.
  *
  * SPLIT ACROSS FILES (wave 5p lane D, parameterizing restructure): PASS 1's
  * `probe`/`ensureTools` stay here — they are the two places this file calls
@@ -196,6 +204,7 @@ import { runIdlePass2 } from './lib/bootcamp-idle.mjs';
 import { runPass3 } from './lib/bootcamp-judge.mjs';
 import { computeRevocationChanges } from './lib/bootcamp-revoke.mjs';
 import { proveWorkloads, printProveResults } from './lib/bootcamp-canary.mjs';
+import { createRunStop } from './lib/bootcamp-stop.mjs';
 import { printReport } from './lib/bootcamp-report-print.mjs';
 import { describeBootcamp, judgeBootcamp } from './lib/bootcamp-baseline.mjs';
 import { nodeQuantities, readNodeBaselines, recordNodeBaselines } from './lib/node-baselines.mjs';
@@ -257,7 +266,9 @@ const NO_PUSH = process.argv.includes('--no-push');
 // value-taking flag this command has ever had — `machineArg`'s stray-argument
 // guard does not know about it unless told, or `--due 30` reads as a bare
 // positional node name and is refused.
-const ONLY = machineArg(process.argv.slice(2), { valueFlags: ['--due', '--idle-wait'] });
+const ONLY = machineArg(process.argv.slice(2), {
+	valueFlags: ['--due', '--idle-wait', '--budget-min'],
+});
 
 /**
  * `--prove` (wave 4e, #102): after the tool probe above, run the REAL
@@ -294,6 +305,19 @@ const DUE_DAYS =
 		? Number(process.argv[dueFlagAt + 1])
 		: WORKLOAD_PROOF_DUE_DAYS;
 const PROVE_JOB_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'prove-job.mjs');
+/**
+ * `--budget-min <n>`: minutes from this run's start after which `--prove`
+ * starts no canary that cannot end in time (#198). Default 60: every run in
+ * the 30 days before 2026-12-03 ended inside 44 min, and the cron's window
+ * closed 75 min after that day's start. The caller's window, when it passes
+ * one (hadoku_site#635), is the better number.
+ */
+const BUDGET_MIN = (() => {
+	const i = process.argv.indexOf('--budget-min');
+	const n = i === -1 ? 60 : Number(process.argv[i + 1]);
+	return Number.isFinite(n) && n > 0 ? n : 60;
+})();
+const DEADLINE_MS = Date.now() + BUDGET_MIN * 60_000;
 
 /**
  * How long `--write` waits for a node to go quiet before an idle-only
@@ -321,6 +345,9 @@ const IDLE_TIMING = {
 // and install that answered, and the document is the only thing on stdout.
 const emitter = createEmitter({ argv: process.argv });
 const log = (m) => emitter.log(m);
+// THE RUN'S ONE STOP (lib/bootcamp-stop.mjs): every pass registers here what a
+// termination signal must undo, and the run exits before recording anything.
+const stop = createRunStop({ log });
 
 /**
  * ELIGIBILITY is the fast loop's to write, never bootcamp's. See the header.
@@ -517,6 +544,8 @@ const ctx = {
 	DUE_DAYS,
 	IDLE_TIMING,
 	PROVE_JOB_SCRIPT,
+	deadlineMs: DEADLINE_MS,
+	stop,
 	log,
 	UNPROBED,
 	manifest,

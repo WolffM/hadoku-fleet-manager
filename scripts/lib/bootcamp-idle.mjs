@@ -5,7 +5,6 @@
  * (never imported — it is one of the two places bootcamp calls `runOn`, kept
  * in the CLI file for `expected-down-guard.test.mjs`'s scan).
  */
-import process from 'node:process';
 import { underIdleHold } from './proof-drain.mjs';
 import { busyCount, waitUntilDrained } from './drain-wait.mjs';
 import { createLiveDeps } from './refresh-cycle-live.mjs';
@@ -62,12 +61,12 @@ export async function runIdlePass2(ctx) {
 	};
 	// A process killed mid-wait must not leave the node out of service. The drain
 	// is dated and `fleet drain --status` would show it, but nothing would lift it.
-	for (const sig of ['SIGINT', 'SIGTERM']) {
-		process.once(sig, () => {
-			for (const h of holds) if (h.held) live.undrain(h.held);
-			process.exit(sig === 'SIGINT' ? 130 : 143);
-		});
-	}
+	// The run's one stop (lib/bootcamp-stop.mjs, #198) lifts them, and only while
+	// this pass holds any: a handler of its own here outlived the pass and exited
+	// past the prove pass's drain.
+	const offStop = ctx.stop.onStop(() => {
+		for (const h of holds) if (h.held) live.undrain(h.held);
+	});
 	const pending = [];
 	for (const [name] of nodes) {
 		const got = probed[name];
@@ -128,7 +127,11 @@ export async function runIdlePass2(ctx) {
 	const worker = async () => {
 		while (next < pending.length) await holdOne(pending[next++]);
 	};
-	await Promise.all(
-		Array.from({ length: Math.min(IDLE_HOLD_CONCURRENCY, pending.length) }, worker)
-	);
+	try {
+		await Promise.all(
+			Array.from({ length: Math.min(IDLE_HOLD_CONCURRENCY, pending.length) }, worker)
+		);
+	} finally {
+		offStop();
+	}
 }

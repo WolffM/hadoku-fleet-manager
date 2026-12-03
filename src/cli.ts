@@ -382,11 +382,24 @@ child.on('error', (err) => {
 	console.error(`fleet: could not run ${cmd.script}: ${err.message}`);
 	finish('spawn-error', 1);
 });
+// A SIGNAL TO THIS WRAPPER IS A SIGNAL TO THE COMMAND (fleet-manager#198). A
+// caller's timeout kills only the pid it spawned, which is this wrapper. With
+// no handler here the wrapper died and its script ran on, orphaned and
+// unjudged: mgmt-api's 2 h kill of `fleet bootcamp --prove` (2026-12-03
+// 14:15:09Z) was followed by one more drained canary and a `$capabilities`
+// write at 14:27:33Z. So each signal is passed down and the wrapper waits:
+// the child's own exit, by that signal or by its handler's code, is still
+// what this process reports (below).
+const FORWARDED = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
+for (const sig of FORWARDED) process.on(sig, () => child.kill(sig));
 // Propagate the child's fate exactly. A gate that exits 1 ON FINDINGS must keep
 // exiting 1 through this wrapper, and a signal death must not read as success.
 child.on('exit', (code, signal) => {
 	if (signal) {
 		record({ outcome: 'ran', exit: null, signal });
+		// The forwarding handlers go first, or re-raising the signal would only
+		// forward it again and this wrapper would exit 0.
+		for (const sig of FORWARDED) process.removeAllListeners(sig);
 		process.kill(process.pid, signal);
 	} else finish('ran', code ?? 1);
 });

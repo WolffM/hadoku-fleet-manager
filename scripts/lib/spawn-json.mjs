@@ -242,11 +242,15 @@ function indent(text) {
  *
  * @param {string} command
  * @param {readonly string[]} args
- * @param {{env?: NodeJS.ProcessEnv, timeoutMs?: number, stderrTailBytes?: number}} [options]
+ * `onChild` is handed the spawned child, for a caller that must be able to
+ * signal it on its own way out (bootcamp's run stop, #198).
+ *
+ * @param {{env?: NodeJS.ProcessEnv, timeoutMs?: number, stderrTailBytes?: number,
+ *   onChild?: (child: import('node:child_process').ChildProcess) => void}} [options]
  * @returns {Promise<{doc: unknown, code: number|null, signal: string|null, why: string}>}
  */
 export function spawnJsonToFile(command, args, options = {}) {
-	const { env = process.env, timeoutMs, stderrTailBytes = 2000 } = options;
+	const { env = process.env, timeoutMs, stderrTailBytes = 2000, onChild } = options;
 	const dir = mkdtempSync(join(tmpdir(), 'fleet-spawn-json-'));
 	const outPath = join(dir, 'stdout.json');
 	const fd = openSync(outPath, 'w');
@@ -287,5 +291,6 @@ export function spawnJsonToFile(command, args, options = {}) {
 		});
 		child.on('error', (err) => finish(null, null, err.message));
 		child.on('close', (code, signal) => finish(code, signal, null));
+		onChild?.(child);
 	});
 }

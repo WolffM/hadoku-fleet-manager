@@ -6,14 +6,31 @@
  */
 import process from 'node:process';
 import { canaryPlan, OWN_DRAIN_REASON_PREFIX } from './proof-drain.mjs';
-import { busyCount, waitUntilDrained } from './drain-wait.mjs';
+import { DRAIN_TIMEOUT_MS, busyCount, waitUntilDrained } from './drain-wait.mjs';
 import { createLiveDeps } from './refresh-cycle-live.mjs';
 import { spawnJsonToFile } from './spawn-json.mjs';
 import { capability } from '../../dist/lib/capability-registry.js';
-import { workloadGatedCapabilities } from '../../dist/lib/workload-gate.js';
+import {
+	WORKLOAD_PROOF_DUE_DAYS,
+	workloadGatedCapabilities,
+} from '../../dist/lib/workload-gate.js';
 import { readProof } from '../../dist/lib/measured-proof.js';
 import { stateDir } from '../../dist/lib/fleet-paths.js';
 import { qualifiesForCanary } from './toolchain-floor.mjs';
+
+/** The ceiling on one `fleet prove-job` canary, its own timeout. */
+export const CANARY_TIMEOUT_MS = 45 * 60_000;
+
+/**
+ * The least run budget a canary is STARTED with (#198). The 2026-12-03 avx2
+ * and jdk21 canaries took 3-32 min each from drain to undrain; one started
+ * with less than this would most likely be cut short by the deadline, which
+ * records a finding and proves nothing.
+ */
+export const CANARY_MIN_MS = 20 * 60_000;
+
+/** Of a canary's remaining budget, what the drain wait leaves for the proof itself. */
+const PROOF_MIN_MS = 10 * 60_000;
 
 /**
  * `fleet bootcamp --prove`'s one node/capability attempt: drain, wait for
@@ -63,11 +80,16 @@ async function runCanary(ctx, name, id) {
 			reason: `drain refused: ${drained.reason}`,
 		};
 	}
+	// A run stopped by a signal lifts this drain on its way out (#198).
+	const offStop = ctx.stop.onStop(() => live.undrain(name));
 	try {
+		// Both waits end by the run's deadline: the drain wait leaves the proof
+		// PROOF_MIN_MS, and the proof gets what is left, never past it.
 		const wait = await waitUntilDrained({
 			node: name,
 			busy: busyCount,
 			clock: { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
+			timeoutMs: Math.min(DRAIN_TIMEOUT_MS, ctx.deadlineMs - Date.now() - PROOF_MIN_MS),
 		});
 		if (!wait.drained) {
 			return {
@@ -88,7 +110,10 @@ async function runCanary(ctx, name, id) {
 		const run = await spawnJsonToFile(
 			process.execPath,
 			[ctx.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'],
-			{ timeoutMs: 45 * 60_000 }
+			{
+				timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadlineMs - Date.now())),
+				onChild: (child) => ctx.stop.track(child),
+			}
 		);
 		const doc = run.doc;
 		if (doc === null) {
@@ -119,6 +144,7 @@ async function runCanary(ctx, name, id) {
 			why: doc.proofRecord?.why ?? doc.findings?.map((f) => f.message).join('; ') ?? null,
 		};
 	} finally {
+		offStop();
 		try {
 			live.undrain(name);
 		} catch {
@@ -139,6 +165,7 @@ export async function proveWorkloads(ctx) {
 	if (!ctx.PROVE) return [];
 	const { nodes, report, DUE_DAYS } = ctx;
 	const outcomes = [];
+	const due = [];
 	for (const [name, m] of nodes) {
 		const r = report[name];
 		if (!r) continue; // this run could not reach it at all
@@ -173,8 +200,8 @@ export async function proveWorkloads(ctx) {
 			// retried at once: claw-9's canary was skipped by the workflow on
 			// 2026-11-07, recorded `error`, and must not then wait 25 days.
 			const existing = readProof(name, id, { dir: stateDir() });
+			const ageDays = existing ? (Date.now() - Date.parse(existing.at)) / 86_400_000 : NaN;
 			if (existing && (existing.verdict === 'pass' || existing.verdict === 'fail')) {
-				const ageDays = (Date.now() - Date.parse(existing.at)) / 86_400_000;
 				if (Number.isFinite(ageDays) && ageDays <= DUE_DAYS) {
 					outcomes.push({
 						node: name,
@@ -185,8 +212,33 @@ export async function proveWorkloads(ctx) {
 					continue;
 				}
 			}
-			outcomes.push(await runCanary(ctx, name, id));
+			due.push({ name, id, passAgeDays: existing?.verdict === 'pass' ? ageDays : null });
 		}
+	}
+	// MOST URGENT FIRST, AND NONE PAST THE RUN'S BUDGET (#198). A new
+	// workload-gated label (avx2, 2026-12-02) made its proof due on every node
+	// at once: seven serial canaries ran past the window and the caller's kill.
+	// So a pass nearest its expiry goes first, then everything else in fleet
+	// order, and a canary starts only with CANARY_MIN_MS of budget left. The
+	// rest are postponed to the next run, which starts them first if they are
+	// then the most urgent. A postponed proof is a finding only when its pass
+	// lapses before the next nightly run could renew it.
+	due.sort((a, b) => (b.passAgeDays ?? -1) - (a.passAgeDays ?? -1));
+	for (const { name, id, passAgeDays } of due) {
+		const leftMs = ctx.deadlineMs - Date.now();
+		if (leftMs < CANARY_MIN_MS) {
+			outcomes.push({
+				node: name,
+				capability: id,
+				status: 'postponed',
+				reason:
+					`run budget: ${Math.max(0, Math.round(leftMs / 60_000))} min left, a canary ` +
+					`starts with ${CANARY_MIN_MS / 60_000}; proved on a later run`,
+				lapsing: passAgeDays !== null && passAgeDays >= WORKLOAD_PROOF_DUE_DAYS - 1,
+			});
+			continue;
+		}
+		outcomes.push(await runCanary(ctx, name, id));
 	}
 	return outcomes;
 }
@@ -215,6 +267,14 @@ export function printProveResults(ctx, proveResults) {
 			);
 			log(
 				`   DEFERRED: ${p.capability}@${p.node} — ${p.reason}; the proof is due and was not re-run`
+			);
+		} else if (p.status === 'postponed') {
+			// Not run for want of budget. Said, and a finding only once the pass it
+			// would renew lapses before another run could renew it.
+			if (p.lapsing)
+				ctx.finding(p.node, 'canary-postponed', `${p.capability}: ${p.reason}; its pass lapses`);
+			log(
+				`   POSTPONED: ${p.capability}@${p.node} — ${p.reason}${p.lapsing ? '; its pass lapses' : ''}`
 			);
 		} else if (p.status === 'inconclusive') {
 			// Nothing recorded, and nothing proven: a finding, never a quiet pass.

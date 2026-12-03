@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
 import process from 'node:process';
 
 import { writeProof } from '../dist/lib/measured-proof.js';
@@ -42,7 +43,7 @@ import {
 // `toolchain-floor.mjs`). A low-RAM fixture node never triggers that install
 // attempt; the JDK itself applies to every claw and the shim answers its
 // detect as present, so the probe is the only thing these two tests are about.
-function proveFixture({ cores = 8, excludeRepos } = {}) {
+function proveFixture({ cores = 8, excludeRepos, extraClaw = false, busy = null } = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'fleet-bootcamp-prove-'));
 	const manifestDir = join(root, 'manifests');
 	const stateDir = join(root, 'state');
@@ -64,6 +65,19 @@ function proveFixture({ cores = 8, excludeRepos } = {}) {
 						ramGb: 8, // below JDK21_MIN_INSTALLED_MB (12 GiB) — no install attempt
 						...(excludeRepos ? { excludeRepos } : {}),
 					},
+					// A second claw, so the real drain-node capacity guard lets CLAW go.
+					...(extraClaw
+						? {
+								'fixture-claw-2.invalid': {
+									role: 'claw',
+									labels: [],
+									maxConcurrent: 2,
+									minFreeMb: 1024,
+									cores: 4,
+									ramGb: 8,
+								},
+							}
+						: {}),
 				},
 			},
 			null,
@@ -76,11 +90,23 @@ function proveFixture({ cores = 8, excludeRepos } = {}) {
 		sshShim,
 		[
 			'#!/bin/sh',
+			// `busy`: the job count drain-node (an argument) and the drain wait
+			// (a script) read, as the idle fixture answers them.
+			...(busy === null ? [] : [`case "$*" in *pgrep*) echo ${busy}; exit 0 ;; esac`]),
 			'script="$(cat)"',
 			'case "$script" in',
 			JDK_PRESENT_CASE,
 			DOCKER_PRESENT_CASE,
 			BACKSTOP_TOOLS_PRESENT_CASE,
+			// The probe script itself mentions `[R]unner`, so it is matched first.
+			...(busy === null
+				? []
+				: [
+						'  *"capability-probe — EXECUTE"*)',
+						`    echo PROBE >>${JSON.stringify(calls)}`,
+						"    printf 'CAP jdk21 ok 21.0.1\\nPROBE-END\\n' ;;",
+						`  *"[R]unner"*) echo ${busy}; exit 0 ;;`,
+					]),
 			'  *)',
 			`    echo PROBE >>${JSON.stringify(calls)}`,
 			"    printf 'CAP jdk21 ok 21.0.1\\nPROBE-END\\n' ;;",
@@ -317,12 +343,109 @@ test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () 
 	);
 	assert.match(
 		canary,
-		/spawnJsonToFile\(\s*process\.execPath,\s*\[ctx\.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'\],\s*\{ timeoutMs: 45 \* 60_000 \}\s*\)/,
-		'the same argv and 45-minute ceiling the old execFileSync call used'
+		/spawnJsonToFile\(\s*process\.execPath,\s*\[ctx\.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'\],\s*\{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadlineMs - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),\s*\}\s*\)/,
+		'the same argv, the 45-minute ceiling cut to the run deadline (#198), and the child tracked by the run stop'
 	);
+	assert.match(src, /export const CANARY_TIMEOUT_MS = 45 \* 60_000;/);
 	assert.match(
 		canary,
 		/doc === null/,
 		'parseable stdout — not the exit code — decides the outcome'
 	);
+});
+
+// ── the run budget (#198) ───────────────────────────────────────────────────
+//
+// 2026-12-03: a new workload-gated label made its proof due on every node at
+// once, and seven serial canaries ran past the window and the caller's kill.
+// A canary starts only with CANARY_MIN_MS of `--budget-min` left; the rest
+// are postponed, and that is a finding only when a pass lapses meanwhile.
+const proofAt = (verdict, days) => ({
+	node: CLAW,
+	capability: 'jdk21',
+	runId: 1,
+	runner: null,
+	conclusion: verdict === 'pass' ? 'success' : null,
+	durationSec: null,
+	evidenceMatched: verdict === 'pass',
+	budgetSec: null,
+	verdict,
+	why: 'fixture',
+	at: new Date(Date.now() - days * 86_400_000).toISOString(),
+});
+
+test('--budget-min: a due canary with too little budget left is postponed, never drained, not a finding', async () => {
+	const f = proveFixture({ cores: 8 });
+	try {
+		await writeProof(proofAt('error', 1), { dir: f.stateDir });
+		const r = run(
+			['--machine', CLAW, '--no-push', '--prove', '--budget-min', '1', '--json'],
+			f.env
+		);
+		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
+		const [p] = JSON.parse(r.out).prove;
+		assert.equal(p.status, 'postponed');
+		assert.match(
+			p.reason,
+			/^run budget: \d+ min left, a canary starts with 20; proved on a later run$/
+		);
+		assert.equal(p.lapsing, false);
+		assert.deepEqual(f.calls(), ['PROBE'], 'no drain, no canary');
+		assert.ok(
+			!existsSync(join(f.stateDir, 'fleet-drain.json')) ||
+				!readFileSync(join(f.stateDir, 'fleet-drain.json'), 'utf8').includes(CLAW)
+		);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
+
+test('--budget-min: postponing a pass that lapses before the next run IS a finding', async () => {
+	const f = proveFixture({ cores: 8 });
+	try {
+		await writeProof(proofAt('pass', 29.5), { dir: f.stateDir });
+		const r = run(
+			['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--budget-min', '1', '--json'],
+			f.env
+		);
+		assert.equal(r.code, 1, `${r.out}\n${r.err}`);
+		const doc = JSON.parse(r.out);
+		assert.equal(doc.prove[0].status, 'postponed');
+		assert.equal(doc.prove[0].lapsing, true);
+		assert.ok(doc.findings.some((x) => x.kind === 'canary-postponed' && x.node === CLAW));
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});
+
+test('killed mid-canary, bootcamp lifts the canary drain and exits 143 (#198)', async () => {
+	// The 2026-12-03 shape: the caller's kill arrived while a canary held its
+	// node drained. The drain lands, then the run is signalled while it waits.
+	// Busy, so the canary drains and then waits for quiet it never gets.
+	const f = proveFixture({ cores: 8, extraClaw: true, busy: 1 });
+	const drainFile = join(f.stateDir, 'fleet-drain.json');
+	const drained = () =>
+		existsSync(drainFile) && JSON.parse(readFileSync(drainFile, 'utf8')).nodes?.[CLAW];
+	let child;
+	try {
+		await writeProof(proofAt('error', 1), { dir: f.stateDir });
+		child = spawn(
+			process.execPath,
+			[join(SCRIPTS, 'bootcamp.mjs'), '--machine', CLAW, '--no-push', '--prove', '--json'],
+			{ env: f.env, stdio: 'ignore' }
+		);
+		const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+		const deadline = Date.now() + 60_000;
+		while (!drained()) {
+			assert.ok(Date.now() < deadline, 'bootcamp never drained the canary node');
+			await new Promise((r) => setTimeout(r, 25));
+		}
+		assert.match(drained().reason, /jdk21 workload canary/);
+		child.kill('SIGTERM');
+		assert.equal(await exited, 143);
+		assert.ok(!drained(), 'a killed bootcamp left the canary node drained');
+	} finally {
+		child?.kill('SIGKILL');
+		rmSync(f.root, { recursive: true, force: true });
+	}
 });

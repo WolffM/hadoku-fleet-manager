@@ -17,6 +17,7 @@ export const commandsGates: Record<string, Command> = {
 			'--machine=',
 			'--due=',
 			'--idle-wait=',
+			'--budget-min=',
 		],
 		summary:
 			'a node EARNS its labels — INSTALLS missing tools and seeds artifacts, then probes (--check-only: install nothing)',
