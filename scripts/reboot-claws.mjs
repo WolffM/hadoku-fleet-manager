@@ -36,7 +36,7 @@ import { parseStrict } from './lib/argv.mjs';
 import { createEmitter } from './lib/emit.mjs';
 import { deferralFor, readDrainDoc, readDrains } from './lib/expected-down.mjs';
 import { loadManifest, machineArg, runOnSync } from './lib/fleet-exec.mjs';
-import { stateDir } from '../dist/lib/fleet-paths.js';
+import { deploySiteRoot, stateDir } from '../dist/lib/fleet-paths.js';
 import { HOSTING_NOTICE_MS } from '../dist/runners/drain.js';
 import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
 import {
@@ -57,6 +57,13 @@ import {
 	waitUntilDrained,
 } from './lib/drain-wait.mjs';
 import { liveQueuePressure } from './lib/refresh-cycle-live.mjs';
+import {
+	fencedServices,
+	handOffLeases,
+	leaseRoleScript,
+	liveSwitchover,
+	parseLeaseRoles,
+} from './lib/reboot-lease-handoff.mjs';
 
 const argv = process.argv.slice(2);
 
@@ -133,6 +140,34 @@ const deps = {
 	undrain: (node) => drainCli([node, '--undo']),
 	waitDrained: (node) => waitUntilDrained({ node, busy: busyCount, clock }),
 	queuePressure: () => liveQueuePressure(),
+	// Every fenced lease the node holds moves to its standby first (#204). The
+	// services come from the DEPLOYED deploy-config, the file the site's lease
+	// follower reads; an unreadable one defers the reboot.
+	handOffLeases: (node) => {
+		let config;
+		try {
+			config = JSON.parse(
+				readFileSync(join(deploySiteRoot(), 'services', 'mgmt-api', 'deploy-config.json'), 'utf8')
+			);
+		} catch (err) {
+			return { ok: false, reason: `deploy-config.json unreadable (${err.message})` };
+		}
+		return handOffLeases(node, {
+			services: fencedServices(config),
+			readRoles: (n, services) => {
+				const res = runOnSync(n, leaseRoleScript(services), {
+					as: 'admin',
+					timeoutMs: 60_000,
+					connectTimeout: 10,
+				});
+				return res.ok
+					? parseLeaseRoles(res.stdout, services)
+					: { error: res.error || 'ssh failed' };
+			},
+			switchover: liveSwitchover(),
+			log,
+		});
+	},
 	// Detached on the node, so the ssh returns before the box goes down.
 	// THE SENDER IS IN THE NODE'S JOURNAL. `--message` is logged with systemd's
 	// own shutdown line, so a reboot read off `journalctl -b -1` names who sent

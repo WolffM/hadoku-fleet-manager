@@ -864,3 +864,45 @@ test('a session past the 24 h cap does not hold the reboot, and the record says 
 		lines.join('\n')
 	);
 });
+
+// fleet-manager#204: 10 of 23 lease-follower failover pages (11-09..11-24) were
+// this cycle rebooting the claw that held a fenced service's lease.
+test('a lease holder hands its lease off after the drain, then reboots', async () => {
+	const w = world({ nodes: { 'claw-1': box(), 'claw-4': box({ newest: NEW }), 'claw-8': box() } });
+	w.deps.handOffLeases = (node) => {
+		w.calls.push(`handoff ${node}`);
+		return { ok: true, moved: [{ service: 'pygmalion', to: 'claw-6', mode: 'stop' }] };
+	};
+	const r = await runRebootCycle({ machines: MACHINES, deps: w.deps });
+	assert.equal(r.ok, true, JSON.stringify(r.findings));
+	assert.deepEqual(
+		w.calls.filter((c) => !c.startsWith('probe') && !c.startsWith('sleep')),
+		[
+			'drain claw-4',
+			'wait claw-4',
+			'handoff claw-4',
+			'reboot claw-4',
+			'reprove claw-4',
+			'undrain claw-4',
+		]
+	);
+	assert.deepEqual(r.nodes.find((n) => n.node === 'claw-4').leasesMoved, [
+		{ service: 'pygmalion', to: 'claw-6', mode: 'stop' },
+	]);
+});
+
+test('a lease that cannot be handed off defers the reboot and puts the node back', async () => {
+	const w = world({ nodes: { 'claw-1': box(), 'claw-4': box({ newest: NEW }), 'claw-8': box() } });
+	w.deps.handOffLeases = () => ({ ok: false, reason: "pygmalion's switchover failed: HTTP 409" });
+	const r = await runRebootCycle({ machines: MACHINES, deps: w.deps });
+	assert.equal(w.calls.includes('reboot claw-4'), false, 'nothing was rebooted');
+	assert.ok(w.calls.includes('undrain claw-4'));
+	assert.deepEqual(r.rebooted, []);
+	assert.equal(r.nodes.find((n) => n.node === 'claw-4').status, 'deferred');
+	assert.deepEqual(
+		r.findings.map((f) => [f.node, f.kind]),
+		[['claw-4', 'lease-handoff']]
+	);
+	assert.equal(w.state().inFlight, null);
+	assert.deepEqual(w.doc.nodes, {});
+});

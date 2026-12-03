@@ -1240,6 +1240,13 @@
     "part": "core"
   },
   {
+    "glob": "scripts/lib/reboot-lease-handoff.mjs",
+    "layer": "domain",
+    "domain": "lifecycle",
+    "part": "core",
+    "why": "The reboot cycle's step that moves a claw's fenced leases to their standbys before it reboots (fleet-manager#204): the cycle's own orchestration, split out of reboot-cycle.mjs to keep it under the size ceiling. It imports nothing; reboot-claws.mjs wires it."
+  },
+  {
     "glob": "scripts/lib/refresh-cycle.mjs",
     "layer": "domain",
     "domain": "lifecycle",

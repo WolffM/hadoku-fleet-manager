@@ -579,6 +579,29 @@ export async function runRebootCycle({
 		return done();
 	}
 
+	// A FENCED LEASE MOVES FIRST (fleet-manager#204). Last, so the copy here is
+	// a standby for the shortest time; a move that fails puts the node back.
+	if (deps.handOffLeases) {
+		const h = await attempt(() => deps.handOffLeases(pick.name));
+		const handed = h.ok ? h.value : { ok: false, reason: h.reason };
+		if (!handed.ok) {
+			rec.status = 'deferred';
+			rec.why = `a lease could not be handed off: ${handed.reason}; nothing was rebooted`;
+			log(`── ${pick.name}  [deferred] ${rec.why}`);
+			finding(pick.name, 'lease-handoff', rec.why);
+			await putBack(pick.name, rec, deps, finding, log);
+			state.inFlight = null;
+			save();
+			return done();
+		}
+		if (handed.moved.length) {
+			rec.leasesMoved = handed.moved;
+			log(
+				`   handed off: ${handed.moved.map((m) => `${m.service} → ${m.to ?? '?'} (${m.mode ?? '?'})`).join(', ')}`
+			);
+		}
+	}
+
 	const rebootAt = deps.now();
 	state.inFlight = { ...state.inFlight, phase: 'rebooting', before, rebootAt };
 	save();
