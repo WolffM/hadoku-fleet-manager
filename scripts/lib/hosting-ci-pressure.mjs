@@ -27,11 +27,21 @@ const CHUNK = 64 * 1024;
 
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-/** Every line of `path`, newest first, read from the end in chunks. Stops when `visit` returns false. */
+/**
+ * Every line of `path`, newest first, read from the end in chunks. Stops when `visit` returns false.
+ *
+ * Throws on anything but a regular file. A directory's size is the file
+ * system's to choose: 4096 on ext4, 40 on tmpfs, 0 on btrfs. At 0 the loop
+ * below never reads, so nothing throws, and a day file that is a directory
+ * read as "no rows" on hokon's btrfs instead of unreadable
+ * (fleet-manager#199).
+ */
 function eachLineBackwards(path, visit) {
 	const fd = openSync(path, 'r');
 	try {
-		let pos = fstatSync(fd).size;
+		const st = fstatSync(fd);
+		if (!st.isFile()) throw new Error('not a regular file');
+		let pos = st.size;
 		let carry = '';
 		const buf = Buffer.alloc(CHUNK);
 		while (pos > 0) {
