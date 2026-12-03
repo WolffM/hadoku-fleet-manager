@@ -303,7 +303,10 @@ export const CLOCK_SKEW_TOLERANCE_SEC = 60;
  * unread `wedged` (undefined or null) stays `stranded`. A run carrying
  * `drainHeld` (queue-drain-hold.mjs, #186) goes to `drainHeld` at any age short
  * of a zombie: out of the percentile and never `stranded`, because every node
- * that could take it is under a drain that ends by itself.
+ * that could take it is under a drain that ends by itself. A run past the
+ * ceiling carrying `unplaceable` (queue-unplaceable.mjs, #197) goes to
+ * `unplaceable` in place of `stranded`: the dispatcher refused it on every
+ * node while placing other work. Still a finding, worded as what it is.
  *
  * TWO READS OF THE RUN'S JOBS CORRECT WHAT THE RUN LISTING SAYS, both measured
  * on 2026-10-11 against cardtable's Forge runs, and both only in the direction
@@ -353,6 +356,8 @@ export function summariseQueue(
 	const busyPool = [];
 	/** Every node that could take them is under a dated drain — queue-drain-hold.mjs. */
 	const drainHeld = [];
+	/** Refused on every node while the dispatcher placed others — queue-unplaceable.mjs. */
+	const unplaceable = [];
 	for (const r of runs) {
 		const queued = Number.isFinite(Date.parse(r.queuedSince)) ? r.queuedSince : r.createdAt;
 		// A run a dated drain held waits from the hold's end (#188, `carryHolds`).
@@ -392,6 +397,13 @@ export function summariseQueue(
 			else if (held) drainHeld.push(held);
 			else if (r.saturated === true && Array.isArray(r.wedged) && r.wedged.length === 0)
 				busyPool.push(entry);
+			else if (r.unplaceable)
+				unplaceable.push({
+					...entry,
+					id: r.id,
+					decidedAt: r.unplaceable.at,
+					refusals: r.unplaceable.refusals,
+				});
 			else
 				stranded.push(
 					r.saturated === true && Array.isArray(r.wedged) ? { ...entry, wedged: r.wedged } : entry
@@ -412,6 +424,7 @@ export function summariseQueue(
 	started.sort((a, b) => b.ageSec - a.ageSec);
 	busyPool.sort((a, b) => b.ageSec - a.ageSec);
 	drainHeld.sort((a, b) => b.ageSec - a.ageSec);
+	unplaceable.sort((a, b) => b.ageSec - a.ageSec);
 	const ages = waiting.map((w) => w.ageSec).sort((a, b) => a - b);
 	const pct = (q) =>
 		ages.length ? ages[Math.min(ages.length - 1, Math.floor(ages.length * q))] : 0;
@@ -426,6 +439,7 @@ export function summariseQueue(
 		started,
 		busyPool,
 		drainHeld,
+		unplaceable,
 		queued: waiting.length,
 		p50: pct(0.5),
 		p95: pct(0.95),
@@ -551,6 +565,22 @@ export function queueFindings(summary, unreadable = [], failSeconds = FAIL_SECON
 					.map(
 						(s) => `${s.repo} ${s.ageSec}s` + (s.wedged?.length ? ` (${s.wedged.join('; ')})` : '')
 					)
+					.join(', ')
+		);
+	}
+	// UNPLACEABLE IS A FINDING TOO, but not an outage (#197): the dispatcher
+	// looked, every node refused this run, and it placed other work meanwhile.
+	// Saying "the fleet stopped serving" sent the operator to the wrong place
+	// for 77 sweeps on 2026-12-03, and would have masked an outage beside it.
+	const unplaceable = summary.unplaceable ?? [];
+	if (unplaceable.length) {
+		findings.push(
+			`${unplaceable.length} run(s) queued past the stuck ceiling that no node will take, while ` +
+				`the dispatcher places other work — a placement rule or a missing label, not an ` +
+				`outage (\`fleet decisions --run <id>\`): ` +
+				unplaceable
+					.slice(0, 5)
+					.map((u) => `${u.repo} run ${u.id} ${u.ageSec}s (${u.refusals})`)
 					.join(', ')
 		);
 	}

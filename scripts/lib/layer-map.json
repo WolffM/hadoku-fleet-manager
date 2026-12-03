@@ -2750,6 +2750,18 @@
     "why": "#186: which queued runs a dated drain holds, for check-queue-health (observation). Reads the drain record through expected-down.mjs (observation) and the node offer and label match from config (capability-offer.ts, capability-labels.ts), never through the dispatcher it judges."
   },
   {
+    "glob": "scripts/lib/queue-unplaceable.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "#197: which past-ceiling runs the dispatcher refused on every node while placing others, for check-queue-health (observation). Reads the decision log through decision-log-storage.ts (state), never through the dispatcher it judges."
+  },
+  {
+    "glob": "scripts/lib/queue-run-reads.mjs",
+    "layer": "access",
+    "why": "#197 split of check-queue-health.mjs (800-line ceiling), a pure move: its two unretried `gh api .../actions/runs` listings. Another system's data, like gh-runners.mjs."
+  },
+  {
     "glob": "scripts/lib/runner-env-drift.mjs",
     "layer": "domain",
     "domain": "observation",

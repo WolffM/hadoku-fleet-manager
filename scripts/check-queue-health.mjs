@@ -85,6 +85,8 @@ import { readJobQueued } from '../dist/runners/job-queued-log.js';
 import { loadManifest } from './lib/fleet-exec.mjs';
 import { carryHolds, drainHoldContext, describeDrainHold } from './lib/queue-drain-hold.mjs';
 import { createEmitter } from './lib/emit.mjs';
+import { readRunsOnce, readUnfilteredOnce } from './lib/queue-run-reads.mjs';
+import { describeUnplaceable, markUnplaceable } from './lib/queue-unplaceable.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
 // One stdout discipline, shared — see lib/emit.mjs. `emit` is the ONLY write
@@ -145,53 +147,13 @@ function guardedRead(repo, label, readOnce) {
 	return read;
 }
 
-/** One read, unretried. The retry and the diagnosis live in lib/queue-health. */
-function readRunsOnce(repo, status) {
-	const out = execFileSync(
-		'gh',
-		[
-			'api',
-			`repos/${repo}/actions/runs?status=${status}&per_page=100`,
-			'-q',
-			'.workflow_runs[] | "\\(.id) \\(.created_at) \\(.workflow_id) \\(.head_branch)"',
-		],
-		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_TIMEOUT_MS }
-	);
-	return out
-		.split('\n')
-		.map((s) => s.trim())
-		.filter(Boolean);
-}
-
-/** The repo's newest runs, UNFILTERED, unretried — `id status created_at`. */
-function readUnfilteredOnce(repo) {
-	const out = execFileSync(
-		'gh',
-		[
-			'api',
-			`repos/${repo}/actions/runs?per_page=30`,
-			'-q',
-			'.workflow_runs[] | "\\(.id) \\(.status) \\(.created_at)"',
-		],
-		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_TIMEOUT_MS }
-	);
-	return out
-		.split('\n')
-		.map((s) => s.trim())
-		.filter(Boolean)
-		.map((line) => {
-			const [id, status, createdAt] = line.split(' ');
-			return { repo, id, status, createdAt };
-		});
-}
-
 /**
  * One repo's runs in one status, `queued` or `pending`.
  *
  * `{ ok: false, reason }` = COULD NOT LOOK, which is never a pass.
  */
 function runsIn(repo, status) {
-	return guardedRead(repo, `${status} listing`, (r) => readRunsOnce(r, status));
+	return guardedRead(repo, `${status} listing`, (r) => readRunsOnce(r, status, READ_TIMEOUT_MS));
 }
 
 let roster = [];
@@ -475,6 +437,12 @@ for (const r of runs) {
 		);
 	}
 }
+// A past-ceiling run the dispatcher refused on every node while placing
+// others is unplaceable, not stranded (#197): the decision log says which.
+markUnplaceable(
+	runs.filter((r) => !r.started && !r.jobless && sweptAt - Date.parse(r.createdAt) > MAX_QUEUED_MS),
+	{ stateDir: stateDir(), log, nowMs: sweptAt }
+);
 // THE HOLDER OF A JOB-LEVEL GROUP (groupHeldJobs in lib/queue-health.mjs):
 // per workflow + branch, the names of jobs running, or queued with a delivery,
 // in its live runs. One runs listing plus one jobs read per live run, cached
@@ -563,7 +531,9 @@ for (const r of pendingRuns) {
 // not move the verdict either.
 const unfiltered = [];
 for (const repo of roster) {
-	const read = guardedRead(repo, 'unfiltered listing', () => readUnfilteredOnce(repo));
+	const read = guardedRead(repo, 'unfiltered listing', () =>
+		readUnfilteredOnce(repo, READ_TIMEOUT_MS)
+	);
 	if (read.ok) unfiltered.push(...read.created);
 	else
 		log(
@@ -594,8 +564,8 @@ const now = Date.now();
 // The verdict is lib/queue-health.mjs's, so the rule that decides an outage is
 // the one the tests beside it exercise — not a second copy living here.
 const q = summariseQueue(runs, { stuckMs: MAX_QUEUED_MS, nowMs: now });
-const { waiting, stuck, stranded, zombie, unscheduled, saturated, started, busyPool, drainHeld } =
-	q;
+const { waiting, stuck, stranded, zombie, unscheduled, saturated, started, busyPool } = q;
+const { drainHeld, unplaceable } = q;
 const { held, invisible } = summarisePending(pendingRuns, { nowMs: now });
 const unlisted = summariseUnlisted(
 	unfiltered,
@@ -612,6 +582,7 @@ const summary = {
 	// The split is additive beside it.
 	stuck: stuck.length,
 	stranded: stranded.length,
+	unplaceable: unplaceable.length,
 	zombie: zombie.length,
 	unscheduled: unscheduled.length,
 	saturated: saturated.length,
@@ -643,6 +614,7 @@ if (stranded.length) {
 		);
 	}
 }
+describeUnplaceable(unplaceable, log);
 if (busyPool.length) {
 	log(
 		`  busyPool=${busyPool.length} (past the stuck ceiling, but every claw they wait on is busy ` +
@@ -758,6 +730,8 @@ if (JSON_OUT) {
 			saturated: busyPool.includes(r),
 		})),
 		busyPoolRuns: busyPool,
+		// Additive (#197): refused on every node while the dispatcher placed others.
+		unplaceableRuns: unplaceable,
 		// Additive (#186): held by a dated drain on every node that could take them.
 		drainHeldRuns: drainHeld,
 		// Additive: runs GitHub never expanded into jobs. Reported, never a finding.
