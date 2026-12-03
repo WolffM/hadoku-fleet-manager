@@ -119,12 +119,14 @@
  *
  * `--json` exists so the cron can consume this without scraping the human
  * output, and it reports REGISTRY BLINDNESS as a first-class field. That is not
- * decoration: `latestVersion` swallows every npm failure into `null` and the
+ * decoration: `latestVersion` turns every npm failure into `null` and the
  * staleness rules then skip silently, so an unauthenticated run reports "no
  * drift" while two of the rules checked nothing at all. The job treats a
  * registry it could not reach as a failure, on the same principle
  * ci:fleet-toolchain applies to an unreachable node — "I could not look" must
- * never render as "nothing is wrong".
+ * never render as "nothing is wrong". Each miss carries npm's reason, grouped in
+ * `registry.reasons` and the human line (#201): a refused token, a resolver blip
+ * and an npm crash are different jobs.
  */
 
 import { namesWith } from './lib/fleet-roster.mjs';
@@ -132,7 +134,8 @@ import { siteRoot } from '../dist/lib/fleet-paths.js';
 import { createEmitter } from './lib/emit.mjs';
 import { git, openRepo, resetFileCache } from './lib/header-source.mjs';
 import { loadAllowlist } from './lib/header-allowlist.mjs';
-import { REGISTRY, registryMisses, findings, advisories } from './lib/header-rules.mjs';
+import { findings, advisories } from './lib/header-rules.mjs';
+import { REGISTRY, registryMisses, registryMissGroups } from './lib/header-registry.mjs';
 import { auditFleetRepos } from './lib/header-fleet-audit.mjs';
 import { auditRosterCompleteness } from './lib/header-roster-completeness.mjs';
 import { auditTemplates } from './lib/header-template-audit.mjs';
@@ -254,6 +257,9 @@ if (JSON_OUT) {
 			blind: NO_REGISTRY || registryMisses.size > 0,
 			skipped: NO_REGISTRY,
 			unreadable: [...registryMisses].sort(),
+			// Additive (#201): WHY, grouped by npm's code. `answered` true means the
+			// registry sent an HTTP status (401/403/404); false means nothing reached it.
+			reasons: registryMissGroups(),
 		},
 	});
 	process.exit(WARN_ONLY || !failed ? 0 : 1);
@@ -281,10 +287,21 @@ for (const k of staleExemptions) {
 	log(`✗ allowlist entry no longer matches anything: ${k} — remove it`);
 }
 if (registryBlind) {
+	const groups = registryMissGroups();
 	log(
-		`✗ registry blind: could not read ${[...registryMisses].sort().join(', ')} from ${REGISTRY}, ` +
-			'so stale-package checked nothing for them. Is NODE_AUTH_TOKEN set?'
+		`✗ registry blind: could not read ${registryMisses.size} package(s) from ${REGISTRY}, ` +
+			'so stale-package checked nothing for them:'
 	);
+	for (const g of groups) {
+		const how = g.answered ? 'the registry answered' : 'nothing reached the registry';
+		log(
+			`  ${g.code} (${how}${g.detail ? `: ${g.detail}` : ''}) × ${g.packages.length}: ` +
+				g.packages.join(', ')
+		);
+	}
+	if (groups.some((g) => g.code === 'E401' || g.code === 'E403')) {
+		log('  A 401/403 is the token: is NODE_AUTH_TOKEN set, with read:packages?');
+	}
 }
 log(
 	`\n${live.length} finding(s), ${advisories.length} advisory, ${staleExemptions.length} stale exemption(s) across ${FLEET.length} repos.`

@@ -2894,6 +2894,13 @@
     "section": "Split #13 (wave 5m lane D, pure move): check-header-fleet.mjs's per-repo rules, the allowlist loader and the uniform repo-reading layer it reads through. Same bucket as the CLI they were cut from \u2014 \"observation: check-*\" \u2014 since cut (iii) treats observation as one flat layer and core/run does not gate it there."
   },
   {
+    "glob": "scripts/lib/header-registry.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "fleet-manager#201: header-rules.mjs's registry reader (latestVersion and why each read failed), moved out to keep header-rules under the 800-line ceiling. Same bucket as header-rules.mjs."
+  },
+  {
     "glob": "scripts/lib/header-allowlist.mjs",
     "layer": "domain",
     "domain": "observation",

@@ -21,9 +21,9 @@ import {
 	headerWrapper,
 	checkFavicon,
 	checkTypesEntry,
-	latestVersion,
 	majorOf,
 } from './header-rules.mjs';
+import { latestVersion } from './header-registry.mjs';
 import { packageLocator } from './header-package.mjs';
 
 /**

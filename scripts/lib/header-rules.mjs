@@ -19,8 +19,6 @@ import { READ_ATTEMPTS } from './read-retry-policy.mjs';
 import { fleetOwner, hubRepo, qualifyRepo } from '../../dist/lib/fleet-config.js';
 import { tryShipped } from './fleet-source.mjs';
 
-export const REGISTRY = 'https://npm.pkg.github.com';
-
 /** The @wolffm peerDependencies of one manifest, as `{ name, r }`. */
 export function wolffmPeers(pkg) {
 	return Object.entries(pkg.peerDependencies || {})
@@ -292,33 +290,6 @@ export function checkReleaseAgeCooldown(repo, source, files) {
 export function majorOf(v) {
 	const m = /(\d+)/.exec(String(v ?? ''));
 	return m ? Number(m[1]) : null;
-}
-
-const latestCache = new Map();
-/**
- * Packages whose latest version could not be read. A `null` from here is
- * indistinguishable at the call site from "nothing to compare", and the
- * staleness rules skip on it — so an unauthenticated run (no NODE_AUTH_TOKEN
- * for npm.pkg.github.com) silently disables `stale-package` and `stale-peer`
- * and the audit still prints OK. Recording the misses is what lets `--json`
- * say so, and the cron fail on it.
- */
-export const registryMisses = new Set();
-export function latestVersion(pkg, { noRegistry } = {}) {
-	if (noRegistry) return null;
-	if (latestCache.has(pkg)) return latestCache.get(pkg);
-	let v = null;
-	try {
-		v = execFileSync('npm', ['view', pkg, 'version', '--registry', REGISTRY], {
-			encoding: 'utf8',
-			stdio: ['ignore', 'pipe', 'ignore'],
-		}).trim();
-	} catch {
-		v = null;
-	}
-	if (!v) registryMisses.add(pkg);
-	latestCache.set(pkg, v);
-	return v;
 }
 
 /**
