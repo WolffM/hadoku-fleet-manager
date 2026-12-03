@@ -1,49 +1,40 @@
 [Unit]
 Description=Self-hosted CI runners (user manager) — memory- and priority-isolated
-Documentation=file:///etc/systemd/system/ci-runner.slice
 Documentation=file:///home/hadoku/repos/hadoku_site/docs/planning/fleet-rearchitecture-2026-08-25.md
 Before=slices.target
 
-# The USER-manager twin of ci-runner.slice. Install to
-# ~/.config/systemd/user/ci-runner.slice (no root needed), then
-# `systemctl --user daemon-reload`.
+# hokon's CI slice, in the USER manager, where its runners are
+# (actions-runner-*.service). Install to ~/.config/systemd/user/ci-runner.slice
+# (no root needed), then `systemctl --user daemon-reload`.
 #
-# WHY BOTH EXIST
-#   hokon carries 26 runners: 2 in the system manager (github-runner.service,
-#   github-runner-tenhands.service) and 24 in the user manager
-#   (actions-runner-*.service). A slice in one manager cannot contain units of the
-#   other — user units live under user@1000.service — so containing all 26 takes a
-#   slice in each. Until 2026-08-28 only the system half existed and the 24 user
-#   units ran in app.slice with MemoryMax=infinity: CI containment covered 2 of 26
-#   runners while looking complete. Nothing reported it, because nothing asked the
-#   machine until `pnpm run check:slice` existed.
+# ONE SLICE, NOT TWO. Until 2026-12-02 a system-manager twin
+# (/etc/systemd/system/ci-runner.slice, with install-ci-runner-slice.sh and a
+# system ci.slice oomd drop-in) held the two runners that were PM2 apps
+# (github-runner, github-runner-tenhands). Both are gone; the twin had no
+# cgroup and held nothing, and its oomd rule watched a slice nothing ran in.
+# It was deleted. Before 2026-08-28 the reverse held: only the system half
+# existed, and the user runners ran in app.slice with MemoryMax=infinity.
 #
-# WHY THE WEIGHTS ARE REPEATED HERE
-#   CPUWeight/IOWeight are relative among SIBLINGS under the same parent. On the
-#   system twin the parent is the root slice, so the weights rank CI against
-#   pm2-hadoku.service — the production surface. Here the parent is
-#   user@1000.service — or so this note claimed until 2026-10-16. It is wrong:
-#   systemd's dash hierarchy makes ci-runner.slice a child of ci.slice, so the
-#   weights below rank this slice only against ci.slice's other children, and
-#   ci.slice sat at the default 100, level with session.slice. The weight that
-#   actually ranks CI against the desktop is ci.slice's, set by
-#   deploy/systemd/user-priority/ci.slice.d/priority.conf (CPUWeight=25). These
-#   are kept for symmetry with the system twin, which has the same shape.
+# THE WEIGHTS HERE rank this slice only against ci.slice's other children:
+# systemd's dash hierarchy makes ci-runner.slice a child of ci.slice. The
+# weight that ranks CI against the desktop is ci.slice's
+# (user-priority/ci.slice.d/priority.conf, CPUWeight=25).
 #
-# WHAT THIS IS NOT
-#   It is NOT a response to CI having taken the box down. The 2026-08-04 incident
-#   was ComfyUI — launched by the `conjure` PM2 app via backend/launch_comfyui.sh
-#   — reaching 50.2 GB RSS / 127 GB virtual and thrashing the host for ~11
-#   minutes. CI was a victim of the frozen host, not its cause; see
-#   tenhands/docs/incident-2026-08-04-ci-failures.md and the corrected note in the
-#   system twin. The slice exists because CI sat in the same unbounded cgroup and
-#   could have done the same thing, and a CI job is far likelier to allocate
-#   without limit than a steady-state service is.
+# WHAT THIS IS NOT. It is not a response to CI having taken the box down. The
+# 2026-08-04 incident was ComfyUI (launched by the `conjure` PM2 app) reaching
+# 50.2 GB RSS / 127 GB virtual and thrashing the host for ~11 minutes; CI was a
+# victim (tenhands/docs/incident-2026-08-04-ci-failures.md). The slice exists
+# because a CI job is far likelier to allocate without limit than a
+# steady-state service is.
 #
-# SIZING mirrors the system twin deliberately; see it for the derivation.
-#   MemoryHigh=12G   soft: throttle and reclaim, so a runaway slows before it dies
-#   MemoryMax=16G    hard: cgroup OOM kill, scoped to CI
-#   MemorySwapMax=2G bounds the swap storm that froze the box, not just the RAM
+# SIZING. Measured 2026-08-05: CI's share under normal concurrent load (two
+# runners, a `pnpm install && pnpm run build`, a full `tsc`) was about 6 GB.
+#   MemoryHigh=12G   ~2x that. Soft: throttle and reclaim, so a runaway slows before it dies
+#   MemoryMax=16G    ~2.7x. Hard: cgroup OOM kill, scoped to CI. The manifest's
+#                    slice.maxMb (16384) for hokon is this number
+#   MemorySwapMax=2G bounds the swap storm (24 GB on 2026-08-04) that froze the box
+# Raise them if a legitimate CI job is ever OOM-killed. Headroom:
+#   systemctl --user show ci-runner.slice -p MemoryPeak -p MemoryHigh -p MemoryMax
 #
 #   MemoryHigh throttles; it never kills. On 2026-11-21 07:57-09:07Z three units
 #   sat at this 12G for an hour (memory.events high=7.7M), reading 1.2-2 T of

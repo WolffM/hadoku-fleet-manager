@@ -260,8 +260,6 @@ export const NOT_RUN = Object.freeze({
 		'a cleaner (it deletes), so it cannot be run to read; its count is inline and runs as ci',
 	'scripts/ci-throttle-install.sh': 'an installer; asks per runner directory before restarting it',
 	'scripts/runners-slice-install.sh': 'an installer; asks per runner directory before moving it',
-	'deploy/systemd/install-ci-runner-slice.sh':
-		'an installer; asks per runner directory before moving it',
 	'src/runners/ephemeral-exec.ts': 'asks about one warm slot path, not the node',
 	'scripts/lib/toolchain-backstop.mjs': 'asks about each runner directory, not the node',
 	'scripts/stress-node.sh': 'run by hand ON the node, as whoever runs it',

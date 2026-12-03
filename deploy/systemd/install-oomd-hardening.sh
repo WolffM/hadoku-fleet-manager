@@ -35,13 +35,16 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 # src file -> destination drop-in path
 declare -A DROPINS=(
 	["oomd-root-slice.conf"]="/etc/systemd/system/-.slice.d/10-oomd-root-slice.conf"
-	["oomd-ci-slice.conf"]="/etc/systemd/system/ci.slice.d/10-oomd.conf"
 	["oomd-user-service.conf"]="/etc/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf"
 )
 # Hand-written before oomd-user-service.conf existed: a 55% pressure kill on
 # every user manager. It sorts beside the replacement and would re-arm it.
 RETIRED=(
 	/etc/systemd/system/user@.service.d/10-oomd-user-service.conf
+	# The SYSTEM ci.slice's pressure kill. hokon's runners are user units, so
+	# that slice had no cgroup and oomd watched nothing; CI's kill is the user
+	# ci.slice's (user-priority/ci.slice.d/oomd.conf). Retired 2026-12-02.
+	/etc/systemd/system/ci.slice.d/10-oomd.conf
 )
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -121,11 +124,12 @@ else
 	fail "$user_unit ManagedOOMMemoryPressure is '${user_pressure:-unset}', expected 'auto'"
 fi
 
-ci_pressure=$(systemctl show ci.slice -p ManagedOOMMemoryPressure --value 2>/dev/null)
+# CI runs in the USER manager's ci.slice (user-priority/), so that is the one asked.
+ci_pressure=$(systemctl --user -M "${SUDO_USER:-hadoku}@" show ci.slice -p ManagedOOMMemoryPressure --value 2>/dev/null)
 if [ "$ci_pressure" = "kill" ]; then
-	echo "  ci.slice ManagedOOMMemoryPressure=kill"
+	echo "  user ci.slice ManagedOOMMemoryPressure=kill"
 else
-	fail "ci.slice ManagedOOMMemoryPressure is '${ci_pressure:-unset}', expected 'kill'"
+	fail "user ci.slice ManagedOOMMemoryPressure is '${ci_pressure:-unset}', expected 'kill' (user-priority/install.sh)"
 fi
 
 echo
@@ -144,14 +148,15 @@ else
 	fail "oomctl reports no swap monitoring at all"
 fi
 
-# The system ci.slice only has a cgroup on a node whose runners are system
-# units (oomd-ci-slice.conf); oomd cannot watch a cgroup that does not exist.
-if [ ! -d /sys/fs/cgroup/ci.slice ]; then
-	echo "  /ci.slice has no cgroup on this node (runners are user units); nothing to watch"
-elif printf '%s' "$oomd_view" | grep -qE '^\s+Path: /ci\.slice$'; then
-	echo "  oomd is monitoring memory pressure on /ci.slice"
+# The user ci.slice has a cgroup only while CI runs; oomd cannot watch one
+# that does not exist.
+ci_cg="/user.slice/user-${SUDO_UID:-1000}.slice/user@${SUDO_UID:-1000}.service/ci.slice"
+if [ ! -d "/sys/fs/cgroup$ci_cg" ]; then
+	echo "  $ci_cg has no cgroup (no CI running); nothing to watch"
+elif printf '%s' "$oomd_view" | grep -qF "Path: $ci_cg"; then
+	echo "  oomd is monitoring memory pressure on $ci_cg"
 else
-	fail "oomd is not monitoring /ci.slice for memory pressure"
+	fail "oomd is not monitoring $ci_cg for memory pressure"
 fi
 
 # Swap has to EXIST for a swap-based kill policy to mean anything.
