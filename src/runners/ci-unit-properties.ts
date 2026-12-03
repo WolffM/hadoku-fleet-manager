@@ -97,3 +97,36 @@ export function ciUnitProperties(o: { memoryMaxMb: number; sliceName?: string | 
 		'--property=LimitNICE=+0',
 	];
 }
+
+const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * A process contained EXACTLY as a CI job is ({@link ciUnitProperties}),
+ * with no GitHub job behind it: the load and the intruder in cardtable's
+ * tests A2/A5/A6/A10 (`fleet hosting --ci-shaped`), and the CI burst of the
+ * claw io.cost A/B (`scripts/io-cost-ab-tier1.mjs`). Shell for the CI user
+ * to run: it starts the unit and prints `CI-SHAPED <unit>`. `memoryMaxMb`
+ * is the node's own slice ceiling, as the minter's is. Runs in the
+ * background unless `wait`.
+ */
+export function ciShapedScript(
+	command: string,
+	{
+		memoryMaxMb,
+		wait = false,
+		unit = `ci-shaped-${Date.now()}`,
+	}: { memoryMaxMb: number; wait?: boolean; unit?: string }
+): string {
+	const argv = [
+		'systemd-run',
+		'--user',
+		`--unit=${unit}`,
+		'--collect',
+		...(wait ? ['--wait', '--pipe'] : []),
+		...ciUnitProperties({ memoryMaxMb }),
+		'/bin/sh',
+		'-c',
+		command,
+	];
+	return `set -eu\n${argv.map(shq).join(' ')}\necho ${shq(`CI-SHAPED ${unit}`)}\n`;
+}

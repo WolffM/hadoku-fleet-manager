@@ -2162,6 +2162,13 @@
     "part": "run"
   },
   {
+    "glob": "scripts/io-cost-ab-tier1.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "run",
+    "why": "claw-resource-ranks step 2: the claw's io.cost A/B, judged by tier 1 (garage.slice, hosting.slice) under a CI-shaped write burst. Drives one node over ssh; switches io.cost through io-cost.sh's own verbs and restores the state it found."
+  },
+  {
     "glob": "scripts/io-cost-ab.mjs",
     "layer": "domain",
     "domain": "observation",
