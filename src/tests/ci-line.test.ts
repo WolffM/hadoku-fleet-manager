@@ -9,7 +9,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ciLineMb, ciLineProbe, heavyFitOnLine, takeCiLine } from '../runners/ci-line.js';
+import {
+	ciLineMb,
+	ciLineProbe,
+	heavyFitOnLine,
+	jobsFitOnLine,
+	takeCiLine,
+} from '../runners/ci-line.js';
 import { choosePlacement } from '../runners/placement.js';
 import { HEAVY_PAIR_MIN_SLOTS } from '../runners/placement-slow.js';
 import { probeNodeMemory } from '../runners/ephemeral-tick-probe.js';
@@ -103,6 +109,91 @@ test('claw-8: the line never refuses a lone heavy job, nor a light job beside on
 		place({ ...over, heavyJobs: 1, ciLineMb: CLAW8_LINE }, 'static').node,
 		'claw-8',
 		'a light job is not a heavy reserve'
+	);
+});
+
+// fleet-manager#191 reopened: claw-8's line after Garage's guarantee came off
+// it (5bee404), 7,024,410,624 bytes read live on 2026-12-03.
+const CLAW8_LINE_GARAGE = 6699;
+
+test('the fleet as read on 12-03: every job counts against the line, and only claw-8 loses a slot', () => {
+	assert.equal(jobsFitOnLine(CLAW8_LINE_GARAGE, 4096), 1, 'claw-8');
+	assert.equal(jobsFitOnLine(8235, 4096), 2, 'claw-10, which ran pairs at 0.4% PSI full');
+	assert.equal(jobsFitOnLine(12353, 4096), 3, 'claw-4 (2 slots)');
+	assert.equal(jobsFitOnLine(12317, 4096), 3, 'claw-6 (2 slots)');
+	assert.equal(jobsFitOnLine(21251, 4096), 5, 'claw-9 (4 slots)');
+	assert.equal(jobsFitOnLine(3000, 4096), 1, 'never refuses a first job');
+	assert.equal(
+		jobsFitOnLine(3000, 0),
+		1,
+		'a reserve that is not a number refuses nothing by itself'
+	);
+});
+
+test('claw-8 12-03: a light job beside a running job is refused on the line, however long it waited', () => {
+	const site = (over: Parameters<typeof m>[1], queuedSec = 0) =>
+		choosePlacement(
+			['claw-8'],
+			[m('claw-8', { heavyModel: FORGE, ...over })],
+			[],
+			'WolffM/hadoku_site',
+			{
+				jobName: 'mgmt-api-tests',
+				queuedSec,
+			}
+		);
+	// The decision that minted it at 17:49:39Z: one unit (a cardtable unit shard) running.
+	const at = {
+		maxConcurrent: 3,
+		requiredMb: 4096,
+		freeMb: 11272,
+		minFreeMb: 4009,
+		liveUnits: 1,
+		heavyJobs: 1,
+	};
+	// REVERTED (no line): admitted, which is what hung both jobs for two hours.
+	assert.equal(site(at).node, 'claw-8');
+	const p = site({ ...at, ciLineMb: CLAW8_LINE_GARAGE });
+	assert.equal(p.node, undefined);
+	assert.deepEqual(p.passed, [
+		{
+			node: 'claw-8',
+			reason:
+				"memory: CI line: claw-8's CI slice throttles at 6699MB (memory.high), which holds " +
+				'1 job(s) at 4096MB each, and 1 run here',
+		},
+	]);
+	assert.equal(
+		site({ ...at, ciLineMb: CLAW8_LINE_GARAGE }, 86_400).node,
+		undefined,
+		'no clock lifts it'
+	);
+	// Alone on the node it is never refused.
+	assert.equal(
+		site({ ...at, liveUnits: 0, heavyJobs: 0, ciLineMb: CLAW8_LINE_GARAGE }).node,
+		'claw-8'
+	);
+});
+
+test('the line counts a busy warm listener and a listed heavy job the probe has not seen yet', () => {
+	const over = { maxConcurrent: 3, requiredMb: 4096, freeMb: 11000, ciLineMb: CLAW8_LINE_GARAGE };
+	assert.match(
+		place({ ...over, warmBusy: 1 }, 'static').passed[0]?.reason ?? '',
+		/^memory: CI line/
+	);
+	assert.match(
+		place({ ...over, heavyJobs: 1 }, 'static').passed[0]?.reason ?? '',
+		/^memory: CI line/
+	);
+	assert.equal(place({ ...over }, 'static').node, 'claw-8');
+});
+
+test('claw-10: a line that holds two reserves takes a second job, light or heavy, and no third', () => {
+	const over = { maxConcurrent: 3, requiredMb: 4096, freeMb: 11000, ciLineMb: 8235 };
+	assert.equal(place({ ...over, liveUnits: 1 }, 'static').node, 'claw-8');
+	assert.match(
+		place({ ...over, liveUnits: 2 }, 'static').passed[0]?.reason ?? '',
+		/^memory: CI line/
 	);
 });
 

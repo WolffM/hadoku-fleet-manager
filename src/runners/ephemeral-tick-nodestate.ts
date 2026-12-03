@@ -208,7 +208,7 @@ export function buildNodeStates(args: {
 			drained: drainedNodes.has(name),
 			drainedAs: drainRecords[name],
 			// The CI slice's memory.high on a hosting node (fleet-manager#191), read
-			// on this tick's probe; `refusalFor` holds heavy pairing to it.
+			// on this tick's probe; `refusalFor` holds every job to it.
 			...(ciLineMbByNode?.has(name) ? { ciLineMb: ciLineMbByNode.get(name) } : {}),
 			// NODE-WIDE `placement: "excluded"` (reconcile-fleet-runners.mjs's own
 			// `placementFor`/`mayRunRepo`: "the reconciler must not register here

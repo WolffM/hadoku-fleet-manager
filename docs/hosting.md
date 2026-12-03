@@ -193,6 +193,11 @@ min at a time, with 3 GB still free on the host. The tick's probe reads
 `runners.slice/memory.high` on every hosting node (`src/runners/ci-line.ts`).
 A heavy job is refused when one more heavy reserve, plus 10%, would not fit
 under it. No queue wait lifts that, and a lone heavy job is never refused.
+Light jobs count too: any job is refused once the jobs already running, plus
+it, would take more reserves than the line holds (no margin for a light job,
+whose reserve is the node's p95 over every job). The heavy clause alone let a
+light job pair past claw-8's line after its Garage guarantee lowered it to
+6,699 MiB, and the pair sat at 99% memory stall for two hours.
 
 **The firewall does not reach loopback.** A CI job on the same node connects to
 the agent over `127.0.0.1`, which ufw never filters. So the port being closed to

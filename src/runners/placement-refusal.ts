@@ -15,11 +15,11 @@ import {
 	floorForJob,
 	floorWithHeadroom,
 } from '../lib/job-reserve.js';
-import { heavyFitOnLine } from './ci-line.js';
+import { heavyFitOnLine, jobsFitOnLine } from './ci-line.js';
 import { admitMint } from './ephemeral-admission.js';
 import type { NodeState } from './placement-node-state.js';
 import { satisfiesLabels } from './placement-node-state.js';
-import { slotsInFlight } from '../lib/node-resources.js';
+import { jobsRunning, slotsInFlight } from '../lib/node-resources.js';
 import {
 	BACKSTOP_SOLE_CARRIER_SLOTS,
 	HEAVY_DOUBLE_HOLD_SEC,
@@ -193,6 +193,24 @@ export function refusalFor(
 					`memory: CI line: ${m.name}'s CI slice throttles at ${m.ciLineMb}MB (memory.high), ` +
 					`which holds ${fit} heavy job(s) at ${floorWithHeadroom(reserveMb)}MB each ` +
 					`(${reserveMb}MB + ${Math.round(LOWER_BOUND_HEADROOM * 100)}%), and ${heavyHere} run here`,
+			};
+		}
+	}
+
+	// EVERY JOB ON THE LINE (fleet-manager#191 reopened). The clause above holds
+	// heavy pairs; this one holds any job: a light job beside another job crossed
+	// claw-8's line just as well and hung both. Charged at the reserve, no margin
+	// (`jobsFitOnLine`). A busy warm listener runs a job too, and a heavy job a
+	// listing named counts even before the probe saw its worker.
+	if (m.ciLineMb !== undefined) {
+		const reserveMb = requiredMb ?? m.requiredMb;
+		const running = Math.max(jobsRunning(m), heavyHere);
+		const fit = jobsFitOnLine(m.ciLineMb, reserveMb);
+		if (running >= fit) {
+			return {
+				reason:
+					`memory: CI line: ${m.name}'s CI slice throttles at ${m.ciLineMb}MB (memory.high), ` +
+					`which holds ${fit} job(s) at ${reserveMb}MB each, and ${running} run here`,
 			};
 		}
 	}

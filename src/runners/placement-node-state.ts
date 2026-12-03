@@ -187,9 +187,10 @@ export interface NodeState extends AdmissionInput {
 
 	/**
 	 * The CI slice's `memory.high` in MiB, on a shared hosting node whose CI
-	 * slice carries one (`ci-line.ts`, fleet-manager#191). A heavy job is
-	 * refused while one more heavy reserve would cross it: past the line the
-	 * kernel throttles every CI job on the node instead of killing one. Absent,
+	 * slice carries one (`ci-line.ts`, fleet-manager#191). A job is refused
+	 * while one more reserve would cross it (a heavy one with 10% margin): past
+	 * the line the kernel throttles every CI job on the node instead of killing
+	 * one. Absent,
 	 * the node has no line and the clause never fires.
 	 */
 	ciLineMb?: number;

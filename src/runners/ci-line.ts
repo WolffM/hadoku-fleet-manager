@@ -26,6 +26,18 @@
  * never refused here, because the clause is about pairing. The pairing rule
  * (`HEAVY_PAIR_MIN_SLOTS`) states that "memory is checked before this hold";
  * this is the check that makes that true on a node with a line.
+ *
+ * LIGHT JOBS COUNT TOO (fleet-manager#191 reopened, 2026-12-03). The heavy
+ * clause alone let two light jobs, or a light one beside a heavy one, cross
+ * the line, and the line fell to 6,699 MiB on claw-8 once Garage's guarantee
+ * came off it (5bee404). Two hadoku_site jobs (a mgmt-api vitest at 4.5 GB
+ * anon, a hermetic Playwright run at 2.9 GB) then sat at memory PSI full 99%
+ * for over two hours, and cardtable unit shards hit their 25-min limit five
+ * times after the heavy clause shipped. So every job in flight is charged the
+ * node's reserve against the line ({@link jobsFitOnLine}), with no margin:
+ * that reserve is the node's p95 over every job, already the high side for a
+ * light one. claw-10 has run pairs under an 8,235 MiB line with memory PSI
+ * full under 0.4% for an hour, and two reserves fit that line, so it keeps them.
  */
 import { floorWithHeadroom } from '../lib/job-reserve.js';
 import { ciLineMb as lineBelow, tenantMemoryMb } from '../lib/node-resources.js';
@@ -98,4 +110,14 @@ export function ciLineMb(o: {
 export function heavyFitOnLine(lineMb: number, reserveMb: number): number {
 	const per = floorWithHeadroom(reserveMb);
 	return Math.max(1, Math.floor(lineMb / per));
+}
+
+/**
+ * How many jobs of any kind a CI line holds: whole reserves, no margin (see
+ * the module note for why a light job gets none). At least one, so the line
+ * never refuses a node its first job.
+ */
+export function jobsFitOnLine(lineMb: number, reserveMb: number): number {
+	if (!(reserveMb > 0)) return 1;
+	return Math.max(1, Math.floor(lineMb / reserveMb));
 }
