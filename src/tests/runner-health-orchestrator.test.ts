@@ -101,6 +101,14 @@ test('runner-health: a tick that reads nothing under a spent budget says RATE LI
 	}) as typeof fetch;
 	try {
 		await tick('tok');
+		// #204: one blind tick is held; the second in a row pages.
+		assert.deepEqual(
+			jobSinkPosts.map((p) => p.status),
+			['skipped'],
+			JSON.stringify(jobSinkPosts)
+		);
+		__resetGhBlackoutForTesting();
+		await tick('tok');
 	} finally {
 		__resetGhBlackoutForTesting();
 	}
@@ -108,6 +116,7 @@ test('runner-health: a tick that reads nothing under a spent budget says RATE LI
 	assert.equal(failed.length, 1, JSON.stringify(jobSinkPosts));
 	const error = JSON.stringify(failed[0]);
 	assert.match(error, /rate limit spent/);
+	assert.match(error, /could not look 2 passes in a row/);
 	assert.doesNotMatch(error, /lack repo scope/);
 });
 

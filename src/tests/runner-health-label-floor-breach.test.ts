@@ -630,6 +630,12 @@ test('runner-health: graceful degradation — runner-listing forbidden but a que
 test('runner-health: both endpoints unreadable → silent (true fail-soft)', async () => {
 	installFetch({ runnersStatus: 403, runsStatus: 500 });
 	await tick('tok');
+	// One blind tick is held as `skipped` (#204); the second in a row fails.
+	assert.deepEqual(
+		jobSinkPosts.map((p) => p.status),
+		['skipped']
+	);
+	await tick('tok');
 	assert.equal(discordPosts.length, 0, 'a dead API records a failed job but never pages');
 	// Asserting only the SILENCE would pass if tick() were a no-op. The tick must
 	// still REPORT that it failed, to the surface the daily digest reads.

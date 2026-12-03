@@ -42,7 +42,8 @@
  */
 
 import { isStopping, trackPass } from './lib/loop-lifecycle.js';
-import { logger, githubToken, TOKEN_RETRY_MS, recordJobResult } from './host.js';
+import { logger, githubToken, TOKEN_RETRY_MS, recordJobResult, stateDir } from './host.js';
+import { clearUnavailable, holdUnavailable } from './lib/unavailable-streak.js';
 import { withGhCaller } from './gh-budget.js';
 import { labelGhToken } from './gh-budget-windows.js';
 
@@ -123,6 +124,53 @@ export type { RunnerHealthSnapshot };
 const JOB_NAME = 'ci:runner-health';
 
 /**
+ * A TICK THAT COULD NOT LOOK IS HELD ONCE (hadoku-fleet-manager#204), the
+ * in-process jobs' rule (`lib/unavailable-streak.ts`, fleet-manager#71): the
+ * first blind tick reports `skipped`, and the second in a row `failed`, so a
+ * blindness that lasts still pages. Over 11-03..12-03 every one of the job's
+ * 6 failures was "rate limit spent / unreachable: could not look this tick";
+ * gh-budget paged the spent budget 10-20 min before three of the four
+ * episodes, and the fourth was the end of 11-29's hokon stall, which the
+ * heartbeat paged. Two of the four were one blind tick each.
+ *
+ * A token GitHub REFUSED is not held: that is a fault in the token, and the
+ * next tick will not fix it.
+ */
+async function recordUnreadableTick(
+	failure: ReturnType<typeof currentGhReadFailure>
+): Promise<void> {
+	const error = unreadableTickError(failure);
+	if (failure?.kind === 'auth') {
+		await recordJobResult(JOB_NAME, 'failed', 0, { error });
+		return;
+	}
+	let hold: { state: 'skipped' | 'failed'; count: number; why: string };
+	try {
+		hold = holdUnavailable(JOB_NAME, error, stateDir());
+	} catch (err) {
+		// A hold that cannot count must page, not stay quiet forever.
+		logger.warn(
+			`[runner-health] unavailable streak not counted: ${err instanceof Error ? err.message : String(err)}`
+		);
+		hold = { state: 'failed', count: 1, why: error };
+	}
+	await recordJobResult(JOB_NAME, hold.state, 0, {
+		error: hold.why,
+		data: { consecutive: hold.count },
+	});
+}
+
+function clearRunnerHealthStreak(): void {
+	try {
+		clearUnavailable(JOB_NAME, stateDir());
+	} catch (err) {
+		logger.warn(
+			`[runner-health] unavailable streak not cleared: ${err instanceof Error ? err.message : String(err)}`
+		);
+	}
+}
+
+/**
  * Test-only override of the repo list the RUNS checks sweep. Null means the real
  * fleet. Exists because the suite stubs `fetch` by URL SUBSTRING, so without it
  * every test would silently replay its one mocked response across all 20 repos —
@@ -197,11 +245,10 @@ export async function tick(token: string): Promise<void> {
 	// API down). A partial read still records succeeded with what we got.
 	if (!runnersChecked && !runsChecked) {
 		captureSnapshot(data, runnersChecked, runsChecked);
-		await recordJobResult(JOB_NAME, 'failed', 0, {
-			error: unreadableTickError(currentGhReadFailure()),
-		});
+		await recordUnreadableTick(currentGhReadFailure());
 		return;
 	}
+	clearRunnerHealthStreak();
 
 	await checkHostSupervision(data);
 	// Wave 4a (#100): a claw refused by memory admission for hours, with other

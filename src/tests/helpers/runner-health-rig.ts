@@ -22,6 +22,8 @@ import { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempDir, cleanupTempDirs } from '../tmpdir.js';
+import { stateDir } from '../../host.js';
+import { clearUnavailable } from '../../lib/unavailable-streak.js';
 import {
 	__setHistoryPathForTesting,
 	__resetJobHistoryForTesting,
@@ -337,6 +339,9 @@ export function installFetch(opts: {
  */
 export function installRunnerHealthRig(): void {
 	beforeEach(() => {
+		// ci:runner-health's could-not-look streak (#204) is persisted in the
+		// state dir, so a blind tick in one test would count in the next.
+		clearUnavailable('ci:runner-health', stateDir());
 		// THE SUITE MUST NOT TOUCH THE OPERATOR'S REAL JOB HISTORY.
 		//
 		// checkRunsAndFailover calls ingestRuns, which loads ~/.hadoku-mgmt/
