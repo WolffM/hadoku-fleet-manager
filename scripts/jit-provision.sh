@@ -134,6 +134,9 @@ else
 	echo "SLOT-WARN no ~/.hadoku/runner.env — this slot has no RUNNER_TOOL_CACHE, so setup-python will fail on it. Re-run: fleet throttle --confirm --machine \$(hostname -s)"
 fi
 
+# CARGO_HOME per slot (fleet-manager#200): see slot_cargo_env in runner-payload.sh.
+slot_cargo_env "$DIR" || exit 0
+
 # HOST_PACE (fleet-manager#68). The node's measured speed, from the
 # dispatcher's speed model at mint time: `factorOf`, 1.0 typical, higher
 # slower, and the tier (normal|slow|unknown). A job reads them from its env to

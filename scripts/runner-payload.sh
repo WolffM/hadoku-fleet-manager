@@ -129,3 +129,24 @@ payload_link() { # $1 = an IDLE slot: give it bin/externals hardlinked to the cu
 	cp -al "$PAYLOAD/bin" "$PAYLOAD/externals" "$1/" 2>/dev/null ||
 		{ echo "$FAILP hardlink copy into $1 failed"; return 1; }
 }
+
+# A CARGO HOME OF THE SLOT'S OWN (fleet-manager#200). Every slot on a node used
+# to share ~/.cargo, and rust-cache's post step cleans the CARGO_HOME it runs
+# in: `cleanRegistry` deletes every non-`-sys` crate under registry/src,
+# `cleanGit` every git checkout the saving job did not use, `cleanBin` the bin
+# directory. On 2026-12-02 a bomberman publish-game in claw-9's slot1 cleaned
+# the registry 3 s before game-check in slot0 needed bevy_image's sources, and
+# game-check failed on a missing dep-info file. No rust-cache input stops
+# cleanGit, so the fix is the home, not a setting in each repo.
+#
+# `cargo install` still lands in ~/.cargo/bin (CARGO_INSTALL_ROOT): workflows
+# put that directory on PATH and expect tools there, and rustup's proxies
+# (reached through /usr/local/bin) never read CARGO_HOME to find a toolchain.
+# Written on every provision, so a slot minted before this picks it up.
+slot_cargo_env() { # $1 = the slot directory, whose .env gets the two lines
+	mkdir -p "$1/cargo" || { echo "$FAILP could not create $1/cargo"; return 1; }
+	touch "$1/.env"
+	grep -v -e '^CARGO_HOME=' -e '^CARGO_INSTALL_ROOT=' "$1/.env" >"$1/.env.tmp" 2>/dev/null || : >"$1/.env.tmp"
+	mv "$1/.env.tmp" "$1/.env"
+	printf 'CARGO_HOME=%s\nCARGO_INSTALL_ROOT=%s\n' "$1/cargo" "$HOME/.cargo" >>"$1/.env"
+}

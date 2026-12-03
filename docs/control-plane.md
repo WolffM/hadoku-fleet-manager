@@ -222,6 +222,12 @@ node, which is exactly why a controller switch does not need to touch it.
   home directory, never the controller's. `scripts/jit-provision.sh`
   confirms the same thing from the other side: `ROOT="$HOME/.hadoku/jit"`,
   evaluated once the script is already running on the node.
+- **Each slot's own cargo home.** Every JIT slot and the warm listener get
+  `CARGO_HOME=<slot>/cargo` and `CARGO_INSTALL_ROOT=~/.cargo` in their `.env`
+  (`slot_cargo_env`, `scripts/runner-payload.sh`; fleet-manager#200). A
+  shared `~/.cargo` let one job's `Swatinem/rust-cache` post step delete the
+  crate sources another slot was compiling. `cargo install` and the rustup
+  proxies still use `~/.cargo`.
 - **The standing runner's environment.** `~/.hadoku/standing.env`
   (`scripts/deploy-ci-throttle.mjs:10`, `scripts/lib/standing-runner-env.sh:52`)
   is rendered and deployed onto each node by that node's own deploy pass — not

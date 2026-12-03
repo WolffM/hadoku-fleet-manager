@@ -197,14 +197,15 @@ payload_link "$DIR" || exit 0
 # allow-list of what belongs in a FRESH slot fails safe instead: keep only the
 # hardlinked payload (`bin`, `externals`), the warm checkout cache (`_work`,
 # reused across jobs the same way jit-provision.sh keeps it for a JIT slot),
-# and `.env` (rewritten in place below, RESET or not) — remove everything
+# the slot's own CARGO_HOME (`cargo`, a cache of the same kind; #200), and
+# `.env` (rewritten in place below, RESET or not) — remove everything
 # else, named or not. The next node to acquire a stray identity file, known or
 # not yet invented, heals on its very next fill or rotate: RESET=1 is
 # hardcoded at the only call site (ephemeral-exec.ts), so there is no manual
 # step to repeat.
 if [ "$RESET" = 1 ]; then
 	find "$DIR" -mindepth 1 -maxdepth 1 \
-		! -name bin ! -name externals ! -name _work ! -name .env \
+		! -name bin ! -name externals ! -name _work ! -name cargo ! -name .env \
 		-exec rm -rf {} +
 fi
 
@@ -265,6 +266,9 @@ cat "$ENV_SRC" >>"$DIR/.env"
 # merged rather than spelled here.
 t=$(sed -n 's/^TMPDIR=//p' "$DIR/.env" | tail -1)
 [ -n "$t" ] && mkdir -p "$t"
+
+# CARGO_HOME of its own (fleet-manager#200): see slot_cargo_env in runner-payload.sh.
+slot_cargo_env "$DIR" || exit 0
 
 # HOST_PACE (fleet-manager#68). The node's measured speed, from the
 # dispatcher's speed model at mint time: `factorOf`, 1.0 typical, higher

@@ -271,6 +271,35 @@ const slotEnv = (home) =>
 		.split('\n')
 		.filter((l) => l.trim() !== '');
 
+// fleet-manager#200: the listener's own CARGO_HOME, written after the standing env.
+const cargoLines = (home) => [
+	`CARGO_HOME=${join(home, '.hadoku', 'warm', 'listener', 'cargo')}`,
+	`CARGO_INSTALL_ROOT=${home}/.cargo`,
+];
+
+void test('#200: the listener has a CARGO_HOME of its own, once, and a reset keeps it', () => {
+	const home = take(jitOnlyHome());
+	provision(home);
+	const cargo = join(home, '.hadoku', 'warm', 'listener', 'cargo');
+	mkdirSync(join(cargo, 'registry'), { recursive: true });
+	writeFileSync(join(cargo, 'registry', 'kept'), 'x');
+	provision(home, {
+		REPO: 'WolffM/hadoku-rally',
+		URL: 'https://github.com/WolffM/hadoku-rally',
+		NAME: 'warm-claw-1-hadoku-rally',
+	});
+	const env = slotEnv(home);
+	assert.deepEqual(
+		env.filter((l) => /^CARGO_(HOME|INSTALL_ROOT)=/.test(l)),
+		cargoLines(home)
+	);
+	assert.equal(
+		existsSync(join(cargo, 'registry', 'kept')),
+		true,
+		'the RESET allow-list keeps cargo/'
+	);
+});
+
 void test('the tool cache is written into the slot, exactly once across two provisions', () => {
 	const home = take(jitOnlyHome());
 	provision(home);
@@ -293,6 +322,7 @@ void test('a warm listener gets BOTH hooks — it is a STANDING runner, not a JI
 		`ACTIONS_RUNNER_HOOK_JOB_STARTED=${home}/.hadoku/ci-throttle.sh`,
 		'RUNNER_TOOL_CACHE=/opt/hostedtoolcache',
 		`ACTIONS_RUNNER_HOOK_JOB_COMPLETED=${home}/.hadoku/job-metrics.sh`,
+		...cargoLines(home),
 	]);
 });
 
@@ -312,6 +342,7 @@ void test('the env is COPIED from standing.env, never rebuilt from runner.env', 
 	assert.deepEqual(slotEnv(home), [
 		'ACTIONS_RUNNER_HOOK_JOB_STARTED=/somewhere/hook.sh',
 		'RUNNER_TOOL_CACHE=/opt/other-cache',
+		...cargoLines(home),
 	]);
 });
 
