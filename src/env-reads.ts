@@ -89,6 +89,10 @@ export const ENV_READS: readonly EnvRead[] = [
 	cli('FLEET_DATA_URL', 'probe-script: data endpoint'),
 	// --- identity of the caller -----------------------------------------------
 	cli('FLEET_CALLER', 'names the job that ran the CLI, for the usage log and job records'),
+	cli(
+		'HADOKU_KILL_AT_MS',
+		'when the caller kills the run (epoch ms; mgmt-api one-shots): bootcamp --prove starts no canary past it'
+	),
 	cli('FLEET_NO_BANNER', 'suppresses the CLI banner'),
 	cli('FLEET_NODE', 'service-inventory: which node this box is'),
 	cli('HOSTNAME', 'backstop-switch: this box'),

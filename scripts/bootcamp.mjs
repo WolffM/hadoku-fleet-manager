@@ -132,10 +132,12 @@
  *                                          # (default: `WORKLOAD_PROOF_DUE_DAYS`,
  *                                          # the same 30-day cadence the GATE
  *                                          # itself uses)
- *   fleet bootcamp --prove --budget-min 70  # start no canary that cannot end
- *                                          # inside 70 min of the run's start
- *                                          # (default 60, #198); the rest wait
- *                                          # for a later run, most urgent first
+ *   HADOKU_KILL_AT_MS=<epoch ms>          # set by mgmt-api on a cron one-shot:
+ *                                          # when its unit is killed. --prove
+ *                                          # starts no canary that cannot end
+ *                                          # before it (#198); the rest wait for
+ *                                          # a later run, most urgent first.
+ *                                          # Unset: no deadline.
  *
  * A TERMINATION SIGNAL STOPS THE RUN (lib/bootcamp-stop.mjs, #198): the
  * in-flight canary is signalled and waited out, every drain this run placed
@@ -203,7 +205,7 @@ import {
 import { runIdlePass2 } from './lib/bootcamp-idle.mjs';
 import { runPass3 } from './lib/bootcamp-judge.mjs';
 import { computeRevocationChanges } from './lib/bootcamp-revoke.mjs';
-import { proveWorkloads, printProveResults } from './lib/bootcamp-canary.mjs';
+import { deadlineOf, proveWorkloads, printProveResults } from './lib/bootcamp-canary.mjs';
 import { createRunStop } from './lib/bootcamp-stop.mjs';
 import { printReport } from './lib/bootcamp-report-print.mjs';
 import { describeBootcamp, judgeBootcamp } from './lib/bootcamp-baseline.mjs';
@@ -266,9 +268,7 @@ const NO_PUSH = process.argv.includes('--no-push');
 // value-taking flag this command has ever had — `machineArg`'s stray-argument
 // guard does not know about it unless told, or `--due 30` reads as a bare
 // positional node name and is refused.
-const ONLY = machineArg(process.argv.slice(2), {
-	valueFlags: ['--due', '--idle-wait', '--budget-min'],
-});
+const ONLY = machineArg(process.argv.slice(2), { valueFlags: ['--due', '--idle-wait'] });
 
 /**
  * `--prove` (wave 4e, #102): after the tool probe above, run the REAL
@@ -306,18 +306,14 @@ const DUE_DAYS =
 		: WORKLOAD_PROOF_DUE_DAYS;
 const PROVE_JOB_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'prove-job.mjs');
 /**
- * `--budget-min <n>`: minutes from this run's start after which `--prove`
- * starts no canary that cannot end in time (#198). Default 60: every run in
- * the 30 days before 2026-12-03 ended inside 44 min, and the cron's window
- * closed 75 min after that day's start. The caller's window, when it passes
- * one (hadoku_site#635), is the better number.
+ * When `--prove` must have finished (#198): the caller's kill time, read
+ * from `HADOKU_KILL_AT_MS` (epoch ms; mgmt-api sets it on every cron
+ * one-shot, window cap included), less KILL_MARGIN_MS for the report and the
+ * `$capabilities` write after the last canary. Never a budget of its own:
+ * unset or unreadable, the pass has no deadline (see lib/bootcamp-canary.mjs's
+ * `deadlineOf`).
  */
-const BUDGET_MIN = (() => {
-	const i = process.argv.indexOf('--budget-min');
-	const n = i === -1 ? 60 : Number(process.argv[i + 1]);
-	return Number.isFinite(n) && n > 0 ? n : 60;
-})();
-const DEADLINE_MS = Date.now() + BUDGET_MIN * 60_000;
+const DEADLINE = deadlineOf(process.env.HADOKU_KILL_AT_MS);
 
 /**
  * How long `--write` waits for a node to go quiet before an idle-only
@@ -544,7 +540,7 @@ const ctx = {
 	DUE_DAYS,
 	IDLE_TIMING,
 	PROVE_JOB_SCRIPT,
-	deadlineMs: DEADLINE_MS,
+	deadline: DEADLINE,
 	stop,
 	log,
 	UNPROBED,

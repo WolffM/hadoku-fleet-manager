@@ -22,15 +22,32 @@ import { qualifiesForCanary } from './toolchain-floor.mjs';
 export const CANARY_TIMEOUT_MS = 45 * 60_000;
 
 /**
- * The least run budget a canary is STARTED with (#198). The 2026-12-03 avx2
+ * The least time before the deadline a canary is STARTED with (#198). The 2026-12-03 avx2
  * and jdk21 canaries took 3-32 min each from drain to undrain; one started
  * with less than this would most likely be cut short by the deadline, which
  * records a finding and proves nothing.
  */
 export const CANARY_MIN_MS = 20 * 60_000;
 
-/** Of a canary's remaining budget, what the drain wait leaves for the proof itself. */
+/** Of a canary's remaining time, what the drain wait leaves for the proof itself. */
 const PROOF_MIN_MS = 10 * 60_000;
+
+/** What the run still does after its last canary: the report and the `$capabilities` write. */
+export const KILL_MARGIN_MS = 5 * 60_000;
+
+/**
+ * The prove pass's deadline from the caller's kill time (`HADOKU_KILL_AT_MS`,
+ * epoch ms), or none. `{ ms, killAt }`: `ms` is when the last canary must be
+ * done, `killAt` the kill time itself, for the wording. Unset, empty or not a
+ * time: `{ ms: Infinity, killAt: null }`, the pass unbounded as before.
+ *
+ * @param {string|undefined} raw
+ */
+export function deadlineOf(raw) {
+	const killAt = raw === undefined || raw === '' ? NaN : Number(raw);
+	if (!Number.isFinite(killAt) || killAt <= 0) return { ms: Infinity, killAt: null };
+	return { ms: killAt - KILL_MARGIN_MS, killAt: new Date(killAt).toISOString() };
+}
 
 /**
  * `fleet bootcamp --prove`'s one node/capability attempt: drain, wait for
@@ -89,7 +106,7 @@ async function runCanary(ctx, name, id) {
 			node: name,
 			busy: busyCount,
 			clock: { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
-			timeoutMs: Math.min(DRAIN_TIMEOUT_MS, ctx.deadlineMs - Date.now() - PROOF_MIN_MS),
+			timeoutMs: Math.min(DRAIN_TIMEOUT_MS, ctx.deadline.ms - Date.now() - PROOF_MIN_MS),
 		});
 		if (!wait.drained) {
 			return {
@@ -111,7 +128,7 @@ async function runCanary(ctx, name, id) {
 			process.execPath,
 			[ctx.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'],
 			{
-				timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadlineMs - Date.now())),
+				timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadline.ms - Date.now())),
 				onChild: (child) => ctx.stop.track(child),
 			}
 		);
@@ -215,25 +232,28 @@ export async function proveWorkloads(ctx) {
 			due.push({ name, id, passAgeDays: existing?.verdict === 'pass' ? ageDays : null });
 		}
 	}
-	// MOST URGENT FIRST, AND NONE PAST THE RUN'S BUDGET (#198). A new
+	// MOST URGENT FIRST, AND NONE PAST THE CALLER'S KILL (#198). A new
 	// workload-gated label (avx2, 2026-12-02) made its proof due on every node
 	// at once: seven serial canaries ran past the window and the caller's kill.
 	// So a pass nearest its expiry goes first, then everything else in fleet
-	// order, and a canary starts only with CANARY_MIN_MS of budget left. The
-	// rest are postponed to the next run, which starts them first if they are
-	// then the most urgent. A postponed proof is a finding only when its pass
-	// lapses before the next nightly run could renew it.
+	// order, and a canary starts only with CANARY_MIN_MS left before the
+	// deadline (`deadlineOf`). The rest are postponed to the next run, which
+	// starts them first if they are then the most urgent. A postponed proof is
+	// a finding only when its pass lapses before the next nightly run could
+	// renew it.
 	due.sort((a, b) => (b.passAgeDays ?? -1) - (a.passAgeDays ?? -1));
 	for (const { name, id, passAgeDays } of due) {
-		const leftMs = ctx.deadlineMs - Date.now();
+		const leftMs = ctx.deadline.ms - Date.now();
 		if (leftMs < CANARY_MIN_MS) {
 			outcomes.push({
 				node: name,
 				capability: id,
 				status: 'postponed',
 				reason:
-					`run budget: ${Math.max(0, Math.round(leftMs / 60_000))} min left, a canary ` +
-					`starts with ${CANARY_MIN_MS / 60_000}; proved on a later run`,
+					`killed at ${ctx.deadline.killAt} (HADOKU_KILL_AT_MS): ` +
+					`${Math.max(0, Math.round(leftMs / 60_000))} min left after the run's own ` +
+					`${KILL_MARGIN_MS / 60_000}, a canary starts with ${CANARY_MIN_MS / 60_000}; ` +
+					'proved on a later run',
 				lapsing: passAgeDays !== null && passAgeDays >= WORKLOAD_PROOF_DUE_DAYS - 1,
 			});
 			continue;
@@ -269,7 +289,7 @@ export function printProveResults(ctx, proveResults) {
 				`   DEFERRED: ${p.capability}@${p.node} — ${p.reason}; the proof is due and was not re-run`
 			);
 		} else if (p.status === 'postponed') {
-			// Not run for want of budget. Said, and a finding only once the pass it
+			// Not run: too close to the caller's kill. Said, and a finding only once the pass it
 			// would renew lapses before another run could renew it.
 			if (p.lapsing)
 				ctx.finding(p.node, 'canary-postponed', `${p.capability}: ${p.reason}; its pass lapses`);

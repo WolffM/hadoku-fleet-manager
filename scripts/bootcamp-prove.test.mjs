@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import process from 'node:process';
 
 import { writeProof } from '../dist/lib/measured-proof.js';
-import { printProveResults } from './lib/bootcamp-canary.mjs';
+import { deadlineOf, KILL_MARGIN_MS, printProveResults } from './lib/bootcamp-canary.mjs';
 
 import {
 	CLAW,
@@ -343,8 +343,8 @@ test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () 
 	);
 	assert.match(
 		canary,
-		/spawnJsonToFile\(\s*process\.execPath,\s*\[ctx\.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'\],\s*\{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadlineMs - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),\s*\}\s*\)/,
-		'the same argv, the 45-minute ceiling cut to the run deadline (#198), and the child tracked by the run stop'
+		/spawnJsonToFile\(\s*process\.execPath,\s*\[ctx\.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'\],\s*\{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadline\.ms - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),\s*\}\s*\)/,
+		"the same argv, the 45-minute ceiling cut to the caller's kill (#198), and the child tracked by the run stop"
 	);
 	assert.match(src, /export const CANARY_TIMEOUT_MS = 45 \* 60_000;/);
 	assert.match(
@@ -354,12 +354,15 @@ test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () 
 	);
 });
 
-// ── the run budget (#198) ───────────────────────────────────────────────────
+// ── the caller's kill time (#198) ───────────────────────────────────────────
 //
 // 2026-12-03: a new workload-gated label made its proof due on every node at
 // once, and seven serial canaries ran past the window and the caller's kill.
-// A canary starts only with CANARY_MIN_MS of `--budget-min` left; the rest
-// are postponed, and that is a finding only when a pass lapses meanwhile.
+// mgmt-api tells a one-shot when it is killed (HADOKU_KILL_AT_MS). A canary
+// starts only with CANARY_MIN_MS left before that, less the run's own margin;
+// the rest are postponed, a finding only when a pass lapses meanwhile.
+/** The caller kills the run 10 min from now: inside the margin plus a canary's minimum. */
+const killSoon = (env) => ({ ...env, HADOKU_KILL_AT_MS: String(Date.now() + 10 * 60_000) });
 const proofAt = (verdict, days) => ({
 	node: CLAW,
 	capability: 'jdk21',
@@ -374,20 +377,17 @@ const proofAt = (verdict, days) => ({
 	at: new Date(Date.now() - days * 86_400_000).toISOString(),
 });
 
-test('--budget-min: a due canary with too little budget left is postponed, never drained, not a finding', async () => {
+test('HADOKU_KILL_AT_MS: a due canary too close to the kill is postponed, never drained, not a finding', async () => {
 	const f = proveFixture({ cores: 8 });
 	try {
 		await writeProof(proofAt('error', 1), { dir: f.stateDir });
-		const r = run(
-			['--machine', CLAW, '--no-push', '--prove', '--budget-min', '1', '--json'],
-			f.env
-		);
+		const r = run(['--machine', CLAW, '--no-push', '--prove', '--json'], killSoon(f.env));
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
 		const [p] = JSON.parse(r.out).prove;
 		assert.equal(p.status, 'postponed');
 		assert.match(
 			p.reason,
-			/^run budget: \d+ min left, a canary starts with 20; proved on a later run$/
+			/^killed at \d{4}-\d\d-\d\dT[\d:.]+Z \(HADOKU_KILL_AT_MS\): \d+ min left after the run's own 5, a canary starts with 20; proved on a later run$/
 		);
 		assert.equal(p.lapsing, false);
 		assert.deepEqual(f.calls(), ['PROBE'], 'no drain, no canary');
@@ -400,13 +400,13 @@ test('--budget-min: a due canary with too little budget left is postponed, never
 	}
 });
 
-test('--budget-min: postponing a pass that lapses before the next run IS a finding', async () => {
+test('HADOKU_KILL_AT_MS: postponing a pass that lapses before the next run IS a finding', async () => {
 	const f = proveFixture({ cores: 8 });
 	try {
 		await writeProof(proofAt('pass', 29.5), { dir: f.stateDir });
 		const r = run(
-			['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--budget-min', '1', '--json'],
-			f.env
+			['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--json'],
+			killSoon(f.env)
 		);
 		assert.equal(r.code, 1, `${r.out}\n${r.err}`);
 		const doc = JSON.parse(r.out);
@@ -448,4 +448,14 @@ test('killed mid-canary, bootcamp lifts the canary drain and exits 143 (#198)', 
 		child?.kill('SIGKILL');
 		rmSync(f.root, { recursive: true, force: true });
 	}
+});
+
+test('deadlineOf: the kill time less the run margin; no kill time is no deadline, never an invented one', () => {
+	const killAt = Date.now() + 3_600_000;
+	assert.deepEqual(deadlineOf(String(killAt)), {
+		ms: killAt - KILL_MARGIN_MS,
+		killAt: new Date(killAt).toISOString(),
+	});
+	for (const raw of [undefined, '', 'soon', '0', '-5'])
+		assert.deepEqual(deadlineOf(raw), { ms: Infinity, killAt: null }, String(raw));
 });

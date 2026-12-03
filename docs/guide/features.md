@@ -112,9 +112,10 @@ non-zero until an operator commits it — enrollment is the one place a node
 describes itself; everywhere else the manifest declares and a probe observes.
 `fleet provision`, then `fleet bootcamp` to prove the capabilities a node
 should have. `fleet bootcamp --prove` also runs the workload proofs that are
-due, the most urgent first. It starts none it cannot finish inside
-`--budget-min` (an hour by default) and leaves the rest for a later night. A
-bootcamp that is killed lifts its own drains and records nothing. Then
+due, the most urgent first. When its caller says when it will be killed
+(`HADOKU_KILL_AT_MS`), it starts none it cannot finish before then and leaves
+the rest for a later night. A bootcamp that is killed lifts its own drains and
+records nothing. Then
 `fleet qualify` runs a one-node playlist of load tests (network, disk,
 concurrency) before the node's numbers are trusted. A qualification
 judges each node against its own learned range, not one bar for every box.
