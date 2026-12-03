@@ -310,6 +310,15 @@ hosting-converge --dry-run` shows what the converger would do about it.
 `fleet hosting --check` verifies a declaration against what the kernel
 actually enforces, not against the record that declared it.
 
+Tenants share a node with the storage pool, and both come before CI. Garage
+runs in a protected slice of its own on every storage node, with memory held
+for it and CPU weighed level with the tenants. CI's memory line leaves room
+for both. When a protected share changes, the hourly hosting check moves
+CI's line to match, and no tenant restarts. The five-minute performance
+sample also reads each of them separately: how often Garage, each tenant and
+CI were stalled waiting for CPU, memory or disk. That is the evidence for
+deciding disk priorities on the claws. Nothing warns on it yet.
+
 The nightly health check (`fleet doctor`) also reads every PM2 daemon on
 every node, tenant or not, and checks that each running app's log files are
 still open in that daemon. PM2 never reopens a log after a write fails (a

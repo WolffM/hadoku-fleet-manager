@@ -29,6 +29,27 @@ export interface PsiReading {
 	memoryFull: number | null;
 }
 
+/** One cgroup's pressure for one resource: avg300 (% of the last 5 minutes) and the cumulative stall totals (µs). */
+export interface CgroupPsi {
+	some300: number | null;
+	someUsec: number | null;
+	full300: number | null;
+	fullUsec: number | null;
+}
+
+/**
+ * One tier's own cgroup, read in the perf probe (claw-resource-ranks step 4):
+ * `tier1` a tier-1 system slice (Garage's), `tenant` a hosted tenant's slice,
+ * `ci` the node's CI slice. A resource the kernel does not account is null.
+ */
+export interface TierCgroupPressure {
+	kind: 'tier1' | 'tenant' | 'ci';
+	name: string;
+	cpu: CgroupPsi | null;
+	io: CgroupPsi | null;
+	memory: CgroupPsi | null;
+}
+
 export interface PerfSampleRow {
 	v: typeof PERF_SCHEMA;
 	at: string;
@@ -79,6 +100,13 @@ export interface PerfSampleRow {
 		full300: number | null;
 		highEvents: number | null;
 	} | null;
+	/**
+	 * Each tier's own pressure: did tier 1 stall, and while CI held what
+	 * (claw-resource-ranks step 4). Reported only; nothing judges it yet.
+	 * `[]`: the node has none of these cgroups. null or absent: not read
+	 * (rows before 2026-12-03, or an older probe).
+	 */
+	tiers?: TierCgroupPressure[] | null;
 	/** CI jobs running on the node at the tick (Runner.Worker processes). null: could not count. */
 	workers?: number | null;
 	/**

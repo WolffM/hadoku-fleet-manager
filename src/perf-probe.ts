@@ -22,7 +22,14 @@
  * The script reaches the node on STDIN (`bash -s`), so the same text runs over
  * ssh and on the controller itself with no quoting layer between them.
  */
-import type { PerfSampleRow, PingStats, PsiReading } from './lib/perf-row.js';
+import { TIER1_SYSTEM_SLICES } from './lib/node-resources.js';
+import type {
+	CgroupPsi,
+	PerfSampleRow,
+	PingStats,
+	PsiReading,
+	TierCgroupPressure,
+} from './lib/perf-row.js';
 
 /**
  * `ciw` prints how many CI jobs are running on the node, or NOTHING when it
@@ -73,8 +80,40 @@ export const ADMIN_SESSIONS_FN = String.raw`adm() {
   return 0
 }`;
 
+/**
+ * `tierp <cgroupfs root>` prints each tier's own pressure (claw-resource-ranks
+ * step 4): the tier-1 system slices the resource manager names
+ * (`TIER1_SYSTEM_SLICES`, Garage's), each hosted tenant's `hosting-<t>.slice`,
+ * and the node's CI slice (`runners.slice` under the CI user's manager, or
+ * hokon's `ci.slice`). One line per cgroup, resource and line of its
+ * `*.pressure` file: `cg.<kind>.<name>.<res>.<some|full>=<avg300>,<total µs>`.
+ * `cg.read=1` first, so a node with none of these cgroups reads as `[]`,
+ * never as unknown. Read-only: the files are world-readable.
+ */
+export const TIER_PRESSURE_FN = String.raw`cgp() {
+  for r in cpu io memory; do
+    [ -r "$3/$r.pressure" ] && awk -v p="cg.$1.$2.$r" '{split($4,a,"="); split($5,t,"="); print p"."$1"="a[2]","t[2]}' "$3/$r.pressure"
+  done
+  return 0
+}
+tierp() {
+  echo "cg.read=1"
+${Object.entries(TIER1_SYSTEM_SLICES)
+	.map(([name, slice]) => `  [ -d "$1/${slice}" ] && cgp tier1 ${name} "$1/${slice}"`)
+	.join('\n')}
+  for d in "$1"/hosting.slice/hosting-*.slice; do
+    [ -d "$d" ] || continue
+    cgp tenant "$(basename "$d" .slice | sed 's/^hosting-//')" "$d"
+  done
+  for d in "$1"/user.slice/user-*.slice/user@*.service/runners.slice "$1"/user.slice/user-*.slice/user@*.service/ci.slice; do
+    [ -d "$d" ] && { cgp ci ci "$d"; break; }
+  done
+  return 0
+}`;
+
 export const PERF_PROBE_SCRIPT = String.raw`${CI_WORKERS_FN}
 ${ADMIN_SESSIONS_FN}
+${TIER_PRESSURE_FN}
 r=$(ip -o route show default 2>/dev/null | head -n1)
 i=$(printf '%s\n' "$r" | awk '{for(k=1;k<NF;k++) if($k=="dev"){print $(k+1); exit}}')
 g=$(printf '%s\n' "$r" | awk '{for(k=1;k<NF;k++) if($k=="via"){print $(k+1); exit}}')
@@ -104,6 +143,7 @@ for c in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/ci.slice; do
 done
 echo "workers=$(ciw)"
 adm /sys/fs/cgroup /proc/self/cgroup
+tierp /sys/fs/cgroup
 echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"; echo "cores=$(nproc)"
 awk '/^MemTotal:/{print "memTotalKb="$2} /^MemAvailable:/{print "memAvailKb="$2} /^SwapTotal:/{st=$2} /^SwapFree:/{print "swapUsedKb="st-$2}' /proc/meminfo
 s=$(findmnt -no SOURCE / 2>/dev/null)
@@ -198,6 +238,42 @@ function adminSessionsOf(kv: Map<string, string>): PerfSampleRow['adminSessions'
 	};
 }
 
+/** `tierp`'s lines as rows, in the order the probe found them. null: the probe printed none (older probe). */
+function tiersOf(kv: Map<string, string>): TierCgroupPressure[] | null {
+	if (kv.get('cg.read') !== '1') return null;
+	const byKey = new Map<string, TierCgroupPressure>();
+	for (const [k, v] of kv) {
+		const m = /^cg\.(tier1|tenant|ci)\.([^.]+)\.(cpu|io|memory)\.(some|full)$/.exec(k);
+		if (!m) continue;
+		const [, kind, name, res, line] = m as unknown as [
+			string,
+			TierCgroupPressure['kind'],
+			string,
+			'cpu' | 'io' | 'memory',
+			'some' | 'full',
+		];
+		const key = `${kind}:${name}`;
+		const row = byKey.get(key) ?? { kind, name, cpu: null, io: null, memory: null };
+		byKey.set(key, row);
+		const psi: CgroupPsi = row[res] ?? {
+			some300: null,
+			someUsec: null,
+			full300: null,
+			fullUsec: null,
+		};
+		const [avg, total] = v.split(',');
+		if (line === 'some') {
+			psi.some300 = num(avg);
+			psi.someUsec = num(total);
+		} else {
+			psi.full300 = num(avg);
+			psi.fullUsec = num(total);
+		}
+		row[res] = psi;
+	}
+	return [...byKey.values()];
+}
+
 /** The node-side half of a row, or `{ why }` when the output is not a whole probe. */
 export function parsePerfProbe(
 	stdout: string
@@ -266,6 +342,7 @@ export function parsePerfProbe(
 						highEvents: num(kv.get('ciMem.high')),
 					}
 				: null,
+			tiers: tiersOf(kv),
 			workers: num(kv.get('workers')),
 			adminSessions: adminSessionsOf(kv),
 			load: { one: num(one), five: num(five), fifteen: num(fifteen), cores: num(kv.get('cores')) },
