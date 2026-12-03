@@ -22,7 +22,7 @@
 #
 # Live state, because daemon-reload neither re-weights existing cgroups nor
 # moves running processes:
-#   - set-property --runtime writes each tier's values to the live cgroups,
+#   - set-property --runtime writes each tier's values, read from its files, to the live cgroups,
 #     after clearing app.slice's runtime overrides from the old layout (its
 #     memory and IO caps would otherwise outlive the files until reboot);
 #   - panes still in app.slice and claude processes outside agents.slice are
@@ -109,8 +109,25 @@ systemctl --user start agents.slice invoke.slice
 rm -f "$RUNTIME_CONTROL"/app.slice.d/50-*.conf "$RUNTIME_CONTROL"/session.slice.d/50-*.conf \
 	"$HOME"/.config/systemd/user.control/app.slice.d/50-*.conf \
 	"$HOME"/.config/systemd/user.control/session.slice.d/50-*.conf
-systemctl --user set-property --runtime session.slice CPUWeight=1000 IOWeight=1000 MemoryMin=1G MemoryLow=2G
-systemctl --user set-property --runtime app.slice CPUWeight=500 IOWeight=500 MemoryMin=7G MemoryLow=8G \
+# The runtime values are the files' own [Slice] keys, read from them: one copy
+# of each number. ManagedOOMPreference is a cgroup xattr, set below.
+slice_props() { # file... (each read on its own: one sed stream would end the
+	# first file's [Slice] range on the next file's header and skip its keys)
+	local f
+	for f in "$@"; do sed -n '/^\[Slice\]/,/^\[/{/^[A-Z][A-Za-z]*=/p}' "$f"; done |
+		grep -v '^ManagedOOMPreference='
+}
+runtime() { # unit file... [-- extra property...]
+	local unit=$1 files=() extra=() props
+	shift
+	while [ $# -gt 0 ] && [ "$1" != "--" ]; do files+=("$SRC/$1"); shift; done
+	[ "${1:-}" = "--" ] && { shift; extra=("$@"); }
+	mapfile -t props < <(slice_props "${files[@]}")
+	systemctl --user set-property --runtime "$unit" "${props[@]}" "${extra[@]}"
+}
+runtime session.slice session.slice.d/priority.conf
+# app.slice's old layout capped it; clear those caps on the live cgroup too.
+runtime app.slice app.slice.d/desktop.conf -- \
 	MemoryHigh=infinity MemoryMax=infinity MemorySwapMax=infinity IOReadBandwidthMax= IOWriteBandwidthMax=
 # An emptied IOReadBandwidthMax= drops the setting from the unit but leaves the
 # kernel's io.max line in place once a daemon-reload has passed (measured
@@ -119,9 +136,8 @@ systemctl --user set-property --runtime app.slice CPUWeight=500 IOWeight=500 Mem
 while read -r dev _; do
 	[ -n "$dev" ] && echo "$dev rbps=max wbps=max riops=max wiops=max" >"$B/app.slice/io.max"
 done <"$B/app.slice/io.max"
-systemctl --user set-property --runtime invoke.slice CPUWeight=200 IOWeight=200 MemoryLow=16G
-systemctl --user set-property --runtime ci.slice CPUWeight=25 IOWeight=25 \
-	"IOWriteBandwidthMax=/dev/mapper/hokon--vg-root 60M" "IOReadBandwidthMax=/dev/mapper/hokon--vg-root 150M"
+runtime invoke.slice invoke.slice
+runtime ci.slice ci.slice.d/priority.conf ci.slice.d/io-cap.conf
 # ManagedOOMPreference is a cgroup xattr written when the unit is realized; a
 # reload does not rewrite it on a live cgroup. invoke's scope gets it from
 # start-invoke.sh on its next start.
