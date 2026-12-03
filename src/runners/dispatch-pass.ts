@@ -34,7 +34,8 @@ import {
 	type LiveJitUnit,
 } from './ephemeral-exec-jit.js';
 import { reapJitRunners, stopFinishedUnits } from './ephemeral-exec-reap.js';
-import { finishedRunners, forgetFinishedRunner } from './dispatch-hint.js';
+import { FINISHED_TTL_MS, finishedRunners, forgetFinishedRunner } from './dispatch-hint.js';
+import { readFinishedRunners } from './finished-runner-log.js';
 import { REAP_INTERVAL_MS } from '../lib/jit-reap-cadence.js';
 import { JIT_PREFIX, WARM_PREFIX, parseJitName } from '../lib/jit-naming.js';
 import { recordCapacityLedger } from './capacity-ledger.js';
@@ -164,10 +165,18 @@ export async function runDispatchPass(
 		// Units that outlived their job. Outside the `targets` branch: a sweep
 		// with no listing due still has to stop them, and the input is the
 		// webhook's `completed` deliveries, so this costs no GitHub call.
-		const finished = finishedRunners(nowMs);
+		// The record on disk, too: the delivery may have reached the other
+		// process of the HA pair, or this one before a restart (#203).
+		const shared = readFinishedRunners(nowMs, FINISHED_TTL_MS);
+		if (shared.unreadable.length)
+			logger.warn(
+				`[ephemeral] finished-runner record unreadable (${shared.unreadable.join('; ')}): ` +
+					'only completions this process received are checked this sweep'
+			);
+		const finished = finishedRunners(nowMs, shared.finished);
 		if (finished.size) {
 			const done = await stopFinishedUnits(input.order, sh, finished, nowMs);
-			for (const name of done.settled) forgetFinishedRunner(name);
+			for (const name of done.settled) forgetFinishedRunner(name, nowMs);
 		}
 	}
 

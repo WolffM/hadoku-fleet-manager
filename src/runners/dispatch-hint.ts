@@ -51,9 +51,15 @@ const stats = {
 };
 
 export type HintVerdict =
-	{ accepted: true; hint: DispatchHint } | { accepted: false; reason: string };
+	| { accepted: true; hint: DispatchHint }
+	| {
+			accepted: false;
+			reason: string;
+			/** A `completed` delivery's JIT runner, for the caller to persist (finished-runner-log.ts). */
+			finishedRunner?: string;
+	  };
 
-function ignore(reason: string): HintVerdict {
+function ignore(reason: string): { accepted: false; reason: string } {
 	stats.ignored[reason] = (stats.ignored[reason] ?? 0) + 1;
 	return { accepted: false, reason };
 }
@@ -79,7 +85,11 @@ export function recordWorkflowJobHint(payload: unknown, nowMs = Date.now()): Hin
 		};
 	} | null;
 	if (!p || typeof p !== 'object') return ignore('not-an-object');
-	if (p.action === 'completed') recordFinishedRunner(p.workflow_job, nowMs);
+	if (p.action === 'completed') {
+		const finishedRunner = recordFinishedRunner(p.workflow_job, nowMs);
+		const v = ignore('action:completed');
+		return finishedRunner ? { ...v, finishedRunner } : v;
+	}
 	if (p.action !== 'queued') return ignore(`action:${String(p.action)}`);
 	const j = p.workflow_job;
 	const repo = p.repository?.full_name;
@@ -129,29 +139,64 @@ export function recordWorkflowJobHint(payload: unknown, nowMs = Date.now()): Hin
  * job than the one it was minted for (lane steals), and the name is what the
  * unit is called. The reap stops a live unit named here once
  * FINISHED_UNIT_GRACE_MS has passed (ephemeral-exec-reap.ts).
+ *
+ * This map is only what THIS process received. The receiving process also
+ * writes each delivery to disk (finished-runner-log.ts) and the reap merges
+ * that record in, because the process that sweeps is whichever holds the
+ * leader lock when the grace runs out, and a deploy hands the lock over in
+ * the middle of it (fleet-manager#203). `settled` keeps a name the reap has
+ * answered from coming back in from the record.
  */
 export const FINISHED_TTL_MS = 24 * 60 * 60_000;
-export const MAX_FINISHED = 500;
+/**
+ * Bound on the map. It holds a day of deliveries once the shared record is
+ * merged in: 2026-12-02 and 12-03 each queued ~3,000 jobs, and a name only
+ * leaves early when the reap settles it. Below a day's worth, an unsettled
+ * name evicted here would come straight back from the record on every sweep.
+ */
+export const MAX_FINISHED = 10_000;
 const finished = new Map<string, number>();
+/** Runner name -> when the reap settled it, epoch ms; kept for FINISHED_TTL_MS. */
+const settled = new Map<string, number>();
 
-function recordFinishedRunner(j: { runner_name?: unknown } | undefined, nowMs: number): void {
-	const name = j?.runner_name;
-	if (typeof name !== 'string' || !name.startsWith('jit-')) return;
-	stats.finished++;
+function remember(name: string, at: number): void {
 	finished.delete(name);
-	finished.set(name, nowMs);
+	finished.set(name, at);
 	while (finished.size > MAX_FINISHED) finished.delete(finished.keys().next().value!);
 }
 
-/** Runner name -> when GitHub said its job completed, epoch ms. */
-export function finishedRunners(nowMs: number): ReadonlyMap<string, number> {
+function recordFinishedRunner(
+	j: { runner_name?: unknown } | undefined,
+	nowMs: number
+): string | null {
+	const name = j?.runner_name;
+	if (typeof name !== 'string' || !name.startsWith('jit-')) return null;
+	stats.finished++;
+	remember(name, nowMs);
+	return name;
+}
+
+/**
+ * Runner name -> when GitHub said its job completed, epoch ms. `shared` is the
+ * on-disk record both processes write (finished-runner-log.ts): a name in it
+ * that this process has not settled joins the map, at the time recorded there.
+ */
+export function finishedRunners(
+	nowMs: number,
+	shared: ReadonlyMap<string, number> = new Map()
+): ReadonlyMap<string, number> {
+	for (const [k, t] of settled) if (nowMs - t > FINISHED_TTL_MS) settled.delete(k);
+	for (const [name, at] of shared)
+		if (!settled.has(name) && !finished.has(name) && nowMs - at <= FINISHED_TTL_MS)
+			remember(name, at);
 	for (const [k, t] of finished) if (nowMs - t > FINISHED_TTL_MS) finished.delete(k);
 	return finished;
 }
 
 /** Its unit is gone, by the reap's hand or its own. */
-export function forgetFinishedRunner(name: string): void {
+export function forgetFinishedRunner(name: string, nowMs = Date.now()): void {
 	finished.delete(name);
+	settled.set(name, nowMs);
 }
 
 export function pruneHints(nowMs: number): void {
@@ -188,6 +233,7 @@ export function hintStats(nowMs = Date.now()): HintStats {
 export function __resetHintsForTesting(): void {
 	hints.clear();
 	finished.clear();
+	settled.clear();
 	stats.finished = 0;
 	stats.received = 0;
 	stats.accepted = 0;

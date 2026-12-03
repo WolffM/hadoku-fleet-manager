@@ -78,6 +78,11 @@
     "why": "One-writer day files of each workflow_job queued delivery's receipt (mgmt-api writes, ci:queue-health reads). State, like decision-log-storage.ts; the runners/ catch-all would place it in ci-scheduling and make scripts/check-queue-health.mjs (observation) import a domain."
   },
   {
+    "glob": "src/runners/finished-runner-log.ts",
+    "layer": "state",
+    "why": "Day files of each workflow_job completed delivery that named a JIT runner (mgmt-api's receiving process writes, the leader's reap reads; fleet-manager#203). State, the same shape as job-queued-log.ts."
+  },
+  {
     "glob": "src/runners/warm-backoff.ts",
     "layer": "state",
     "why": "Wave 5g lane B split of ephemeral-tick.ts (plan \u00a74.3 #3): the persisted warm-fill backoff streak, same \"one declared writer, read back by something else\" shape as its neighbours above."

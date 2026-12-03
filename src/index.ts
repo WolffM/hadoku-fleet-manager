@@ -18,6 +18,7 @@ import {
 } from './fleet-loop.js';
 import { hintStats, recordWorkflowJobHint } from './runners/dispatch-hint.js';
 import { appendJobQueued } from './runners/job-queued-log.js';
+import { appendFinishedRunner } from './runners/finished-runner-log.js';
 import { router as fleetRouter } from './routes/fleet.js';
 import { startClawReboot, __stopClawRebootForTesting } from './claw-reboot.js';
 import { startBackstopTools, __stopBackstopToolsForTesting } from './backstop-tools.js';
@@ -276,8 +277,22 @@ export function createFleetManager(host: FleetHost): FleetManager {
 		snapshot: () => getRunnerHealthSnapshot(),
 		hintWorkflowJob(payload) {
 			const v = recordWorkflowJobHint(payload);
-			if (!v.accepted)
+			if (!v.accepted) {
+				// A JIT runner's job is over. Written down for whichever process
+				// holds the leader lock when its unit's grace runs out (#203).
+				if (v.finishedRunner) {
+					try {
+						appendFinishedRunner({ name: v.finishedRunner, receivedAtMs: Date.now() });
+					} catch (err) {
+						host.logger.warn(
+							`[dispatch-hint] could not record ${v.finishedRunner}'s completed job on disk ` +
+								`(only this process will stop its unit if it outlives the job): ` +
+								(err instanceof Error ? err.message : String(err))
+						);
+					}
+				}
 				return { accepted: false, reason: v.reason, dispatching: false, stats: hintStats() };
+			}
 			// The release moment of a concurrency-held job, which only this delivery
 			// records (runners/job-queued-log.ts): ci:queue-health ages from it. A
 			// failed write is logged and costs the gate only its credit for a hold.
