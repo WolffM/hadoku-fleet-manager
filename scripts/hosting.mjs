@@ -64,7 +64,6 @@ import { stateDir } from '../dist/lib/fleet-paths.js';
 import { readTenantRegistry, tenantSpec, withSteadyMb } from './lib/tenant-registry.mjs';
 import { isBackstopNode } from '../dist/lib/node-role.js';
 import { ciCeilingMb } from '../dist/lib/node-resources.js';
-import { ciShapedScript } from '../dist/runners/ci-unit-properties.js';
 import { nodeUser } from '../dist/lib/node-users.js';
 import { readDrainDoc, writeDrainDoc } from './lib/expected-down.mjs';
 import { keepStdoutWhole } from './lib/emit.mjs';
@@ -80,6 +79,7 @@ import {
 } from './lib/hosting-controller.mjs';
 import {
 	INSTALL_MAX_BYTES,
+	ciShapedScript,
 	deployScript,
 	fitProblems,
 	installScript,

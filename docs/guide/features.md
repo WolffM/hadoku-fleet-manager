@@ -359,15 +359,6 @@ is the person at the desktop: a small disk probe runs where the desktop
 runs, and the change ships only if that probe's slowest responses get
 faster, production's IO pressure and readiness latency do not get worse,
 and the lower-priority jobs keep at least a quarter of their pace.
-`scripts/io-cost-ab-tier1.mjs <node>` asks the same question of a claw,
-where the party to protect is the storage pool and the hosted apps rather
-than a desktop. In every window it starts the same write burst exactly as a
-CI job is started. It times a small read and a write with fsync on the disk
-that holds the storage pool's metadata, charged to the pool's own slice.
-The change ships only if those writes get faster, the pool's and the
-tenants' IO pressure does not rise, and CI keeps a quarter of its pace. It
-turns io.cost on and off over ssh for the windows, puts back what it found,
-and keeps nothing.
 
 Weights cannot see everything, though. On a btrfs-over-dm-crypt root, much
 of the writing is filesystem bookkeeping that no cgroup is charged for, so
