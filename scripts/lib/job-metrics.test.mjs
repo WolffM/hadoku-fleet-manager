@@ -57,14 +57,31 @@ const history = [
 	},
 ];
 
-test('a JIT row joins on jobId — the exact key the cgroup name carries', () => {
+test('a JIT row joins on its runner, the one job that runner ran (#190)', () => {
 	const { joined, unjoined } = joinMetrics(
-		[{ kind: 'jit', jobId: 101, runId: 900, node: 'claw-1', peakBytes: 2 * 1048576 }],
+		[
+			{
+				kind: 'jit',
+				jobId: 101,
+				runId: 900,
+				runner: 'jit-claw-1-x',
+				node: 'claw-1',
+				peakBytes: 2 * 1048576,
+			},
+		],
 		history
 	);
 	assert.equal(unjoined.length, 0);
-	assert.equal(joined[0].via, 'jobId');
+	assert.equal(joined[0].via, 'runner');
 	assert.equal(joined[0].unit, 'WolffM/hadoku_site/lint');
+});
+
+test('a row with no runner (written before the hook recorded one) still joins on jobId', () => {
+	const { joined } = joinMetrics(
+		[{ kind: 'jit', jobId: 101, runId: 900, node: 'claw-1', peakBytes: 2 * 1048576 }],
+		history
+	);
+	assert.equal(joined[0].via, 'jobId');
 });
 
 // ── wave 4c #102 lane C: host-load fields pass through untouched ──────────
@@ -136,22 +153,31 @@ test('a row matching nothing is COUNTED, not dropped', () => {
 	assert.equal(unjoined.length, 1);
 });
 
-test('jobId wins over the weaker key when both could match', () => {
-	const { joined } = joinMetrics(
-		[
-			{
-				jobId: 102,
-				repo: 'WolffM/hadoku-craft',
-				runId: 902,
-				runner: 'hokon',
-				node: 'claw-2',
-				peakBytes: 5,
-			},
-		],
-		history
-	);
-	assert.equal(joined[0].via, 'jobId');
-	assert.equal(joined[0].unit, 'WolffM/hadoku_site/lint');
+test('#190: a STOLEN JIT row joins the job its runner ran, never the job it was minted for', () => {
+	// Minted for job 101 (`lint`), but GitHub gave the runner job 104.
+	const stolen = {
+		repo: 'WolffM/hadoku_site',
+		runId: 905,
+		jobId: 104,
+		name: 'publish',
+		runner: 'jit-claw-1-stolen',
+		durationSec: 300,
+		conclusion: 'success',
+	};
+	const row = {
+		kind: 'jit',
+		jobId: 101,
+		runId: 900,
+		runner: 'jit-claw-1-stolen',
+		node: 'claw-1',
+		peakBytes: 5,
+	};
+	const { joined } = joinMetrics([row], [...history, stolen]);
+	assert.equal(joined[0].via, 'runner');
+	assert.equal(joined[0].unit, 'WolffM/hadoku_site/publish');
+	// Its runner not in history yet: unjoined, not filed under job 101.
+	const { unjoined } = joinMetrics([row], history);
+	assert.equal(unjoined.length, 1);
 });
 
 test('an ABSENT memory limit stays null and never becomes a ceiling of zero', () => {

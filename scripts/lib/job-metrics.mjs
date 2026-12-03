@@ -8,9 +8,12 @@
  * THE JOIN, AND WHY IT IS EXACT
  * -----------------------------
  * A JIT mint's transient unit is named
- * `jit-<node>-<repo>-j<jobId>-r<runId>-<epoch>.service`, so the hook reads the
- * numeric job id straight off its own cgroup. `jobId` is job-history's own
- * primary key, so the join is an identity match rather than a guess.
+ * `jit-<node>-<repo>-j<jobId>-r<runId>-<epoch>.service`, and that id is the job
+ * the runner was MINTED for, which is not always the job it ran: GitHub gives
+ * a runner any job its labels cover (454 of 969 claw-6 rows, 2026-12-02;
+ * fleet-manager#190). A JIT runner runs exactly one job, and both the row
+ * (`RUNNER_NAME`) and job history name the runner, so the join is on the
+ * runner name. See job-metrics-join.mjs.
  *
  * A STANDING runner's cgroup carries no job id — one long-lived unit serves many
  * jobs. There the key is `(repo, runId, runner)`, which is unique because a
