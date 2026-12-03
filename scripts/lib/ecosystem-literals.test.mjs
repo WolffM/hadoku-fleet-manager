@@ -249,7 +249,11 @@ const BASELINE = {
 	// 2026-10-24). It is where jit-provision.sh builds the payload on the node,
 	// read over ssh in the node's own $HOME; there is no controller-side
 	// environment that could name it. Spelled once, and the probe uses it.
-	hadoku: 114,
+	// 115: install-id.mjs's `hadoku/install-id` under the XDG config dir, the
+	// path dev-vault writes the machine's installation id to. It is that
+	// tool's file, not a fact about this garage, so there is nothing to
+	// resolve it from. Spelled once.
+	hadoku: 115,
 };
 
 /**

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { installHeaders } from '../lib/install-id.mjs';
 
 /** A read or write we could not make. Never a verdict about the code. */
 export class CouldNotLook extends Error {}
@@ -27,7 +28,7 @@ export async function fetchPushToken({ url, serviceKey, fetchImpl = fetch }) {
 	try {
 		res = await fetchImpl(url, {
 			method: 'POST',
-			headers: { 'X-User-Key': serviceKey, 'User-Agent': 'fleet-manager-ppe' },
+			headers: { 'X-User-Key': serviceKey, ...installHeaders(), 'User-Agent': 'fleet-manager-ppe' },
 		});
 	} catch (err) {
 		throw new CouldNotLook(`push token: ${url} unreachable (${err.message})`);

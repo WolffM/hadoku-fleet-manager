@@ -1,6 +1,12 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+import { resetInstallHeaders } from '../../scripts/lib/install-id.mjs';
 import { chunkForDiscord, standaloneHost } from '../standalone.js';
 
 /** The two paths the service may not guess. Every host below starts from these. */
@@ -42,6 +48,46 @@ test('an alert with no webhook is reported undelivered and recorded, never throw
 	assert.equal(r.posted, false);
 	assert.equal(r.sinkRecorded, true);
 	assert.ok(calls.includes('https://mon.test/health/api/unsent-alerts/record'));
+});
+
+test("an unsent alert carries the machine's install id beside the key, on a real request", async () => {
+	const id = 'fedcba9876543210fedcba9876543210';
+	const home = mkdtempSync(join(tmpdir(), 'standalone-install-'));
+	mkdirSync(join(home, 'hadoku'));
+	writeFileSync(join(home, 'hadoku', 'install-id'), `${id}\n`);
+	const savedXdg = process.env.XDG_CONFIG_HOME;
+	process.env.XDG_CONFIG_HOME = home;
+	resetInstallHeaders();
+	const seen: { path?: string; key?: unknown; install?: unknown }[] = [];
+	const server = createServer((req, res) => {
+		seen.push({
+			path: req.url,
+			key: req.headers['x-user-key'],
+			install: req.headers['x-hadoku-install'],
+		});
+		res.end('{}');
+	});
+	await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+	try {
+		const { port } = server.address() as AddressInfo;
+		const host = standaloneHost({
+			...PATHS,
+			FLEET_SERVICE_KEY: 'svc',
+			MONITORING_API_BASE: `http://127.0.0.1:${port}/health`,
+		});
+		const r = await host.alerts.post('runner down', 'runner-health');
+		assert.equal(r.sinkRecorded, true);
+	} finally {
+		server.close();
+		if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+		else process.env.XDG_CONFIG_HOME = savedXdg;
+		resetInstallHeaders();
+		rmSync(home, { recursive: true, force: true });
+	}
+	assert.deepEqual(
+		seen.filter((s) => s.path === '/health/api/unsent-alerts/record'),
+		[{ path: '/health/api/unsent-alerts/record', key: 'svc', install: id }]
+	);
 });
 
 test('a job record with no address or key is skipped, not thrown — reporting must not stop the fleet', async () => {

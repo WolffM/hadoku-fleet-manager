@@ -122,6 +122,10 @@ export const ENV_READS: readonly EnvRead[] = [
 	cli('FLEET_SPAWNER', 'spawner helper process switch'),
 	cli('FLEET_STORE_DOCTOR', 'standalone serve: doctor store switch'),
 	cli('WARM_CACHE_DISABLED', 'turns the warm cache off'),
+	cli(
+		'XDG_CONFIG_HOME',
+		"where dev-vault's install-id lives (default ~/.config), sent as X-Hadoku-Install beside a key"
+	),
 	// --- read by what the CLI spawns, never by name here -----------------------
 	base('PATH', 'every spawned tool; a fake-node test helper also reads it'),
 	base('HOME', '~/.ssh for ssh, ~/.gitconfig for git; enroll-ssh reads it'),

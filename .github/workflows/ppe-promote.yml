@@ -69,6 +69,7 @@ jobs:
           sparse-checkout: |
             /scripts/ppe/
             /scripts/lib/is-main.mjs
+            /scripts/lib/install-id.mjs
           sparse-checkout-cone-mode: false
           # Its own directory, never the workspace root: a runner's workspace
           # outlives the job, and a sparse checkout there narrowed the next

@@ -34,6 +34,9 @@ const ALLOWED = {
 	'literal:src/lib/node-users.ts': 'the registry: the one place a name and a home are spelled',
 	'literal:scripts/lib/fleet-source.mjs':
 		"`.cache/hadoku/fleet-source` is a cache directory's name, not a user",
+	'literal:scripts/lib/install-id.mjs':
+		"`hadoku/install-id` under the XDG config dir is dev-vault's file for this machine's " +
+		'installation id, read from whichever home the process has; it names no user',
 	'literal:scripts/check-identity-model.mjs':
 		'a message about website user ids (the identity-model gate), not a node user',
 	'literal:scripts/fixes/claw-admin-fix.sh':

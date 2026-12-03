@@ -51,6 +51,7 @@ import { fileURLToPath } from 'node:url';
 
 import { writeFileAtomicSync } from '../dist/lib/atomic-json.js';
 import { PKG, SKIP, SOURCE, collectUses } from './lib/consumer-imports.mjs';
+import { installHeaders } from './lib/install-id.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -157,7 +158,11 @@ export async function surfaceFromUrl(url, key, fetchImpl = fetch) {
 	let res;
 	try {
 		res = await fetchImpl(url, {
-			headers: { 'X-User-Key': key, 'User-Agent': 'fleet-manager-consumer-imports' },
+			headers: {
+				'X-User-Key': key,
+				...installHeaders(),
+				'User-Agent': 'fleet-manager-consumer-imports',
+			},
 			signal: AbortSignal.timeout(60_000),
 		});
 	} catch (err) {

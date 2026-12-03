@@ -35,6 +35,7 @@ import { createServerLogger } from '@wolffm/logger/server';
 import { createJobReporter, generateRunId } from '@wolffm/logger/jobs';
 import type { TelemetryEvent, TelemetrySink } from '@wolffm/logger';
 
+import { installHeaders } from '../scripts/lib/install-id.mjs';
 import type { FleetHost, PostDiscordResult } from './host.js';
 
 /** The package root: `dist/standalone.js` -> `..`. */
@@ -90,7 +91,7 @@ export function standaloneHost(env: Env = process.env): FleetHost {
 			if (!key) return;
 			void fetch(`${monitoringBase}/api/telemetry`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json', 'X-User-Key': key },
+				headers: { 'Content-Type': 'application/json', 'X-User-Key': key, ...installHeaders() },
 				body: JSON.stringify(event),
 			}).catch(() => {
 				// Telemetry is best-effort by contract; the line is already in PM2's log.
@@ -110,7 +111,7 @@ export function standaloneHost(env: Env = process.env): FleetHost {
 		try {
 			const resp = await fetch(`${monitoringBase}/api/unsent-alerts/record`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json', 'X-User-Key': key },
+				headers: { 'Content-Type': 'application/json', 'X-User-Key': key, ...installHeaders() },
 				body: JSON.stringify({
 					source: `fleet:${source}`,
 					payload: content,
