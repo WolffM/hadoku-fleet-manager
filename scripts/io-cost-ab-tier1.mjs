@@ -10,10 +10,15 @@
  * CI's default 100 in `user.slice` (step 2a declared both), and Garage's
  * metadata sits on the root disk CI builds on. So:
  *
- *   OFF / ON   io.cost off / on for the root disk(s), through scripts/io-cost.sh's
- *              own `on`/`off` verbs piped over ssh (the admin role already runs
- *              as root through `sudo -n` there: nothing is installed, no grant
- *              is added). The tier-1 weights are the node's, in both states.
+ *   OFF / ON   what enforces the weights on the root disk(s), by `--mode`:
+ *              `iocost` (default) io.cost off / on through scripts/io-cost.sh's
+ *              own verbs (ctrl=auto, the kernel's model, no latency targets);
+ *              `qos` io.cost on with latency targets (ctrl=user, p95 read
+ *              under `--rlat`, write under `--wlat` microseconds); `bfq` the
+ *              BFQ scheduler in place of the one found, tier 1's io.bfq.weight
+ *              set to its io.weight. All through the admin role's `sudo -n`
+ *              over ssh: nothing is installed, no grant is added, and every
+ *              switch is read back. The tier-1 weights are the node's.
  *   burst      every window, the SAME CI write load, started exactly as a CI job
  *              is (`ciShapedScript`: the CI user's runners.slice, CI's memory
  *              ceiling, OOMScoreAdjust): fio, sequential 1 MiB writes over two
@@ -30,7 +35,8 @@
  * back the state it found, also on SIGINT/SIGTERM. Nothing is persisted.
  *
  *   node scripts/io-cost-ab-tier1.mjs <node> [--windows 6] [--seconds 300]
- *        [--settle 30] [--floor 0.25] [--band 0.25] [--dry-run] [--json]
+ *        [--settle 30] [--floor 0.25] [--band 0.25] [--mode iocost|qos|bfq]
+ *        [--rlat 5000] [--wlat 10000] [--dry-run] [--json]
  *
  * `--dry-run` reads the node and prints what would run; it switches nothing.
  */
@@ -70,6 +76,7 @@ export const PREFLIGHT_SH = String.raw`set -u
 src=$(findmnt -no SOURCE / | head -n1 | sed 's/\[.*//')
 echo "disks $(lsblk -snro MAJ:MIN,TYPE "$src" | awk '$2=="disk"{printf "%s ", $1}')"
 echo "qos $(tr '\n' ';' < /sys/fs/cgroup/io.cost.qos)"
+for d in $(lsblk -snro MAJ:MIN,TYPE "$src" | awk '$2=="disk"{print $1}'); do echo "sched.$d $(sed 's/.*\[\(.*\)\].*/\1/' /sys/dev/block/$d/queue/scheduler)"; done
 for c in ${TIER1_CGROUPS.join(' ')}; do echo "weight.$c $(head -n1 /sys/fs/cgroup/$c/io.weight 2>/dev/null)"; done
 meta=$(sed -n 's/^metadata_dir *= *"\(.*\)"/\1/p' /etc/garage.toml 2>/dev/null)
 echo "meta $meta"
@@ -106,7 +113,53 @@ export function readPreflight(text) {
 		};
 	if (!m.get('fio')) return { why: 'fio is not installed' };
 	const memTotalMb = Number(m.get('memTotalMb'));
-	return { disks, state, meta: m.get('meta'), memTotalMb };
+	const sched = Object.fromEntries(disks.map((d) => [d, m.get(`sched.${d}`) ?? '']));
+	return { disks, state, sched, meta: m.get('meta'), memTotalMb };
+}
+
+/**
+ * The shell that puts the root disks in `want` (`on`/`off`) for `mode`, and
+ * fails unless it reads back. `sched` is the scheduler each disk had, which
+ * `bfq`'s OFF puts back; `qos` holds the latency targets in microseconds.
+ */
+export function switchSh(mode, want, disks, { sched = {}, rlat = 5000, wlat = 10000 } = {}) {
+	if (!['on', 'off'].includes(want)) throw new Error(`no state ${want}`);
+	if (mode === 'iocost') return ioCostVerbSh(want);
+	const lines = ['set -eu', 'Q=/sys/fs/cgroup/io.cost.qos'];
+	if (mode === 'qos') {
+		for (const d of disks) {
+			const line =
+				want === 'on'
+					? `${d} enable=1 ctrl=user rpct=95.00 rlat=${rlat | 0} wpct=95.00 wlat=${wlat | 0} min=1.00 max=10000.00`
+					: `${d} enable=0 ctrl=auto`;
+			const check = want === 'on' ? 'enable=1 ctrl=user' : 'enable=0 ctrl=auto';
+			lines.push(
+				`echo '${line}' | sudo -n tee $Q >/dev/null`,
+				`awk '$1=="${d}"' $Q | grep -q '${check}' || { echo "${d}: wrote ${check}, reads $(awk '$1=="${d}"' $Q)" >&2; exit 1; }`
+			);
+		}
+		return lines.join('\n') + '\n';
+	}
+	if (mode === 'bfq') {
+		if (want === 'on') lines.push('sudo -n modprobe bfq');
+		for (const d of disks) {
+			const to = want === 'on' ? 'bfq' : sched[d];
+			if (!/^[\w-]+$/.test(to ?? '')) throw new Error(`no scheduler to put back on ${d}`);
+			lines.push(
+				`echo ${to} | sudo -n tee /sys/dev/block/${d}/queue/scheduler >/dev/null`,
+				`grep -q '\\[${to}\\]' /sys/dev/block/${d}/queue/scheduler || { echo "${d}: wrote ${to}, reads $(cat /sys/dev/block/${d}/queue/scheduler)" >&2; exit 1; }`
+			);
+		}
+		if (want === 'on')
+			for (const c of TIER1_CGROUPS)
+				lines.push(
+					`w=$(sed -n 's/^default //p' /sys/fs/cgroup/${c}/io.weight)`,
+					`echo "$w" | sudo -n tee /sys/fs/cgroup/${c}/io.bfq.weight >/dev/null`,
+					`grep -q "^default $w$" /sys/fs/cgroup/${c}/io.bfq.weight || { echo "${c}: io.bfq.weight reads $(head -n1 /sys/fs/cgroup/${c}/io.bfq.weight), not $w" >&2; exit 1; }`
+				);
+		return lines.join('\n') + '\n';
+	}
+	throw new Error(`no mode ${mode}`);
 }
 
 /** io-cost.sh run as root with one verb, its text sent along (nothing installed). */
@@ -279,6 +332,9 @@ function args(argv) {
 		settle: 30,
 		floor: 0.25,
 		band: 0.25,
+		mode: 'iocost',
+		rlat: 5000,
+		wlat: 10000,
 		dryRun: false,
 		json: false,
 	};
@@ -290,13 +346,18 @@ function args(argv) {
 		else if (a === '--settle') o.settle = num();
 		else if (a === '--floor') o.floor = num();
 		else if (a === '--band') o.band = num();
+		else if (a === '--mode') o.mode = argv[++i];
+		else if (a === '--rlat') o.rlat = num();
+		else if (a === '--wlat') o.wlat = num();
 		else if (a === '--dry-run') o.dryRun = true;
 		else if (a === '--json') o.json = true;
 		else if (!a.startsWith('-') && !o.node) o.node = a;
 		else throw new Error(`unknown argument ${a}`);
 	}
 	if (!o.node) throw new Error('name the node: io-cost-ab-tier1.mjs <node>');
-	for (const k of ['windows', 'seconds', 'settle', 'floor', 'band'])
+	if (!['iocost', 'qos', 'bfq'].includes(o.mode))
+		throw new Error('--mode must be iocost, qos or bfq');
+	for (const k of ['windows', 'seconds', 'settle', 'floor', 'band', 'rlat', 'wlat'])
 		if (!Number.isFinite(o[k]) || o[k] < 0) throw new Error(`--${k} must be a number >= 0`);
 	if (o.seconds < 30) throw new Error('--seconds must be at least 30');
 	return o;
@@ -318,11 +379,16 @@ async function main() {
 	const pre = readPreflight(await sh(PREFLIGHT_SH));
 	if (pre.why) throw new Error(`${o.node}: ${pre.why}`);
 	if (pre.state === 'mixed') throw new Error(`${o.node}: io.cost is on for some root disks only`);
+	// qos and bfq switch from a node with io.cost off, and put that back.
+	if (o.mode !== 'iocost' && pre.state !== 'off')
+		throw new Error(`${o.node}: --mode ${o.mode} starts only from io.cost off`);
 	const machine = loadManifest().machines?.[o.node];
 	const memoryMaxMb = ciCeilingMb(machine, pre.memTotalMb);
 	log(
 		`${o.node}: root disk ${pre.disks.join(', ')}, io.cost ${pre.state}; tier 1 ${TIER1_CGROUPS.join(', ')} at ${TIER1_IO_WEIGHT}; ` +
-			`probe on ${pre.meta}'s filesystem; burst as CI under ${memoryMaxMb} MiB; ${o.windows} x ${o.seconds}s`
+			`schedulers ${Object.values(pre.sched).join(', ')}; mode ${o.mode}` +
+			(o.mode === 'qos' ? ` (p95 read ${o.rlat} us, write ${o.wlat} us)` : '') +
+			`; probe on ${pre.meta}'s filesystem; burst as CI under ${memoryMaxMb} MiB; ${o.windows} x ${o.seconds}s`
 	);
 	if (o.dryRun) {
 		process.stdout.write(
@@ -330,17 +396,25 @@ async function main() {
 		);
 		return;
 	}
-	const start = pre.state;
+	// For qos and bfq the node starts OFF (checked above), whatever io.cost read.
+	const start = o.mode === 'iocost' ? pre.state : 'off';
 	let state = start;
 	const set = async (want) => {
 		if (state === want) return;
-		await sh(ioCostVerbSh(want));
+		state = 'switching';
+		await sh(switchSh(o.mode, want, pre.disks, { sched: pre.sched, rlat: o.rlat, wlat: o.wlat }));
 		state = want;
 	};
 	const restore = async () => {
-		await set(start).catch((e) => log(`RESTORE FAILED, io.cost may be ${state}: ${e.message}`));
+		if (state !== start) {
+			// A switch that failed halfway is put back as if it had landed.
+			if (state === 'switching') state = 'on';
+			await set(start).catch((e) =>
+				log(`RESTORE FAILED, the node may still be ${o.mode} on: ${e.message}`)
+			);
+		}
 		await sh(`sudo -n rm -rf ${PROBE_DIR}`).catch(() => {});
-		log(`restored io.cost ${start}`);
+		log(`restored ${o.mode} ${start} (schedulers ${Object.values(pre.sched).join(', ')})`);
 	};
 	for (const sig of ['SIGINT', 'SIGTERM'])
 		process.on(sig, () => restore().finally(() => process.exit(130)));
@@ -383,6 +457,8 @@ async function main() {
 	}
 	const result = {
 		node: o.node,
+		mode: o.mode,
+		...(o.mode === 'qos' ? { rlat: o.rlat, wlat: o.wlat } : {}),
 		disks: pre.disks,
 		start,
 		windows,

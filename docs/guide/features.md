@@ -366,8 +366,12 @@ CI job is started. It times a small read and a write with fsync on the disk
 that holds the storage pool's metadata, charged to the pool's own slice.
 The change ships only if those writes get faster, the pool's and the
 tenants' IO pressure does not rise, and CI keeps a quarter of its pace. It
-turns io.cost on and off over ssh for the windows, puts back what it found,
-and keeps nothing.
+turns the change on and off over ssh for the windows, puts back what it
+found, and keeps nothing. It tries three ways of making the disk honour the
+weights: io.cost with the kernel's own settings (`--mode iocost`), io.cost
+told how slow a read or write may get (`--mode qos`), and the BFQ scheduler
+(`--mode bfq`). The first, on claw-10 on 2026-12-03, made Garage's typical
+write faster and its slowest ones slower, so it was not kept.
 
 Weights cannot see everything, though. On a btrfs-over-dm-crypt root, much
 of the writing is filesystem bookkeeping that no cgroup is charged for, so

@@ -12,6 +12,7 @@ import {
 	ioCostVerbSh,
 	readPreflight,
 	readWindow,
+	switchSh,
 	verdict,
 } from './io-cost-ab-tier1.mjs';
 import { TIER1_IO_WEIGHT } from '../dist/lib/node-resources.js';
@@ -35,9 +36,10 @@ const PRE = (over = {}) =>
 		.join('\n');
 
 test('a zone with tier 1 weighed and its metadata on the root disk is ready, and its io.cost state is read', () => {
-	assert.deepEqual(readPreflight(PRE()), {
+	assert.deepEqual(readPreflight(PRE({ 'sched.8:0': 'mq-deadline' })), {
 		disks: ['8:0'],
 		state: 'off',
+		sched: { '8:0': 'mq-deadline' },
 		meta: '/var/lib/garage/meta',
 		memTotalMb: 15915,
 	});
@@ -135,4 +137,37 @@ test("it ships only when Garage's p99 falls, tier 1 holds the band, and CI keeps
 	assert.match(verdict([win('off', 60, 2, 280), win('on', 20, 2, 60)]).why, /kept 21%/);
 	assert.match(verdict([win('off', 60, 2, null), win('on', 20, 2, 60)]).why, /no measured pace/);
 	assert.equal(verdict([win('off', 60, 2, 280)]).ships, null);
+});
+
+test('each mode switches the root disks its own way, reads every write back, and puts back what it found', () => {
+	const qosOn = switchSh('qos', 'on', ['8:0', '259:0'], { rlat: 5000, wlat: 10000 });
+	for (const d of ['8:0', '259:0'])
+		assert.match(
+			qosOn,
+			new RegExp(`^echo '${d} enable=1 ctrl=user rpct=95.00 rlat=5000 wpct=95.00 wlat=10000 `, 'm')
+		);
+	assert.match(qosOn, /grep -q 'enable=1 ctrl=user' \|\| \{/);
+	assert.match(
+		switchSh('qos', 'off', ['8:0']),
+		/^echo '8:0 enable=0 ctrl=auto'/m,
+		'the targets go with it'
+	);
+
+	const bfqOn = switchSh('bfq', 'on', ['8:0'], { sched: { '8:0': 'mq-deadline' } });
+	assert.match(bfqOn, /^sudo -n modprobe bfq$/m);
+	assert.match(bfqOn, /^echo bfq \| sudo -n tee \/sys\/dev\/block\/8:0\/queue\/scheduler/m);
+	for (const c of TIER1_CGROUPS)
+		assert.match(bfqOn, new RegExp(`/sys/fs/cgroup/${c}/io\\.bfq\\.weight`));
+	const bfqOff = switchSh('bfq', 'off', ['8:0'], { sched: { '8:0': 'none' } });
+	assert.match(bfqOff, /^echo none \| sudo -n tee/m, 'the scheduler it found, not a default');
+	assert.doesNotMatch(bfqOff, /modprobe|io\.bfq\.weight/);
+	assert.throws(() => switchSh('bfq', 'off', ['8:0'], { sched: {} }), /no scheduler to put back/);
+	assert.throws(
+		() => switchSh('bfq', 'off', ['8:0'], { sched: { '8:0': 'x; rm -rf /' } }),
+		/no scheduler/
+	);
+
+	assert.match(switchSh('iocost', 'on', ['8:0']), /sudo -n bash "\$t" on/);
+	assert.throws(() => switchSh('qos', 'maybe', ['8:0']), /no state/);
+	assert.throws(() => switchSh('ionice', 'on', ['8:0']), /no mode/);
 });
