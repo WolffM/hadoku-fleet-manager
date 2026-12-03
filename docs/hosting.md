@@ -71,6 +71,15 @@ slice that is not guaranteed, from its record (fleet-manager#31). A slice the
 re-assert does not fix pages once, then daily; a node that did not answer is
 logged, not paged, because node-status pages it already.
 
+It also re-asserts one guaranteed slice per node whose CI line sits over a
+tier-1 system slice's guarantee (the advisory `hosting-ci-headroom-tier1`;
+`REASSERT_REPAIRS` in `src/lib/node-resources.ts`). Garage's `garage.slice`
+holds 1.5 GiB on each zone, and CI's `MemoryHigh` must leave it, so a
+guarantee that changes moves CI's line within the hour, with no restart (a
+re-assert restarts a tenant only when a unit's text changed). On 2026-12-03 the
+first such line was moved by hand on claw-8, claw-9 and claw-10. An advisory
+that survives its re-assert stays an advisory, never a page.
+
 The same pass sweeps **every** node's pm2 daemons, not only the nodes a tenant
 holds, for a pm2 tenant's app under another user: running, or saved in a dump
 that a reboot brings back (`lib/hosting-pm2-strays.mjs`, fleet-manager#43). A

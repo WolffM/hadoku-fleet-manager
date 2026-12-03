@@ -5,7 +5,8 @@
  *
  * ONE `fleet hosting --check --json`, then `fleet hosting <node> --tenant <t>
  * --reassert --json` for each slice that is not guaranteed and that the node
- * side can repair (lib/hosting-verify.mjs says which), then that re-assert's
+ * side can repair (lib/hosting-verify.mjs says which; also one guaranteed slice
+ * per node whose CI line sits over a tier-1 guarantee), then that re-assert's
  * own judgement of the node. Both through the door the operator runs: this
  * script decides nothing about a slice the door does not.
  *
@@ -50,6 +51,7 @@ import { judgeRedundancy } from './lib/hosting-redundancy.mjs';
 import { judgeTenantDrift, repoOfSource } from './lib/tenant-drift.mjs';
 import { planVerify } from './lib/hosting-verify.mjs';
 import { stateDir } from '../dist/lib/fleet-paths.js';
+import { REASSERT_REPAIRS } from '../dist/lib/node-resources.js';
 import { readHostingDoc } from '../dist/runners/hosting-record.js';
 import { runFleetScript } from './lib/run-fleet-script.mjs';
 import { readTenantRegistry, registerTenant, tenantSpecFrom } from './lib/tenant-registry.mjs';
@@ -71,7 +73,8 @@ const log = (...a) => emitter.log(...a);
 
 if (args.includes('--help') || args.includes('-h')) {
 	log('fleet hosting-verify [--dry-run] [--json]');
-	log('  check every hosted slice from its node; re-assert the ones not guaranteed.');
+	log('  check every hosted slice from its node; re-assert the ones not guaranteed,');
+	log('  and one slice per node whose CI line a tier-1 guarantee moved.');
 	process.exit(0);
 }
 
@@ -126,7 +129,21 @@ async function main() {
 			[item.node, '--tenant', item.tenant, '--reassert', '--json'],
 			{ timeoutMs: REASSERT_TIMEOUT_MS }
 		);
-		if (r.json?.ok === true && r.json.state === 'guaranteed') {
+		const still = (r.json?.findings ?? []).filter((f) => REASSERT_REPAIRS.has(f.category));
+		if (item.advisory && r.json?.ok === true && still.length) {
+			// Shipped quiet: a CI line the re-assert did not move is advised, not paged.
+			for (const f of still)
+				advisories.push({
+					node: item.node,
+					tenant: item.tenant,
+					facet: item.facet,
+					category: f.category,
+					why: f.why,
+				});
+			log(
+				`advisory    ${item.node} ${item.facet}: re-asserted, still ${still.map((f) => f.category).join(', ')}`
+			);
+		} else if (r.json?.ok === true && r.json.state === 'guaranteed') {
 			converged.push({ ...item, changed: 're-asserted' });
 			changed.push({ node: item.node, facet: item.facet, changed: 're-asserted' });
 			log(`converged   ${item.node} ${item.facet}: ${item.before}`);

@@ -62,7 +62,7 @@ test("an unregistered tenant cannot be re-deployed; a slice past its end is --re
 	assert.equal(p.lapsed[0].tenant, 'cardtable');
 });
 
-test('an advisory finding alone is not a repair: only the state decides', () => {
+test('an advisory a re-assert cannot repair is not a repair', () => {
 	const p = planVerify(
 		[
 			row('cardtable', {
@@ -82,4 +82,51 @@ test('a SHRINK past its end is still the full slice: repaired like one, never fi
 	);
 	assert.deepEqual(p.lapsed, []);
 	assert.equal(p.repair[0].tenant, 'cardtable');
+});
+
+const tier1 = {
+	class: 'advisory',
+	category: 'hosting-ci-headroom-tier1',
+	why: "runners.slice's memory.high is 8235 MiB, over 6699",
+};
+
+test('a CI line over a tier-1 guarantee is re-asserted once per node, though the slice is guaranteed', () => {
+	const p = planVerify(
+		[
+			row('cardtable', { node: 'claw-8', state: 'guaranteed', findings: [tier1] }),
+			row('watchparty', { node: 'claw-8', state: 'guaranteed', findings: [tier1] }),
+			row('cardtable', { node: 'claw-9', state: 'guaranteed', findings: [tier1] }),
+		],
+		NOW
+	);
+	assert.deepEqual(
+		p.repair.map((r) => [r.node, r.tenant, r.advisory]),
+		[
+			['claw-8', 'cardtable', true],
+			['claw-9', 'cardtable', true],
+		]
+	);
+	assert.equal(p.repair[0].before, `hosting-ci-headroom-tier1: ${tier1.why}`);
+});
+
+test('a node whose not-guaranteed slice is re-asserted gets no second re-assert for its CI line', () => {
+	const p = planVerify(
+		[
+			row('cardtable', { node: 'claw-8', state: 'guaranteed', findings: [tier1] }),
+			row('watchparty', { node: 'claw-8' }),
+		],
+		NOW
+	);
+	assert.deepEqual(
+		p.repair.map((r) => [r.tenant, r.advisory ?? false]),
+		[['watchparty', false]]
+	);
+});
+
+test('a guaranteed slice past its end is not re-asserted for its CI line', () => {
+	const p = planVerify(
+		[row('cardtable', { state: 'guaranteed', findings: [tier1], until: '2026-10-31T17:00:00Z' })],
+		NOW
+	);
+	assert.deepEqual(p.repair, []);
 });

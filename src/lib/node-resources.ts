@@ -195,6 +195,13 @@ export function takeTier1Min(out: string | null): { rest: string; holds: Tier1Ho
 export const tier1HeldMb = (holds: readonly Tier1Hold[]): number =>
 	holds.reduce((sum, h) => sum + h.mb, 0);
 
+/**
+ * Advisory categories a re-assert of the node's slice repairs. The CI line is
+ * the NODE's, written by every tenant's re-assert, so one re-assert per node
+ * clears it. hosting-verify re-asserts a guaranteed slice only for these.
+ */
+export const REASSERT_REPAIRS: ReadonlySet<string> = new Set(['hosting-ci-headroom-tier1']);
+
 /** A finding about the CI line a node's `runners.slice` carries. */
 export interface CiLineFinding {
 	class: 'blocking' | 'advisory';
@@ -209,7 +216,9 @@ export interface CiLineFinding {
  * into global reclaim) and less the tier-1 system slices' guarantee. That last
  * share is a NEW line, so it advises first (AGENTS.md, "ship a new check
  * quiet"): the tenant's own memory is held either way, and `fleet hosting
- * <node> --reassert` writes the line that leaves it.
+ * <node> --reassert` writes the line that leaves it. The hourly
+ * hosting-verify runs that re-assert itself ({@link REASSERT_REPAIRS}), so a
+ * tier-1 guarantee that changes moves the CI line within the hour.
  */
 export function ciLineFindings(i: {
 	maxRead: string | null;
@@ -242,7 +251,7 @@ export function ciLineFindings(i: {
 			{
 				class: 'advisory',
 				category: 'hosting-ci-headroom-tier1',
-				why: `runners.slice's memory.high is ${i.highMb} MiB, over ${tier1Line} (less the tier-1 slices' ${i.tier1Mb} MiB guarantee too): fleet hosting <node> --reassert`,
+				why: `runners.slice's memory.high is ${i.highMb} MiB, over ${tier1Line} (less the tier-1 slices' ${i.tier1Mb} MiB guarantee too): hosting-verify re-asserts it within the hour, or fleet hosting <node> --reassert`,
 			},
 		];
 	return [];
