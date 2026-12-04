@@ -452,7 +452,22 @@ done
 #   tools/<tool>/<version>   neither the version dir nor its .marker is recent
 #   repos/<hash>             per-checkout state, nothing recent at depth <=2
 #   repos/<hash>/results/*   the lint-result cache of a live checkout, by entry
+# A Python venv whose own tool cannot EXECUTE goes whatever its age, newest
+# included: it fails every scan that needs it, and trunk rebuilds a missing
+# one correctly. The ci-user cutover left 24 such venvs (bandit, black,
+# isort, yamllint) on claw-1/3/4/5/6/8/9, naming /home/<admin> or a python3
+# re-pointed at the bare home ("execve failed: Permission denied"), and the
+# `trunk-linters` probe refuses a node that holds one.
 TRUNK_ROOT="$HOME/.cache/trunk"
+venv_runs() { # version dir: its tool --version, or its python3
+	local tool
+	tool=$(basename "$(dirname "$1")")
+	if [ -e "$1/bin/$tool" ]; then
+		timeout 60 "$1/bin/$tool" --version >/dev/null 2>&1
+	else
+		timeout 60 "$1/bin/python3" -c pass >/dev/null 2>&1
+	fi
+}
 recent() { [ -n "$(find "$@" -maxdepth 0 -mtime "-$TRUNK_KEEP_DAYS" -print -quit 2>/dev/null)" ]; }
 sweep_trunk() {
 	[ -d "$TRUNK_ROOT" ] || return 0
@@ -465,7 +480,13 @@ sweep_trunk() {
 		newest="${newest%/}"
 		for v in "$t"/*/; do
 			v="${v%/}"
-			[ -d "$v" ] && [ "$v" != "$newest" ] || continue
+			[ -d "$v" ] || continue
+			if [ -f "$v/pyvenv.cfg" ] && ! venv_runs "$v"; then
+				drop "$v" trunk
+				[ "$APPLY" = 1 ] && rm -f -- "$v.marker" "$v.lock"
+				continue
+			fi
+			[ "$v" != "$newest" ] || continue
 			recent "$v" "$v.marker" && continue
 			drop "$v" trunk
 			[ "$APPLY" = 1 ] && rm -f -- "$v.marker" "$v.lock"

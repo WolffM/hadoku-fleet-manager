@@ -2,6 +2,7 @@
   "scripts/capability-probe.sh": 1177,
   "scripts/check-egress-slices.mjs": 1030,
   "scripts/ci-throttle.sh": 1036,
+  "scripts/clean-runner-debris.sh": 821,
   "scripts/deploy-runners-slice.mjs": 1110,
   "scripts/hosting.mjs": 881,
   "scripts/lib/hosting.mjs": 1093,

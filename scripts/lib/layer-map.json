@@ -1267,6 +1267,13 @@
     "why": "fleet-manager#65: when each node's bounded caches were last fully swept. Written by clean-runner-debris.mjs (lifecycle) and read by refresh-cycle-live.mjs (lifecycle) to give a node every night skipped a drained sweep turn. part: run because it reads and writes the state dir."
   },
   {
+    "glob": "scripts/lib/clean-runner-debris-fixtures.mjs",
+    "layer": "domain",
+    "domain": "lifecycle",
+    "part": "run",
+    "why": "clean-runner-debris's test rig (fixture tree, aging, stub bin, run), moved out of clean-runner-debris.test.mjs so the trunk sweep's suite shares it rather than copying it. Same bucket as clean-runner-debris.mjs, the sweep it drives."
+  },
+  {
     "glob": "scripts/lib/refresh-cycle-fixtures.mjs",
     "layer": "domain",
     "domain": "lifecycle",
