@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { deriveJobReserves, jobNameAliases } from './demand-derive.mjs';
-import { displayNamesByRunner } from './reconcile-job-reserves.mjs';
+import { jobsByRunner } from './reconcile-job-reserves.mjs';
 
 const MiB = 1048576;
 const NOW = Date.now();
@@ -73,19 +73,21 @@ test('#190: a kept floor carries its pairs forward, merged with this window', ()
 	assert.deepEqual(out, { 'judge forge-jvm': 'forge-jvm-judge', 'publish (x)': 'publish' });
 });
 
-test('#190: the join is on the runner, and a runner that served two names joins nothing', () => {
+test('#190: the join is on the runner, and a runner that served two jobs joins nothing', () => {
 	const history = [
-		{ runner: 'jit-claw-6-hadoku-cardtabl-j1-r1-1', name: 'unit (1/2)' },
-		{ runner: 'jit-claw-6-hadoku-cardtabl-j2-r1-2', name: 'judge forge-jvm' },
-		{ runner: 'hokon-standing', name: 'check' },
-		{ runner: 'hokon-standing', name: 'deploy' },
+		{ repo: 'WolffM/c', runner: 'jit-claw-6-hadoku-cardtabl-j1-r1-1', name: 'unit (1/2)' },
+		{ repo: 'WolffM/c', runner: 'jit-claw-6-hadoku-cardtabl-j2-r1-2', name: 'judge forge-jvm' },
+		{ repo: 'WolffM/c', runner: 'hokon-standing', name: 'check' },
+		{ repo: 'WolffM/c', runner: 'hokon-standing', name: 'deploy' },
+		{ repo: 'WolffM/a', runner: 'two-repos', name: 'check' },
+		{ repo: 'WolffM/b', runner: 'two-repos', name: 'check' },
 		{ runner: 'no-name' },
 	]
 		.map((r) => JSON.stringify(r))
 		.join('\n');
-	const byRunner = displayNamesByRunner(history + '\n{"partial');
+	const byRunner = jobsByRunner(history + '\n{"partial');
 	assert.deepEqual(Object.fromEntries(byRunner), {
-		'jit-claw-6-hadoku-cardtabl-j1-r1-1': 'unit (1/2)',
-		'jit-claw-6-hadoku-cardtabl-j2-r1-2': 'judge forge-jvm',
+		'jit-claw-6-hadoku-cardtabl-j1-r1-1': { repo: 'WolffM/c', name: 'unit (1/2)' },
+		'jit-claw-6-hadoku-cardtabl-j2-r1-2': { repo: 'WolffM/c', name: 'judge forge-jvm' },
 	});
 });

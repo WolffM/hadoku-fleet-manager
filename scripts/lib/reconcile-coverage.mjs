@@ -127,6 +127,21 @@ export function buildCoverageDoc(ctx) {
 							`display name by runner`
 			);
 		}
+		// THE HARVEST JOIN IS SAID TOO (2026-12-04). An unjoined JIT row is
+		// judged by its cache-inclusive peak, the stricter rule, so the write goes
+		// ahead; a node whose harvest could not be read is still named.
+		const hv = reserves.harvest;
+		if (hv) {
+			log(
+				`jobP95Mb: ${hv.joined} of ${hv.joined + hv.unjoined} JIT row(s) joined to their ` +
+					`harvested unreclaimable peak; ${hv.killed} OOM-killed job(s) with no metrics ` +
+					`row added as capped` +
+					(hv.killedUnnamed ? ` (${hv.killedUnnamed} more not in job history)` : '') +
+					(hv.unreadable.length
+						? `; harvest unreadable on ${hv.unreadable.map((u) => `${u.node} (${u.why})`).join(', ')}`
+						: '')
+			);
+		}
 		facets = {};
 		for (const repo of repoList) {
 			const { facets: repoFacets, unreadable } = deriveFacets(repo, mounted);

@@ -389,7 +389,7 @@ export const RESERVE_DRIFT_PCT = 25;
  * (the caller joins it from job history, see `reconcile-job-reserves.mjs`);
  * {@link jobFloorSplit} turns those into the roster's `jobNames` (#190).
  *
- * @param {Array<{repo?: string, ts?: string, job?: string|null, name?: string|null, peakBytes?: number|null, limitBytes?: number|null, oomKill?: number|null}>} rows
+ * @param {Array<{repo?: string, ts?: string, job?: string|null, name?: string|null, peakBytes?: number|null, limitBytes?: number|null, oomKill?: number|null, unreclaimablePeakBytes?: number|null, harvestClipped?: boolean}>} rows
  * @param {{repos: string[], nowMs: number, windowDays: number, minRuns?: number, previousByRepo?: Record<string, {mb: number, basis: string, runs: number, lowerBound?: boolean, measuredAt?: string, measuredMb?: number}>}} opts
  */
 export function deriveJobReserves(
@@ -407,12 +407,14 @@ export function deriveJobReserves(
 			continue;
 		}
 		if (at < since) continue;
+		const clipped = isClippedRow(r);
 		usable.push({
 			repo: r.repo,
 			job: typeof r.job === 'string' && r.job ? r.job : null,
 			name: typeof r.name === 'string' && r.name ? r.name : null,
 			mb: mb(r.peakBytes),
-			clipped: isClippedRow(r),
+			floorMb: floorFigureMb(r, clipped),
+			clipped,
 		});
 	}
 	const fleetP95Mb = percentile(
@@ -498,7 +500,8 @@ export function deriveJobReserves(
  * claws for "needing" 13.6 GB. So beside the repo's `mb` this returns:
  *
  *   - `jobFloorsMb`: each capped job's floor, its highest capped peak, raised
- *     to its own p95 once it has `minRuns` rows (the repo rule, per job);
+ *     to the p95 of its own floor figures ({@link floorFigureMb}) once it has
+ *     `minRuns` rows (the repo rule, per job);
  *   - `unclippedJobs`: the jobs seen in the window that were never capped.
  *
  * NULL, and so the repo floor for every job, when the split cannot be
@@ -512,7 +515,7 @@ export function deriveJobReserves(
  * each display name ran as, so placement can find the floor a display name
  * belongs to (#190).
  *
- * @param {Array<{job: string|null, name?: string|null, mb: number, clipped: boolean}>} own
+ * @param {Array<{job: string|null, name?: string|null, mb: number, floorMb?: number, clipped: boolean}>} own
  * @param {{lowerBound?: boolean, jobFloorsMb?: Record<string, number>, unclippedJobs?: string[], jobNames?: Record<string, string>}|null|undefined} prev
  * @param {number} minRuns
  */
@@ -531,17 +534,15 @@ export function jobFloorSplit(own, prev, minRuns) {
 		if (!byJob.has(r.job)) byJob.set(r.job, []);
 		byJob.get(r.job).push(r);
 	}
+	// Each row's FLOOR figure (`floorFigureMb`): a capped row's limit, an
+	// uncapped one's unreclaimable peak where the harvest sampled it. A row
+	// without `floorMb` (a caller older than it) counts its `mb`.
+	const figure = (r) => r.floorMb ?? r.mb;
 	for (const [job, rows] of byJob) {
 		seen.add(job);
-		const capped = rows.filter((r) => r.clipped).map((r) => r.mb);
+		const capped = rows.filter((r) => r.clipped).map(figure);
 		if (!capped.length) continue;
-		const p95 =
-			rows.length >= minRuns
-				? percentile(
-						rows.map((r) => r.mb),
-						0.95
-					)
-				: 0;
+		const p95 = rows.length >= minRuns ? percentile(rows.map(figure), 0.95) : 0;
 		floors.set(job, Math.max(floors.get(job) ?? 0, ...capped, p95 ?? 0));
 	}
 	if (!floors.size) return null;
@@ -633,15 +634,67 @@ export const NEAR_CAP_FRACTION = 0.98;
  * was measured this way three times running (#26, #76): one OOM-killed at
  * hokon's 4,096 MB, two pinned at claw-2's and claw-4's 6,313 MB slice
  * ceiling. None of the three is "the job needed exactly this much."
+ *
+ * A ROW JOINED TO ITS HARVEST WINDOW IS JUDGED ON WHAT IT COULD NOT GIVE BACK
+ * (2026-12-04). `peakBytes` counts page cache, and a build's cache grows to
+ * whatever room its unit has: bomberman's `game-check` read 13,596 of
+ * claw-5's 13,830 MB on 2026-11-29 with 11.9 GB of it file pages, a sampled
+ * unreclaimable peak of 2,358 MB and `maxEvents` 0 (the kernel never once
+ * reached the limit). The near-cap rule called that capped, the floor became
+ * 13,596 MB, and only claw-9 could take the job for five days. Every one of
+ * the 213 capped rows in the 14 days to 2026-12-04 came from that rule, none
+ * from `oomKill`: a killed job's runner dies before its job-completed hook
+ * runs, so the harvest's 24 killed windows have no metrics row at all. So when
+ * `unreclaimablePeakBytes` is on the row (anon + shmem, sampled by
+ * `runner-mem-harvest.py`; see `job-metrics-harvest.mjs`), the row is capped
+ * when the harvest saw a kill, or when that figure came within
+ * {@link UNRECLAIMABLE_NEAR_CAP_FRACTION} of the limit. A row with no harvest
+ * window keeps the rule above.
  */
 export function isClippedRow(r) {
 	if (typeof r?.peakBytes !== 'number' || !Number.isFinite(r.peakBytes)) return false;
 	if (typeof r.oomKill === 'number' && r.oomKill > 0) return true;
-	return (
-		typeof r.limitBytes === 'number' &&
-		r.limitBytes > 0 &&
-		r.peakBytes >= r.limitBytes * NEAR_CAP_FRACTION
-	);
+	if (r.harvestClipped === true) return true;
+	const limited = typeof r.limitBytes === 'number' && r.limitBytes > 0;
+	if (hasUnreclaimable(r)) {
+		return limited && r.unreclaimablePeakBytes >= r.limitBytes * UNRECLAIMABLE_NEAR_CAP_FRACTION;
+	}
+	return limited && r.peakBytes >= r.limitBytes * NEAR_CAP_FRACTION;
+}
+
+/**
+ * How near its limit a run's sampled UNRECLAIMABLE peak may come before the
+ * run counts as capped.
+ *
+ * Unreclaimable memory cannot be evicted (CI units run with
+ * `MemorySwapMax=0`), so a job whose anon need passes its limit is killed, and
+ * one that lives near the limit has squeezed its own page cache, including
+ * the toolchain it is executing, down to almost nothing. Measured over the 14
+ * days to 2026-12-04: the harvest's 24 OOM-killed windows were last sampled at
+ * 0.88-0.99 of their cap in all but three (one sample missed a spike), while
+ * runs that only filled their cache peaked at 0.63 of it or less. 0.85 sits
+ * under the kills and well above the cache fills.
+ */
+export const UNRECLAIMABLE_NEAR_CAP_FRACTION = 0.85;
+
+function hasUnreclaimable(r) {
+	return typeof r?.unreclaimablePeakBytes === 'number' && Number.isFinite(r.unreclaimablePeakBytes);
+}
+
+/**
+ * The figure a row gives a FLOOR, in MB: what the job could not do without.
+ *
+ * A capped row's own `peakBytes`, the limit it hit, because its true need is
+ * above that. Otherwise its sampled unreclaimable peak when the harvest has
+ * one, since the cache share of `peakBytes` is the unit's room rather than
+ * the job's need (claw-9 let the same `game-check` grow to 21,616 MB, 3,276 MB
+ * of it unreclaimable). `peakBytes` only when there is no harvest window.
+ *
+ * @param {{peakBytes: number, unreclaimablePeakBytes?: number|null}} r
+ * @param {boolean} clipped
+ */
+export function floorFigureMb(r, clipped) {
+	return !clipped && hasUnreclaimable(r) ? mb(r.unreclaimablePeakBytes) : mb(r.peakBytes);
 }
 
 /**

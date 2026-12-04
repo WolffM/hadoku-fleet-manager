@@ -253,7 +253,11 @@ const BASELINE = {
 	// path dev-vault writes the machine's installation id to. It is that
 	// tool's file, not a fact about this garage, so there is nothing to
 	// resolve it from. Spelled once.
-	hadoku: 115,
+	// 116: job-metrics-harvest.mjs reads `hadoku/runner-mem/samples.jsonl`
+	// under the node's XDG state dir (2026-12-04), the path
+	// runner-mem-harvest.py writes on that node. Read over ssh in the node's own
+	// $HOME, so there is no controller-side setting to resolve it from.
+	hadoku: 116,
 };
 
 /**

@@ -2707,6 +2707,13 @@
     "why": "Wave shrink-1 lane D, pure move: job-metrics.mjs's metric-row-to-job-history join. Same bucket as job-metrics.mjs."
   },
   {
+    "glob": "scripts/lib/job-metrics-harvest.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "2026-12-04: reads runner-mem-harvest.py's sampled unreclaimable peak per JIT unit and joins it onto the job-metrics row of the same unit. Same bucket as job-metrics-read.mjs, whose read contract it reuses."
+  },
+  {
     "glob": "scripts/lib/job-metrics-cost.mjs",
     "layer": "domain",
     "domain": "observation",
