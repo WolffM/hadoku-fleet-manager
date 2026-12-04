@@ -146,13 +146,26 @@ export async function runDispatchTick(
 	/** `repo#runId` of hinted runs the listing did not show, probed on the hint's word. */
 	const hintedOnly = new Set<string>();
 
-	// STAMPED BEFORE THE AWAITS, for the reason the reap gate is: a slow pass must
-	// not let the next one in behind it and double the cost this was gated to
-	// bound. Decided once for the whole tick so every repo in the fan-out agrees.
-	// Not consulted on a triggered pass: `subCadence` marks when asked, so asking
-	// here would spend the full pass's turn on a partial one.
-	const recoveryDue =
-		!input.triggered && subCadence(RECOVERY_CADENCE_NAME, RECOVERY_INTERVAL_MS, nowMs);
+	/**
+	 * RECOVERY IS DUE PER REPO, and only a pass that READ the repo spends it.
+	 *
+	 * It was one clock for the whole tick, marked by whichever full pass first
+	 * found it due. A full pass polls only the repos not read in the last
+	 * `coldIntervalMs` (10 s), and full passes come from two clocks: the 15 s
+	 * timer and the fast loop. When the two land within 10 s of each other the
+	 * second polls almost nothing, and if recovery fell due on it, the turn was
+	 * spent on a pass that never listed the repos holding stranded runs.
+	 * RECOVERY_INTERVAL_MS is a whole multiple of both periods, so the next turn
+	 * landed on the same kind of pass, and only drift ever moved it off. On
+	 * 2026-12-04 hadoku-cardtable's forge runs were probed at 07:02, 07:12 and
+	 * 07:22Z, then never again until re-run by hand at 08:13, with claw-9 and
+	 * claw-4 idle from 07:54. Asked inside `queuedCandidates`, after this
+	 * repo's listing was read and before any jobs probe awaits, so a turn is
+	 * spent exactly when its probes can run. Not on a triggered pass: that
+	 * polls only hinted repos and must not spend a full pass's turn.
+	 */
+	const recoveryDueFor = (repo: string): boolean =>
+		!input.triggered && subCadence(`${RECOVERY_CADENCE_NAME}:${repo}`, RECOVERY_INTERVAL_MS, nowMs);
 
 	// READ ONCE PER TICK, like the reap gate, so every repo in the fan-out below
 	// agrees about what is declared. One readdir of a directory that is empty
@@ -314,7 +327,12 @@ export async function runDispatchTick(
 		// into the same list rather than writing a second path is deliberate —
 		// two probe paths would be two places for the "no jobs" guard to be
 		// forgotten, and forgetting it is what burns a slot an hour forever.
-		return recoveryDue ? [...mintable, ...stranded.slice(0, MAX_RECOVERY_PROBES)] : mintable;
+		// Asked only when there is something to recover: an empty `stranded`
+		// spends no turn, so a run that strands a minute later is not made to wait
+		// out an interval nobody used.
+		return stranded.length && recoveryDueFor(repo)
+			? [...mintable, ...stranded.slice(0, MAX_RECOVERY_PROBES)]
+			: mintable;
 	};
 
 	/**

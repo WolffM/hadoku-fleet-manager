@@ -350,3 +350,12 @@ export function __resetSubCadenceForTesting(): void {
 export function __resetSubCadenceKeyForTesting(name: string): void {
 	lastRunAtMs.delete(name);
 }
+
+/**
+ * Test seam: forget every gate whose name starts with `prefix`. For a gate
+ * keyed per subject (`dispatch-tick:recovery:<repo>`), whose names a test
+ * cannot list in advance. Not part of the supported API.
+ */
+export function __resetSubCadencePrefixForTesting(prefix: string): void {
+	for (const name of [...lastRunAtMs.keys()]) if (name.startsWith(prefix)) lastRunAtMs.delete(name);
+}

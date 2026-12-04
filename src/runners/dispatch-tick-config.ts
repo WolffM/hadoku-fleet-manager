@@ -6,7 +6,7 @@
  * `dispatch-tick.ts` re-exports every name here under its original path.
  */
 import type { HostPace } from './speed-tier.js';
-import { __resetSubCadenceKeyForTesting } from '../lib/every.js';
+import { __resetSubCadencePrefixForTesting } from '../lib/every.js';
 import type { NodeState } from './placement-node-state.js';
 import type { QueuedRun, QueuedJob } from './queue-discovery.js';
 
@@ -39,8 +39,13 @@ export const DISPATCH_TICK_EXPECTED_MS = 15_000;
  * regression exactly, and the arithmetic has to be done separately for each
  * thing hanging off a timer.
  *
- * 10 minutes with the cap below is at most 30 calls/hr. Recovery is not urgent:
- * every candidate has by definition already waited an hour.
+ * The clock is PER REPO (see `recoveryDueFor` in dispatch-tick.ts), and the
+ * cap below is per repo too, so the ceiling is MAX_RECOVERY_PROBES calls per
+ * repo per interval: 30/hr for each repo holding stranded runs, nothing for
+ * one holding none. That was already the ceiling before the clock went per
+ * repo, because `stranded.slice` was always applied repo by repo. Recovery is
+ * not urgent, since every candidate has already waited an hour, but each
+ * missed turn costs a starved run ten more minutes.
  */
 export const RECOVERY_INTERVAL_MS = 600_000;
 
@@ -92,17 +97,17 @@ export const PENDING_CADENCE_NAME = 'dispatch-tick:pending';
 export const MAX_RECOVERY_PROBES = 5;
 
 /**
- * This gate's `subCadence` name (`lib/every.ts`, wave5m lane C). Same shape
- * as `PENDING_CADENCE_NAME` above: in-memory, global, mark-when-due
- * regardless of outcome, stamped before the fan-out's awaits — matching the
- * plain module `let` this replaced exactly. `recovery is gated on its own
- * clock, not the dispatch tick` (below) pins it unmodified.
+ * The PREFIX of this gate's `subCadence` names (`lib/every.ts`): one name per
+ * repo, `dispatch-tick:recovery:<owner/repo>`. In-memory and mark-when-due,
+ * but asked only by a pass that read that repo's listing and found something
+ * stranded in it. One global name let a pass that polled almost nothing spend
+ * every repo's turn (2026-12-04, hadoku-cardtable).
  */
 export const RECOVERY_CADENCE_NAME = 'dispatch-tick:recovery';
 
-/** Tests only: the clock is module state, so it must be resettable between them. */
+/** Tests only: the clocks are module state, so they must be resettable between them. */
 export function resetRecoveryClock(): void {
-	__resetSubCadenceKeyForTesting(RECOVERY_CADENCE_NAME);
+	__resetSubCadencePrefixForTesting(`${RECOVERY_CADENCE_NAME}:`);
 }
 
 export interface DispatchTickInput {

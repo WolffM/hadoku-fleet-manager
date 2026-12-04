@@ -440,3 +440,57 @@ test('recovery is gated on its own clock, not the dispatch tick', async () => {
 		'a tick inside the interval must add no probe'
 	);
 });
+
+test('2026-12-04: a full pass that did not read the repo does not spend its recovery turn', async () => {
+	// Full passes come from two clocks, the 15 s timer and the fast loop, and a
+	// repo read within the last 10 s is not polled again. A pass 4 s after
+	// another reads nothing, and the recovery turn used to be spent on it: the
+	// turn is a whole multiple of both periods, so it stayed on that kind of pass
+	// and hadoku-cardtable's forge runs went unprobed from 07:22 to 08:13Z on an
+	// idle jdk21 pool.
+	const h = harness([queued(1, 3 * 3_600_000)]);
+	const probes = () => h.calls.filter((c) => c.includes('/jobs')).length;
+	await runDispatchTick(base(), 'tok', h.gh, h.sh, NOW);
+	assert.equal(probes(), 1, 'the first pass recovers it');
+	// The last pass that reads the repo before the turn falls due.
+	await runDispatchTick(base(), 'tok', h.gh, h.sh, NOW + 597_000);
+	assert.equal(probes(), 1, 'inside the interval: no probe');
+	// Due now, but the repo was read 4 s ago, so this pass does not list it.
+	await runDispatchTick(base(), 'tok', h.gh, h.sh, NOW + 601_000);
+	assert.equal(probes(), 1, 'a pass that did not read the repo cannot probe it');
+	// The next pass that reads the repo must still find the turn unspent.
+	await runDispatchTick(base(), 'tok', h.gh, h.sh, NOW + 612_000);
+	assert.equal(probes(), 2, 'the turn waited for a pass that could use it');
+});
+
+test('one repo spending its recovery turn does not spend another repo’s', async () => {
+	const stranded = (repo: string) => ({
+		...queued(1, 3 * 3_600_000),
+		repository: { full_name: repo },
+		head_repository: { full_name: repo, fork: false },
+	});
+	let bStranded = false;
+	const probed: string[] = [];
+	const gh = {
+		...fakeGh(),
+		get: async (path: string, _t: string, repo?: string) => {
+			if (path.includes('status=queued')) {
+				if (repo === 'WolffM/a') return { workflow_runs: [stranded('WolffM/a')] };
+				return { workflow_runs: bStranded ? [stranded('WolffM/b')] : [] };
+			}
+			if (path.includes('/jobs')) {
+				probed.push(repo ?? '');
+				// Nothing waiting: neither run is minted for, so nothing leaves the queue.
+				return { jobs: [] };
+			}
+			return { runners: [] };
+		},
+	};
+	const sh = fakeShell();
+	const input = base({ repos: ['WolffM/a', 'WolffM/b'] });
+	await runDispatchTick(input, 'tok', gh as never, sh, NOW);
+	assert.deepEqual(probed, ['WolffM/a'], 'a spends its own turn');
+	bStranded = true;
+	await runDispatchTick(input, 'tok', gh as never, sh, NOW + 60_000);
+	assert.deepEqual(probed, ['WolffM/a', 'WolffM/b'], "b's turn was never a's to spend");
+});
