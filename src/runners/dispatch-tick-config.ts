@@ -1,12 +1,11 @@
 /**
  * THE DISPATCH TICK'S OWN CADENCE CONSTANTS AND INPUT CONTRACT — every timer
  * `runDispatchTick` runs its sub-passes on, and the shape its single caller
- * hands it. No I/O beyond the one cadence-clock reset below. Split out of
+ * hands it. No I/O. Split out of
  * `dispatch-tick.ts` (wave shrink-1 lane B, 800-line ceiling);
  * `dispatch-tick.ts` re-exports every name here under its original path.
  */
 import type { HostPace } from './speed-tier.js';
-import { __resetSubCadencePrefixForTesting } from '../lib/every.js';
 import type { NodeState } from './placement-node-state.js';
 import type { QueuedRun, QueuedJob } from './queue-discovery.js';
 
@@ -27,25 +26,28 @@ import type { QueuedRun, QueuedJob } from './queue-discovery.js';
 export const DISPATCH_TICK_EXPECTED_MS = 15_000;
 
 /**
- * How often the dispatcher re-examines STUCK runs for stranded work.
+ * How often the dispatcher re-probes a STUCK run: one past `MAX_QUEUED_MS`
+ * whose last jobs probe found no job waiting, or none any node carries the
+ * labels for (`stranded-verdict.ts`). A past-hour run whose last probe found a
+ * job some node can take is not stuck, only queued, and is probed every pass
+ * like a younger one, bounded by the #117 backoff (fleet-manager#208).
  *
  * ON ITS OWN CLOCK, for the reason `REAP_INTERVAL_MS` is: this adds a
  * `/actions/runs/<id>/jobs` call per candidate, and while `ghGet` revalidates
- * with an ETag, a stranded run with live siblings changes its body between
- * calls, so the ceiling is sized as if every call were charged. Riding
- * the 15 s dispatch tick, a single outage's worth of debris — say 20 stranded
- * runs — would cost 4,800 calls/hr against a 5,000/hr budget and starve the
- * fleet of the very calls it needs to recover. That is the 2026-09-05 reap
- * regression exactly, and the arithmetic has to be done separately for each
- * thing hanging off a timer.
+ * with an ETag, a run with live siblings changes its body between calls, so
+ * the ceiling is sized as if every call were charged. Riding the 15 s dispatch
+ * tick, a single outage's worth of debris (say 20 stuck runs) would cost
+ * 4,800 calls/hr and starve the fleet of the very calls it needs to recover.
+ * That is the 2026-09-05 reap regression exactly, and the arithmetic has to be
+ * done separately for each thing hanging off a timer.
  *
- * The clock is PER REPO (see `recoveryDueFor` in dispatch-tick.ts), and the
- * cap below is per repo too, so the ceiling is MAX_RECOVERY_PROBES calls per
- * repo per interval: 30/hr for each repo holding stranded runs, nothing for
- * one holding none. That was already the ceiling before the clock went per
- * repo, because `stranded.slice` was always applied repo by repo. Recovery is
- * not urgent, since every candidate has already waited an hour, but each
- * missed turn costs a starved run ten more minutes.
+ * The interval is PER RUN, counted from that run's own last probe, and
+ * MAX_RECOVERY_PROBES caps each repo's pass. So the ceiling for stuck runs is
+ * 6 calls/hr per stuck run and at most MAX_RECOVERY_PROBES per repo per pass.
+ * Queued past-hour runs cost what a younger run costs. Measured on 2026-12-04
+ * over 15 days of job history: at most 9 such runs at once (17-22 in the
+ * simulator's replay), against an App token budget of 10,500/hr whose busiest
+ * recent hour used 4,052 (fleet-manager#208).
  */
 export const RECOVERY_INTERVAL_MS = 600_000;
 
@@ -90,25 +92,13 @@ export const MAX_PENDING_PROBES = 10;
 export const PENDING_CADENCE_NAME = 'dispatch-tick:pending';
 
 /**
- * Recovery probes per pass. Bounds the cost of a large outage's debris, and the
- * remainder is simply picked up on the following interval — a starved run that
- * gets minted for leaves the queue, so the set drains rather than repeating.
+ * Probes per repo per pass for past-hour runs that are not known to be queued:
+ * ones with no verdict yet, ones a hint just named, and stuck ones whose
+ * interval has run out. Bounds the cost of an outage's debris, and of a
+ * restart, which forgets every verdict. The remainder is taken on the
+ * following passes.
  */
 export const MAX_RECOVERY_PROBES = 5;
-
-/**
- * The PREFIX of this gate's `subCadence` names (`lib/every.ts`): one name per
- * repo, `dispatch-tick:recovery:<owner/repo>`. In-memory and mark-when-due,
- * but asked only by a pass that read that repo's listing and found something
- * stranded in it. One global name let a pass that polled almost nothing spend
- * every repo's turn (2026-12-04, hadoku-cardtable).
- */
-export const RECOVERY_CADENCE_NAME = 'dispatch-tick:recovery';
-
-/** Tests only: the clocks are module state, so they must be resettable between them. */
-export function resetRecoveryClock(): void {
-	__resetSubCadencePrefixForTesting(`${RECOVERY_CADENCE_NAME}:`);
-}
 
 export interface DispatchTickInput {
 	/**

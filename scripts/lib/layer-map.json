@@ -1500,6 +1500,13 @@
     "why": "Wave 5g lane B split of ephemeral-tick.ts (plan \u00a74.3 #3, \"speed/heavy caches -> scheduling core\"): the cached speed/heavy-kind models both dispatch-warm-cache.ts and ephemeral-tick.ts read, same part as the speed-tier.ts/traffic.ts models it rebuilds from, just ahead of this file's own src/runners/*.ts catch-all (which would otherwise tag it 'run')."
   },
   {
+    "glob": "src/runners/stranded-verdict.ts",
+    "layer": "domain",
+    "domain": "ci-scheduling",
+    "part": "core",
+    "why": "fleet-manager#208: the per-run verdict (queued or stuck) for runs past MAX_QUEUED_MS, read and written only by dispatch-tick.ts beside probe-backoff.ts, same part, ahead of this file's own src/runners/*.ts catch-all (which would otherwise tag it 'run')."
+  },
+  {
     "glob": "src/runners/probe-backoff.ts",
     "layer": "domain",
     "domain": "ci-scheduling",

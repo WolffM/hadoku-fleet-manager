@@ -24,7 +24,7 @@ import {
 	PROBE_INTENT_MAX_MS,
 	readProbeIntents,
 } from '../runners/dispatch-tick-probe-intents.js';
-import { resetRecoveryClock, type DispatchTickInput } from '../runners/dispatch-tick-config.js';
+import type { DispatchTickInput } from '../runners/dispatch-tick-config.js';
 import { __resetPollStateForTesting } from '../runners/dispatch-tick-reset.js';
 import type { NodeState } from '../runners/placement-node-state.js';
 import { fakeGh, fakeShell } from './helpers/fleet-fakes.js';
@@ -104,7 +104,6 @@ async function tick(jobs: unknown[] = [job(1, JOB)]) {
 
 beforeEach(() => {
 	__resetPollStateForTesting();
-	resetRecoveryClock();
 	rmSync(INTENT_DIR, { recursive: true, force: true });
 });
 

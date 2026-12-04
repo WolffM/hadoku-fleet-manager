@@ -225,7 +225,7 @@ test('a NEW unclearable run is announced while the old ones stay suppressed', as
 	const sh = fakeShell();
 	await runDispatchTick(base(), 'tok', gh as never, sh, NOW);
 	assert.equal(log.stuck().length, 1);
-	assert.match(log.stuck()[0], /1 NEW run\(s\).*\(1 stuck in total\)/);
+	assert.match(log.stuck()[0], /1 NEW stuck run\(s\) \(1 stuck in total\)/);
 
 	runs.push(unclearable(2), unclearable(3));
 	for (let i = 1; i < 10; i++) {
@@ -233,7 +233,7 @@ test('a NEW unclearable run is announced while the old ones stay suppressed', as
 	}
 	assert.equal(log.stuck().length, 2, 'the new pair got exactly one more line');
 	const second = log.stuck()[1];
-	assert.match(second, /2 NEW run\(s\).*\(3 stuck in total\)/, 'the total grew and says so');
+	assert.match(second, /2 NEW stuck run\(s\) \(3 stuck in total\)/, 'the total grew and says so');
 	assert.match(second, /#2/);
 	assert.match(second, /#3/);
 	assert.doesNotMatch(second, /#1/, 'the already-announced one is not re-listed');
@@ -447,8 +447,9 @@ test('2026-12-04: a full pass that did not read the repo does not spend its reco
 	// another reads nothing, and the recovery turn used to be spent on it: the
 	// turn is a whole multiple of both periods, so it stayed on that kind of pass
 	// and hadoku-cardtable's forge runs went unprobed from 07:22 to 08:13Z on an
-	// idle jdk21 pool.
-	const h = harness([queued(1, 3 * 3_600_000)]);
+	// idle jdk21 pool. The turn is per run now, stamped only by a probe that ran;
+	// this run has nothing waiting, so it stays on the interval (fleet-manager#208).
+	const h = harness([queued(1, 3 * 3_600_000)], []);
 	const probes = () => h.calls.filter((c) => c.includes('/jobs')).length;
 	await runDispatchTick(base(), 'tok', h.gh, h.sh, NOW);
 	assert.equal(probes(), 1, 'the first pass recovers it');

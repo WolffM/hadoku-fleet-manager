@@ -5,6 +5,7 @@ import { runDispatchTick } from '../runners/dispatch-tick.js';
 import {
 	noteUnfilteredListing,
 	omittedByFilter,
+	noteSighted,
 	UNFILTERED_FRESH_MS,
 	__resetUnfilteredQueueForTesting,
 } from '../runners/unfiltered-queue.js';
@@ -156,4 +157,51 @@ test('only waiting statuses are kept, and the filtered listing subtracts', () =>
 	);
 	assert.deepEqual(omittedByFilter(REPO, 'queued', [queued(1)], NOW).runs, []);
 	assert.deepEqual(omittedByFilter('WolffM/other', 'queued', [], NOW).runs, []);
+});
+
+// ---------------------------------------------------------------------------
+// fleet-manager#208: an unfiltered read older than what the dispatcher saw
+// ---------------------------------------------------------------------------
+//
+// 2026-12-04: 47281398870 was re-run at 08:12:35Z, attempt 2 was placed at
+// 08:12:40, and by 08:13:07 it was in_progress and gone from ?status=queued.
+// runner-health's unfiltered read, taken before the re-run, still held attempt
+// 1 queued since 06:26:59, so the merge added it back and the dispatcher
+// announced the run as newly stuck.
+
+test('a re-run the dispatcher has seen is not brought back by an older unfiltered read', async () => {
+	const rec = recordingHost();
+	const twoHours = 2 * 3_600_000;
+	const attempt1 = queued(42, twoHours);
+	const attempt2 = { ...attempt1, run_started_at: new Date(NOW - 95_000).toISOString() };
+	noteUnfilteredListing(REPO, [attempt1], NOW - 5 * 60_000);
+	let listing: unknown[] = [attempt2];
+	const h = harness([]);
+	const gh = {
+		...h.gh,
+		get: async (path: string, token?: string, repo?: string) =>
+			path.includes('status=queued') ? { workflow_runs: listing } : h.gh.get(path, token, repo),
+	};
+	const first = await runDispatchTick(base(), 'tok', gh as never, h.sh, NOW);
+	assert.equal(first.minted, 1, 'attempt 2 is served from the filtered listing');
+	listing = [];
+	const before = probes(h.calls);
+	await runDispatchTick(base(), 'tok', gh as never, h.sh, NOW + 25_000);
+	assert.equal(probes(h.calls), before, 'attempt 1 is not re-added and probed');
+	assert.equal(rows.filter((x) => x.kind === 'listing-gap').length, 0);
+	assert.ok(!rec.warns.some((w) => w.includes('stuck')), 'and nothing calls it stuck');
+});
+
+test('a sighting outranks only the reads taken before it', () => {
+	noteUnfilteredListing(REPO, [queued(42)], NOW - 60_000);
+	// The dispatcher read the run itself, as it does for a hinted run.
+	noteSighted(REPO, [42], NOW);
+	assert.deepEqual(omittedByFilter(REPO, 'queued', [], NOW + 1_000).runs, []);
+	// A read taken AFTER the sighting that still shows it waiting is the filter
+	// hiding a queued run again, which is what this file exists to catch.
+	noteUnfilteredListing(REPO, [queued(42)], NOW + 2_000);
+	assert.deepEqual(
+		omittedByFilter(REPO, 'queued', [], NOW + 3_000).runs.map((r) => r.id),
+		[42]
+	);
 });

@@ -19,7 +19,6 @@
  */
 import { beforeEach, afterEach } from 'node:test';
 
-import { resetRecoveryClock } from '../../runners/dispatch-tick-config.js';
 import { __resetPollStateForTesting } from '../../runners/dispatch-tick-reset.js';
 import type { DispatchTickInput } from '../../runners/dispatch-tick-config.js';
 import type { NodeState } from '../../runners/placement-node-state.js';
@@ -102,9 +101,9 @@ export function recordingHost() {
 	return {
 		warns,
 		infos,
-		/** Only the stuck-ceiling warning; the tick emits others. */
-		stuck: () => warns.filter((w) => w.includes('queued past the stuck ceiling')),
-		cleared: () => infos.filter((i) => i.includes('are gone from the queue')),
+		/** Only the stuck-run warning; the tick emits others. */
+		stuck: () => warns.filter((w) => w.includes('NEW stuck run(s)')),
+		cleared: () => infos.filter((i) => i.includes('are no longer stuck')),
 	};
 }
 
@@ -115,7 +114,6 @@ export function recordingHost() {
 export function installDispatchTickRig(): void {
 	beforeEach(() => {
 		__resetPollStateForTesting();
-		resetRecoveryClock();
 	});
 	afterEach(() => {
 		// The recording host below replaces the preloaded one. Put it back, or one

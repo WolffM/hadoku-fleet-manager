@@ -61,6 +61,29 @@ const WAITING = new Set(['queued', 'pending']);
 const byRepo = new Map<string, { atMs: number; runs: ListedRun[] }>();
 
 /**
+ * `repo` -> run id -> when the dispatcher last SAW the run itself: in a
+ * filtered listing, or in its own read of a hinted run.
+ *
+ * An unfiltered read older than that sighting says nothing the dispatcher does
+ * not already know, so it may not add the run back. On 2026-12-04 run
+ * 47281398870 was re-run at 08:12:35Z, a hint brought attempt 2 in and it was
+ * placed at 08:12:40, and by 08:13:07 it was `in_progress` and gone from
+ * `?status=queued`. runner-health's unfiltered read, taken before the re-run,
+ * still held attempt 1 as queued since 06:26:59, so this file added that
+ * object back and the dispatcher announced the run as newly stuck
+ * (fleet-manager#208). The filter hiding a run, which is what this file is
+ * for, never produces a sighting, so it is untouched.
+ */
+const sightedAtMs = new Map<string, Map<number, number>>();
+
+/** The dispatcher saw these runs of `repo` itself at `atMs`. */
+export function noteSighted(repo: string, runIds: readonly number[], atMs: number): void {
+	const seen = sightedAtMs.get(repo) ?? new Map<number, number>();
+	for (const id of runIds) seen.set(id, atMs);
+	sightedAtMs.set(repo, seen);
+}
+
+/**
  * runner-health's unfiltered listing for `repo`, as read at `atMs`. Replaces
  * the repo's previous read whole: a run absent now is no longer waiting.
  */
@@ -88,11 +111,24 @@ export function omittedByFilter(
 	listed: readonly ListedRun[],
 	nowMs: number
 ): { runs: ListedRun[]; readAgoMs: number } {
+	noteSighted(
+		repo,
+		listed.map((r) => r.id),
+		nowMs
+	);
+	const sightings = sightedAtMs.get(repo);
+	// A sighting older than any read still fresh cannot outrank one; drop it.
+	for (const [id, atMs] of sightings ?? []) {
+		if (nowMs - atMs > UNFILTERED_FRESH_MS) sightings?.delete(id);
+	}
 	const read = byRepo.get(repo);
 	if (!read || nowMs - read.atMs > UNFILTERED_FRESH_MS) return { runs: [], readAgoMs: 0 };
 	const seen = new Set(listed.map((r) => r.id));
 	return {
-		runs: read.runs.filter((r) => r.status === status && !seen.has(r.id)),
+		runs: read.runs.filter(
+			(r) =>
+				r.status === status && !seen.has(r.id) && !((sightings?.get(r.id) ?? -Infinity) > read.atMs)
+		),
 		readAgoMs: Math.max(0, nowMs - read.atMs),
 	};
 }
@@ -116,5 +152,6 @@ export const announcedOmitted = new Set<string>();
 /** Test seam. */
 export function __resetUnfilteredQueueForTesting(): void {
 	byRepo.clear();
+	sightedAtMs.clear();
 	announcedOmitted.clear();
 }

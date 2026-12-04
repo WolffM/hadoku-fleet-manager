@@ -43,7 +43,12 @@ import {
 } from './queue-discovery.js';
 import type { QueuedJob, QueuedRun } from './queue-discovery.js';
 import { runnerTarballUrl } from './ephemeral-exec-jit.js';
-import { omittedByFilter, forgetUnfiltered, announcedOmitted } from './unfiltered-queue.js';
+import {
+	omittedByFilter,
+	forgetUnfiltered,
+	announcedOmitted,
+	noteSighted,
+} from './unfiltered-queue.js';
 import { recordListingGap, type ListingGapJob } from './decision-log-record.js';
 import type { GhLike, ShellLike } from '../lib/fleet-vocabulary.js';
 import {
@@ -73,6 +78,12 @@ import {
 import { loadWarnedStuck } from './dispatch-tick-stuck-load.js';
 import { dropHint, hintKey, liveHints, type DispatchHint } from './dispatch-hint.js';
 import {
+	anyNodeCanTake,
+	pruneStrandedVerdicts,
+	sortStranded,
+	strandedVerdicts,
+} from './stranded-verdict.js';
+import {
 	INTENT_KEY_SEP,
 	announcedIntents,
 	readProbeIntents,
@@ -84,7 +95,6 @@ import {
 	MAX_PENDING_PROBES,
 	PENDING_CADENCE_NAME,
 	MAX_RECOVERY_PROBES,
-	RECOVERY_CADENCE_NAME,
 	entryFor,
 	type DispatchTickInput,
 } from './dispatch-tick-config.js';
@@ -147,25 +157,13 @@ export async function runDispatchTick(
 	const hintedOnly = new Set<string>();
 
 	/**
-	 * RECOVERY IS DUE PER REPO, and only a pass that READ the repo spends it.
-	 *
-	 * It was one clock for the whole tick, marked by whichever full pass first
-	 * found it due. A full pass polls only the repos not read in the last
-	 * `coldIntervalMs` (10 s), and full passes come from two clocks: the 15 s
-	 * timer and the fast loop. When the two land within 10 s of each other the
-	 * second polls almost nothing, and if recovery fell due on it, the turn was
-	 * spent on a pass that never listed the repos holding stranded runs.
-	 * RECOVERY_INTERVAL_MS is a whole multiple of both periods, so the next turn
-	 * landed on the same kind of pass, and only drift ever moved it off. On
-	 * 2026-12-04 hadoku-cardtable's forge runs were probed at 07:02, 07:12 and
-	 * 07:22Z, then never again until re-run by hand at 08:13, with claw-9 and
-	 * claw-4 idle from 07:54. Asked inside `queuedCandidates`, after this
-	 * repo's listing was read and before any jobs probe awaits, so a turn is
-	 * spent exactly when its probes can run. Not on a triggered pass: that
-	 * polls only hinted repos and must not spend a full pass's turn.
+	 * `repo#runId` of every run past `MAX_QUEUED_MS` in a listing read this pass,
+	 * zombies included, and of those inside the zombie band (the only ones ever
+	 * probed). Whether one is announced as stuck is decided after the probes,
+	 * from its verdict (`stranded-verdict.ts`), not from its age.
 	 */
-	const recoveryDueFor = (repo: string): boolean =>
-		!input.triggered && subCadence(`${RECOVERY_CADENCE_NAME}:${repo}`, RECOVERY_INTERVAL_MS, nowMs);
+	const pastHour: string[] = [];
+	const strandedKeys = new Set<string>();
 
 	// READ ONCE PER TICK, like the reap gate, so every repo in the fan-out below
 	// agrees about what is declared. One readdir of a directory that is empty
@@ -189,7 +187,6 @@ export async function runDispatchTick(
 	 * place in the age order without a call (see `PendingRun.held`).
 	 */
 	const heldPending: Entry[] = [];
-	const stuckRuns: string[] = [];
 	/**
 	 * Repos whose queued listing was actually READ this tick — including a 304,
 	 * which is a read of the cached body and not a failure to look.
@@ -305,6 +302,8 @@ export async function runDispatchTick(
 					run = null;
 				}
 				if (!run || run.id !== h.runId) return;
+				// Read whole, so an older unfiltered read can no longer speak for it.
+				noteSighted(repo, [run.id], nowMs);
 				// Only a run that is over is done with; any other status keeps the hint
 				// for the next pass, and only `queued` is judged now — the gates below
 				// read run status, and GitHub flips a run back to `queued` while a
@@ -319,7 +318,9 @@ export async function runDispatchTick(
 			nowMs,
 			minQueuedMs: input.minQueuedMs,
 		});
-		for (const r of stuck) stuckRuns.push(`${repo}#${r.id}`);
+		for (const r of stuck) pastHour.push(`${repo}#${r.id}`);
+		for (const r of stranded) strandedKeys.add(`${repo}#${r.id}`);
+		pruneStrandedVerdicts(repo, new Set(stranded.map((r) => r.id)));
 		// STARVED IS NOT UNSERVABLE, and only the jobs probe can tell them apart.
 		// A run past the age ceiling gets the same question a mintable one gets,
 		// and the existing `runnableJobs` answer below decides it: queued job ->
@@ -327,12 +328,20 @@ export async function runDispatchTick(
 		// into the same list rather than writing a second path is deliberate —
 		// two probe paths would be two places for the "no jobs" guard to be
 		// forgotten, and forgetting it is what burns a slot an hour forever.
-		// Asked only when there is something to recover: an empty `stranded`
-		// spends no turn, so a run that strands a minute later is not made to wait
-		// out an interval nobody used.
-		return stranded.length && recoveryDueFor(repo)
-			? [...mintable, ...stranded.slice(0, MAX_RECOVERY_PROBES)]
-			: mintable;
+		//
+		// HOW OFTEN is the verdict's call (fleet-manager#208): a run whose last
+		// probe found a job some node can take is only queued, and is asked every
+		// pass like a younger one. The rest share MAX_RECOVERY_PROBES per repo per
+		// pass, first the ones never asked or just hinted, then the stuck ones
+		// whose RECOVERY_INTERVAL_MS has run out since their own last probe. That
+		// time is stamped only when a probe runs, so a pass that did not read the
+		// repo can never use up a run's turn (2026-12-04, fleet-manager#207).
+		const { queued, probeNow, due } = sortStranded(repo, stranded, {
+			nowMs,
+			intervalMs: RECOVERY_INTERVAL_MS,
+			hintedIds: new Set((hintsByRepo.get(repo) ?? []).map((h) => h.runId)),
+		});
+		return [...mintable, ...queued, ...[...probeNow, ...due].slice(0, MAX_RECOVERY_PROBES)];
 	};
 
 	/**
@@ -493,6 +502,12 @@ export async function runDispatchTick(
 					}
 				}
 				const waiting = waitingJobs(r, jobs.jobs, isPending);
+				if (strandedKeys.has(key)) {
+					strandedVerdicts.set(key, {
+						servable: anyNodeCanTake(input.nodes, repo, waiting),
+						probedAtMs: nowMs,
+					});
+				}
 				const omitted = omittedRuns.get(key);
 				if (!waiting.length) {
 					// A hinted run with nothing waiting was served between the
@@ -655,6 +670,16 @@ export async function runDispatchTick(
 		);
 	}
 	loadWarnedStuck();
+	// STUCK means nothing will take it: a zombie, or a run whose last probe found
+	// no job waiting or no node carrying the labels of the one that is. A
+	// past-hour run with no verdict yet (over this pass's probe cap, or its probe
+	// unreadable) is neither announced nor cleared until a probe says which.
+	const stuckRuns = pastHour.filter(
+		(k) => !strandedKeys.has(k) || strandedVerdicts.get(k)?.servable === false
+	);
+	const undecided = new Set(
+		pastHour.filter((k) => strandedKeys.has(k) && !strandedVerdicts.has(k))
+	);
 	const stuckNow = new Set(stuckRuns);
 	const newlyStuck = stuckRuns.filter((k) => !warnedStuck.has(k));
 	// OBSERVED GONE, never merely absent — see property 3 on the book above.
@@ -663,7 +688,7 @@ export async function runDispatchTick(
 	// as cleared. It would then be announced once more when the queue drains,
 	// which is the harmless direction; the fleet's worst recorded queue was six.
 	const clearedStuck = [...warnedStuck.keys()].filter(
-		(k) => !stuckNow.has(k) && polledOk.has(repoOfStuckKey(k))
+		(k) => !stuckNow.has(k) && !undecided.has(k) && polledOk.has(repoOfStuckKey(k))
 	);
 	if (newlyStuck.length || clearedStuck.length) {
 		const at = new Date(nowMs).toISOString();
@@ -676,9 +701,9 @@ export async function runDispatchTick(
 		// mechanism emits, and a reader who cannot see the population from it would
 		// have no way to tell one new zombie from a fleet drowning in them.
 		logger.warn(
-			`[dispatch-tick] ${newlyStuck.length} NEW run(s) queued past the stuck ceiling ` +
-				`(${stuckRuns.length} stuck in total) — nothing will take these and minting cannot ` +
-				`help. Said ONCE per run and the book SURVIVES A RESTART (${STUCK_ANNOUNCED_FILE}); ` +
+			`[dispatch-tick] ${newlyStuck.length} NEW stuck run(s) (${stuckRuns.length} stuck in ` +
+				`total): queued past the hour with no job waiting, or no node carrying its labels — ` +
+				`minting cannot help. Said ONCE per run and the book SURVIVES A RESTART (${STUCK_ANNOUNCED_FILE}); ` +
 				`ci:queue-health counts the standing population on every run: ` +
 				`${newlyStuck.slice(0, 5).join(', ')}` +
 				(newlyStuck.length > 5 ? ` (+${newlyStuck.length - 5} more)` : '')
@@ -689,8 +714,9 @@ export async function runDispatchTick(
 		// and an operator has no way to learn that the thing they were paged about
 		// is gone — or that the prune works at all.
 		logger.info(
-			`[dispatch-tick] ${clearedStuck.length} previously-stuck run(s) are gone from the queue ` +
-				`and will be announced again if they return: ${clearedStuck.slice(0, 5).join(', ')}` +
+			`[dispatch-tick] ${clearedStuck.length} previously-stuck run(s) are no longer stuck ` +
+				`(gone from the queue, or a node can take them now) and will be announced again if ` +
+				`they are stuck again: ${clearedStuck.slice(0, 5).join(', ')}` +
 				(clearedStuck.length > 5 ? ` (+${clearedStuck.length - 5} more)` : '')
 		);
 	}
