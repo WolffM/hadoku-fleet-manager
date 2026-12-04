@@ -126,6 +126,14 @@ qualified: one with a tenant declared on it, a drain planned inside the
 window, or a live process under its `hosting.slice`. The nightly
 `qualify --next` skips it, and a run naming it is refused before anything
 is drained, so a qualification never loads or reboots a hosting node.
+Onboarding a storage disk is the one exception: the burn-in, the disk
+bench and the node-impact soak take CI off the node and load one disk,
+and never touch the apps or reboot. They may run on a node whose apps
+each have another host still serving them through the window, as long as
+nothing else is running in the node's hosting slice. A node that is
+itself the app's whole box, or has a drain planned in the window, is
+still refused. A burn-in's plan, before `--confirm`, says whether the
+real run would be allowed.
 Bootcamp's nightly idle re-measure asks the same question, and also skips
 a leased node. The previous record stands, and the skip is reported as a
 warning, never a finding. The nightly health check judges each node's

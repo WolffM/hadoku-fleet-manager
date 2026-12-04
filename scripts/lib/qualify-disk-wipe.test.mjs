@@ -173,6 +173,23 @@ void test('the forms: one step at a time, never --next, the plan writes nothing'
 		go.tests.map((x) => x.id),
 		['disk-wipe']
 	);
+	// A wipe drains nothing, so it is not an onboarding window (step 6); the
+	// burn-in and the zone's bench and soak are, and only those.
+	assert.equal(go.onboarding, undefined);
+	const burn = await selectDiskForm({
+		...base,
+		argv: ['--burn-in', 'WD-WCATR9739694', '--confirm'],
+		planExec: null,
+	});
+	assert.equal(burn.onboarding, true);
+	assert.equal(burn.wouldRun, undefined, 'confirmed: it runs, it is not a plan');
+	const pool = () => ({ ok: true, declared: { zones: {} }, results: {} });
+	for (const flag of ['--disk-bench', '--node-impact']) {
+		const f = await selectDiskForm({ ...base, argv: [flag], pool, zonePaths: {}, planExec: null });
+		assert.equal(f.onboarding, true, flag);
+	}
+	const scan = await selectDiskForm({ ...base, argv: ['--disks'], planExec: null });
+	assert.equal(scan.onboarding, undefined, 'the read-only scan drains nothing');
 	const torn = await selectDiskForm({
 		...base,
 		argv: ['--disks'],

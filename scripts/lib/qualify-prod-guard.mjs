@@ -25,19 +25,26 @@
  * is `prod: null`, which every caller treats as "do not take this node".
  *
  * Read-only windows (the disk SMR/SMART checks, no `needsDrain`) load nothing
- * and are not refused by this.
+ * and are not refused by this. Disk-onboarding windows (burn-in, bench,
+ * node-impact) are judged by {@link onboardingHoldOf} and
+ * {@link judgeOnboardingProbe} instead: allowed on a shared-slice host whose
+ * every tenant has a fallback host (claw-resource-ranks step 6).
  */
 
 /**
  * Every process under `hosting.slice`, by the cgroup it sits in. `cgroup.procs`
  * of a unit's own cgroup can be empty while its children hold the processes,
  * so the whole subtree is walked. A directory the tenant delegated may be
- * unreadable to admin; that is counted, not hidden.
+ * unreadable to admin; that is counted, not hidden, and each one is named by
+ * the top-level slice it sits in (`UNREADABLE-IN`), so an onboarding window can
+ * tell a tenant's own delegated subtree from a stranger's.
  */
 export const HOSTING_PROBE_SCRIPT = `d=/sys/fs/cgroup/hosting.slice
 if [ ! -d "$d" ]; then echo "HOSTING-SLICE absent"; echo HOSTING-END; exit 0; fi
 echo "HOSTING-SLICE present"
-echo "UNREADABLE-DIRS $(find "$d" -name cgroup.procs 2>&1 >/dev/null | wc -l)"
+errs=$(LC_ALL=C find "$d" -name cgroup.procs 2>&1 >/dev/null)
+echo "UNREADABLE-DIRS $(printf '%s\\n' "$errs" | grep -c .)"
+printf '%s\\n' "$errs" | sed -n "s|^find: '$d/\\([^/']*\\).*|UNREADABLE-IN \\1|p"
 find "$d" -name cgroup.procs 2>/dev/null | while read -r f; do
   if n=$(wc -l < "$f" 2>/dev/null); then
     [ "$n" -gt 0 ] && echo "LIVE \${f#"$d"/} $n"
@@ -50,7 +57,8 @@ echo HOSTING-END
 
 /**
  * Parse {@link HOSTING_PROBE_SCRIPT}'s output.
- * @returns {{ ok: true, absent: boolean, live: {cgroup: string, procs: number}[], unreadable: number }
+ * @returns {{ ok: true, absent: boolean, live: {cgroup: string, procs: number}[], unreadable: number,
+ *   unreadableIn?: string[] }
  *   | { ok: false, reason: string }}
  */
 export function parseHostingProbe(stdout) {
@@ -65,15 +73,21 @@ export function parseHostingProbe(stdout) {
 	if (!lines.includes('HOSTING-SLICE present'))
 		return { ok: false, reason: 'the hosting.slice probe printed no HOSTING-SLICE line' };
 	const live = [];
+	const unreadableIn = [];
 	let unreadable = 0;
 	for (const l of lines) {
 		const m = /^LIVE (\S+) (\d+)$/.exec(l);
 		if (m) live.push({ cgroup: m[1].replace(/\/cgroup\.procs$/, ''), procs: Number(m[2]) });
 		const u = /^UNREADABLE-DIRS (\d+)$/.exec(l);
 		if (u) unreadable += Number(u[1]);
-		if (l.startsWith('UNREADABLE-FILE ')) unreadable += 1;
+		const i = /^UNREADABLE-IN (\S+)$/.exec(l);
+		if (i) unreadableIn.push(i[1]);
+		if (l.startsWith('UNREADABLE-FILE ')) {
+			unreadable += 1;
+			unreadableIn.push(l.slice('UNREADABLE-FILE '.length).split('/')[0]);
+		}
 	}
-	return { ok: true, absent: false, live, unreadable };
+	return { ok: true, absent: false, live, unreadable, unreadableIn };
 }
 
 /**
@@ -179,4 +193,98 @@ export async function prodWorkReason({
 	return seen?.prod === false
 		? null
 		: (seen?.why ?? `${node}'s hosting.slice read returned nothing`);
+}
+
+/**
+ * DISK ONBOARDING ON A HOSTING NODE (claw-resource-ranks step 6).
+ *
+ * The rule above keeps claw-4's and claw-8's disks out of the storage pool for
+ * good: both host tenants, so their burn-in, bench and node-impact soak were
+ * refused. Operator, 2026-12-02: "it's okay to drain these individually
+ * because there is a fallback host. and i dont see why the disk being used for
+ * the dataplatform should impede their prod host work". A disk-onboarding
+ * window drains CI and loads ONE disk; it never touches `hosting.slice`, and it
+ * never reboots.
+ *
+ * So for those windows only, a shared-slice host is allowed when EVERY tenant
+ * on it is also hosted on another node that is serving: not drained (a
+ * whole-box hosting drain for that same tenant is serving it), and with no
+ * planned drain inside the window. A whole-box host is still refused (the box
+ * IS the tenant), and so is a planned drain on the node itself. A lease is a
+ * drain, which `refusal` refuses before this is read.
+ *
+ * PURE. `hostsOf(tenant)` is every node whose `hostingsOn` names the tenant.
+ * @returns {{ hold: string | null, fallbacks: Record<string, string[]> }}
+ */
+export function onboardingHoldOf({ node, hostings, hostsOf, drains, planned, nowMs, windowMs }) {
+	const fallbacks = {};
+	const whole = (hostings ?? []).find((h) => h.mode === 'whole');
+	if (whole)
+		return {
+			hold: `${node} is a whole-box host (${whole.tenant}): the box is the tenant, so it is never drained to onboard a disk`,
+			fallbacks,
+		};
+	const own = prodHoldOf({ node, hostings: [], planned, nowMs, windowMs });
+	if (own) return { hold: own, fallbacks };
+	const serving = (n, tenant) => {
+		const d = drains?.[n];
+		if (d && !(d.kind === 'hosting' && d.hosting?.tenant === tenant)) return false;
+		return !prodHoldOf({ node: n, hostings: [], planned, nowMs, windowMs });
+	};
+	for (const tenant of [...new Set((hostings ?? []).map((h) => h.tenant))]) {
+		const others = (hostsOf(tenant) ?? []).filter((n) => n !== node);
+		fallbacks[tenant] = others.filter((n) => serving(n, tenant));
+		if (!fallbacks[tenant].length)
+			return {
+				hold:
+					`${node} hosts ${tenant}, which has no fallback host` +
+					(others.length
+						? ` serving through this window (${others.join(', ')} drained or planned to be)`
+						: ' (no other node hosts it)') +
+					'; a disk is onboarded only where every tenant can be served elsewhere',
+				fallbacks,
+			};
+	}
+	return { hold: null, fallbacks };
+}
+
+/**
+ * {@link judgeHostingProbe} for an onboarding window: live processes are
+ * allowed only in the declared tenants' own slices (`hosting-<tenant>.slice`).
+ * Anything else under `hosting.slice` is a tenant the record does not know,
+ * which has no known fallback, so it refuses; could-not-look refuses as before.
+ * @returns {{ prod: boolean | null, why: string }}
+ */
+export function judgeOnboardingProbe(node, res, tenants) {
+	const seen = judgeHostingProbe(node, res);
+	if (seen.prod === false) return seen;
+	const p = parseHostingProbe(res?.stdout);
+	if (!p.ok || p.absent) return seen;
+	const allowed = new Set(tenants.map((t) => `hosting-${t}.slice`));
+	const stray = [
+		...new Set(p.live.map((l) => l.cgroup.split('/')[0]).filter((c) => !allowed.has(c))),
+	];
+	if (stray.length)
+		return {
+			prod: true,
+			why: `${node}'s hosting.slice has live processes the record does not declare (${stray.join(', ')})`,
+		};
+	// A tenant delegates its own subtree, which admin cannot read (claw-9's two
+	// dirs on 2026-11-29 were cardtable's). Each one must be named and inside a
+	// declared tenant's slice; one the probe could not place refuses.
+	const elsewhere = p.unreadableIn.filter((c) => !allowed.has(c));
+	if (p.unreadableIn.length !== p.unreadable || elsewhere.length)
+		return {
+			prod: null,
+			why:
+				`${node}'s hosting.slice has ${p.unreadable} unreadable cgroup(s)` +
+				(elsewhere.length
+					? ` outside the declared tenants (${[...new Set(elsewhere)].join(', ')})`
+					: ' the probe could not place') +
+				'; refusing rather than guess whose they are',
+		};
+	return {
+		prod: false,
+		why: `${node}'s hosting.slice runs only its declared tenants (${tenants.join(', ')})`,
+	};
 }

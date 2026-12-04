@@ -150,14 +150,14 @@ export async function selectDiskForm({
 				ramp: own('concurrency-ramp')?.metrics ?? null,
 				...zonePaths,
 			});
-			return { tests: [withLinkCheck(t, (r) => t.touched(r))] };
+			return { tests: [withLinkCheck(t, (r) => t.touched(r))], onboarding: true };
 		}
 		const t = makeBenchTest({
 			zoneDisks: zone && zone.state === 'active' ? zone.disks : null,
 			pool: poolReadings({ declared: p.declared, results: p.results, exceptNode: node }),
 			...zonePaths,
 		});
-		return { tests: [withLinkCheck(t, (r) => t.touched(r))] };
+		return { tests: [withLinkCheck(t, (r) => t.touched(r))], onboarding: true };
 	}
 
 	if (wipe !== null) {
@@ -212,7 +212,7 @@ export async function selectDiskForm({
 	} catch (e) {
 		return refuse(`--burn-in: ${e.message}`);
 	}
-	if (confirm) return { tests: [withLinkCheck(burnin, [burnIn])] };
+	if (confirm) return { tests: [withLinkCheck(burnin, [burnIn])], onboarding: true };
 	// The plan reads the disk and its state file; it drains and writes nothing.
 	const plan = await planBurnin(planCtx, burnIn);
 	if ('error' in plan) {
@@ -225,6 +225,11 @@ export async function selectDiskForm({
 	log(`   ${plan.disk.device} ${plan.disk.model ?? ''}: ${plan.summary}`);
 	log(`   add --confirm to run it for up to ${budgetMinutes} min under the drain`);
 	return {
+		// What --confirm would run: the caller judges it now, so the plan says
+		// what the real run would decide (on 2026-12-02 it said "add --confirm"
+		// and the confirmed run was refused).
+		wouldRun: [withLinkCheck(burnin, [burnIn])],
+		onboarding: true,
 		done: {
 			doc: {
 				ok: true,

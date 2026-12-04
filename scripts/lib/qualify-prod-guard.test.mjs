@@ -7,12 +7,14 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
 	HOSTING_PROBE_SCRIPT,
 	judgeHostingProbe,
+	judgeOnboardingProbe,
+	onboardingHoldOf,
 	parseHostingProbe,
 	prodHoldOf,
 	prodWorkReason,
@@ -239,4 +241,145 @@ test('prodWorkReason: a lease in force, then the data, then the node; only a cle
 		}),
 		null
 	);
+});
+
+// Step 6: a disk-onboarding window on a shared-slice host whose tenants all
+// have a fallback. claw-8 as it was on 2026-12-04: cardtable (also on claw-9
+// and claw-10) and a watchparty standby (primary on claw-6).
+const CLAW8_HOSTINGS = [
+	{ tenant: 'cardtable', mode: 'shared' },
+	{ tenant: 'watchparty', mode: 'shared', role: 'standby' },
+];
+const HOSTS = { cardtable: ['claw-8', 'claw-9', 'claw-10'], watchparty: ['claw-6', 'claw-8'] };
+const hold = (over = {}) =>
+	onboardingHoldOf({
+		node: 'claw-8',
+		hostings: CLAW8_HOSTINGS,
+		hostsOf: (t) => HOSTS[t] ?? [],
+		drains: {},
+		planned: [],
+		nowMs: NOW,
+		windowMs: HOLD,
+		...over,
+	});
+
+test('onboardingHoldOf: every tenant served elsewhere allows the window, and says by whom', () => {
+	assert.deepEqual(hold(), {
+		hold: null,
+		fallbacks: { cardtable: ['claw-9', 'claw-10'], watchparty: ['claw-6'] },
+	});
+	assert.deepEqual(
+		hold({ hostings: [] }),
+		{ hold: null, fallbacks: {} },
+		'no tenant, nothing to fall back'
+	);
+});
+
+test('onboardingHoldOf: a tenant whose every other host is drained or about to be has no fallback', () => {
+	const drained = hold({ drains: { 'claw-6': { kind: 'maintenance', reason: 'fan' } } });
+	assert.match(
+		drained.hold,
+		/hosts watchparty, which has no fallback host serving through this window \(claw-6 drained/
+	);
+	const planned = hold({
+		planned: [{ node: 'claw-6', from: at(60), kind: 'maintenance', reason: 'fan' }],
+	});
+	assert.match(
+		planned.hold,
+		/watchparty, which has no fallback/,
+		'a drain planned inside the window counts'
+	);
+	const later = hold({ planned: [{ node: 'claw-6', from: at(24 * 60), kind: 'maintenance' }] });
+	assert.equal(later.hold, null, 'one planned after the window does not');
+	assert.match(
+		hold({ hostsOf: (t) => (t === 'cardtable' ? ['claw-8'] : HOSTS[t]) }).hold,
+		/hosts cardtable, which has no fallback host \(no other node hosts it\)/
+	);
+	// A whole-box hosting drain for the SAME tenant is that tenant being served.
+	const whole = { kind: 'hosting', hosting: { tenant: 'watchparty' } };
+	assert.equal(hold({ drains: { 'claw-6': whole } }).hold, null);
+	const other = { kind: 'hosting', hosting: { tenant: 'pygmalion' } };
+	assert.match(hold({ drains: { 'claw-6': other } }).hold, /watchparty, which has no fallback/);
+});
+
+test('onboardingHoldOf: a whole-box host, or a drain planned on the node itself, still refuses', () => {
+	assert.match(
+		hold({ hostings: [{ tenant: 'cardtable', mode: 'whole' }] }).hold,
+		/whole-box host \(cardtable\)/
+	);
+	assert.match(
+		hold({ planned: [{ node: 'claw-8', from: at(30), kind: 'lease', reason: 'tournament' }] }).hold,
+		/planned lease drain .* tournament/
+	);
+});
+
+const CLAW8_PROBE = [
+	'HOSTING-SLICE present',
+	'UNREADABLE-DIRS 2',
+	'UNREADABLE-IN hosting-cardtable.slice',
+	'UNREADABLE-IN hosting-cardtable.slice',
+	'LIVE hosting-cardtable.slice/pm2-cardtable-svc.service/cgroup.procs 2',
+	'LIVE hosting-watchparty.slice/pm2-watchparty-svc.service/cgroup.procs 2',
+	'HOSTING-END',
+].join('\n');
+const onb = (stdout, tenants = ['cardtable', 'watchparty']) =>
+	judgeOnboardingProbe('claw-8', { ok: true, stdout }, tenants);
+
+test("judgeOnboardingProbe: only the declared tenants' slices may be live or unreadable", () => {
+	assert.equal(onb(CLAW8_PROBE).prod, false);
+	assert.equal(
+		judgeHostingProbe('claw-8', { ok: true, stdout: CLAW8_PROBE }).prod,
+		true,
+		'plain rule unchanged'
+	);
+	assert.match(
+		onb(CLAW8_PROBE, ['cardtable']).why,
+		/does not declare \(hosting-watchparty\.slice\)/
+	);
+	assert.equal(onb(CLAW8_PROBE, ['cardtable']).prod, true);
+	const elsewhere = CLAW8_PROBE.replace(
+		'UNREADABLE-IN hosting-cardtable.slice\nUNREADABLE-IN',
+		'UNREADABLE-IN hosting-stranger.slice\nUNREADABLE-IN'
+	);
+	assert.equal(onb(elsewhere).prod, null);
+	assert.match(onb(elsewhere).why, /outside the declared tenants \(hosting-stranger\.slice\)/);
+	// claw-9's reading of 2026-11-29 came from the probe before UNREADABLE-IN:
+	// two unreadable dirs nobody can place.
+	assert.equal(onb(CLAW9_0829Z, ['archivebot', 'cardtable']).prod, null);
+	assert.match(onb(CLAW9_0829Z, ['archivebot', 'cardtable']).why, /could not place/);
+	assert.equal(
+		judgeOnboardingProbe('claw-8', { ok: false, stderr: 'timeout' }, ['cardtable']).prod,
+		null
+	);
+	assert.equal(onb('HOSTING-SLICE absent\nHOSTING-END').prod, false);
+});
+
+test("the probe names the slice an unreadable cgroup sits in (a tenant's delegated subtree)", (t) => {
+	if (process.getuid?.() === 0) return t.skip('root reads every directory');
+	const root = tempDir('qualify-prod-guard-');
+	const slice = join(root, 'hosting.slice');
+	const hidden = join(slice, 'hosting-t.slice', 't-agent.service', 'caps');
+	mkdirSync(join(hidden, 'inner'), { recursive: true });
+	writeFileSync(join(slice, 'hosting-t.slice', 't-agent.service', 'cgroup.procs'), '7\n');
+	chmodSync(hidden, 0o000);
+	try {
+		const out = execFileSync(
+			'bash',
+			[
+				'-c',
+				HOSTING_PROBE_SCRIPT.replace(
+					'd=/sys/fs/cgroup/hosting.slice',
+					`d=${JSON.stringify(slice)}`
+				),
+			],
+			{ encoding: 'utf8' }
+		);
+		const p = parseHostingProbe(out);
+		assert.equal(p.unreadable, 1, out);
+		assert.deepEqual(p.unreadableIn, ['hosting-t.slice'], out);
+		assert.equal(judgeOnboardingProbe('n', { ok: true, stdout: out }, ['t']).prod, false, out);
+		assert.equal(judgeOnboardingProbe('n', { ok: true, stdout: out }, ['u']).prod, true, out);
+	} finally {
+		chmodSync(hidden, 0o755);
+	}
 });

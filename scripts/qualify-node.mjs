@@ -25,6 +25,11 @@
  *   (every disk form's step is read against the kernel log: a link error REJECTS the
  *   disk, persisted in disk-rejections.json; lib/qualify-disk-forms.mjs)
  *
+ * A hosting node is never qualified, except for the disk-onboarding forms
+ * (--burn-in, --disk-bench, --node-impact), which may run on a shared-slice
+ * host whose every tenant has a fallback host (lib/qualify-prod-guard.mjs
+ * onboardingHoldOf). The burn-in's plan says whether --confirm would run.
+ *
  * `--machine` (or `--next`) is REQUIRED. A qualification drains a node for up to
  * QUALIFY_WINDOW_MINUTES; there is no fleet-wide form, by design (one node at a
  * time for a window that drains, never the backstop — lib/qualify-runner.mjs
@@ -63,7 +68,13 @@ import {
 	waitUntilDrained,
 } from './lib/drain-wait.mjs';
 import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
-import { HOSTING_PROBE_SCRIPT, judgeHostingProbe, prodHoldOf } from './lib/qualify-prod-guard.mjs';
+import {
+	HOSTING_PROBE_SCRIPT,
+	judgeHostingProbe,
+	judgeOnboardingProbe,
+	onboardingHoldOf,
+	prodHoldOf,
+} from './lib/qualify-prod-guard.mjs';
 import { loadManifest, machineArg, runOn } from './lib/fleet-exec.mjs';
 import { QUALIFY_TESTS } from './lib/qualify-playlist.mjs';
 import { readDiskRejections, recordDiskRejections } from './lib/disk-rejections.mjs';
@@ -146,15 +157,14 @@ const prodOf = (n) =>
 		nowMs: Date.now(),
 		windowMs: HOLD_MS,
 	});
+/** The node's hosting.slice, read from the kernel (qualify-prod-guard.mjs). */
+const probeHosting = (n) =>
+	runOn(n, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch((e) => ({
+		ok: false,
+		stderr: e instanceof Error ? e.message : String(e),
+	}));
 /** Prod work on `n` by the node itself: live processes under its hosting.slice. */
-const observeHosting = async (n) =>
-	judgeHostingProbe(
-		n,
-		await runOn(n, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch((e) => ({
-			ok: false,
-			stderr: e instanceof Error ? e.message : String(e),
-		}))
-	);
+const observeHosting = async (n) => judgeHostingProbe(n, await probeHosting(n));
 let node = machineArg(process.argv.slice(2), { valueFlags: DISK_VALUE_FLAGS });
 if (NEXT && node) {
 	log('fleet qualify: --next and --machine are exclusive; --next picks the node');
@@ -249,8 +259,45 @@ const form = await selectDiskForm({
 	planExec: (script, o = {}) => runOn(node, script, { timeoutMs: 120_000, ...o, as: 'admin' }),
 	log,
 });
-if (form?.done) finish(form.done.doc, form.done.code);
-if (form) tests = form.tests;
+if (form?.done && !form.wouldRun) finish(form.done.doc, form.done.code);
+if (form?.tests) tests = form.tests;
+// A plan (the burn-in without --confirm) is judged as the real run would be.
+const planOnly = Boolean(form?.wouldRun);
+if (planOnly) tests = form.wouldRun;
+
+// A DISK-ONBOARDING window (burn-in, bench, node-impact) drains CI and loads one
+// disk; it never touches hosting.slice and never reboots. So it may run on a
+// shared-slice host whose every tenant is served elsewhere through the window
+// (claw-resource-ranks step 6, qualify-prod-guard.mjs onboardingHoldOf), and
+// the node's own read then allows only those tenants. Every other window keeps
+// the rule that a hosting node is never qualified.
+let prod = prodOf(node);
+let observe = observeHosting;
+if (form?.onboarding) {
+	const now = Date.now();
+	const on = (n) => hostingsOn(n, drainDoc, hostingDoc, now);
+	const hostings = on(node);
+	const tenants = [...new Set(hostings.map((h) => h.tenant))];
+	const { hold, fallbacks } = onboardingHoldOf({
+		node,
+		hostings,
+		hostsOf: (t) =>
+			Object.keys(manifest.machines ?? {}).filter((n) => on(n).some((h) => h.tenant === t)),
+		drains: readDrains(),
+		planned: drainDoc.planned,
+		nowMs: now,
+		windowMs: HOLD_MS,
+	});
+	prod = hold;
+	if (tenants.length) {
+		observe = async (n) => judgeOnboardingProbe(n, await probeHosting(n), tenants);
+		if (!hold)
+			log(
+				`fleet qualify: ${node} hosts ${tenants.map((t) => `${t} (fallback ${fallbacks[t].join(', ')})`).join(', ')}; ` +
+					'a disk-onboarding window drains CI only, so it may run here'
+			);
+	}
+}
 
 /** The node while it is drained, for the signal handler below. */
 const state = { held: null };
@@ -273,8 +320,8 @@ const out = await runQualification({
 	manifest,
 	tests,
 	windowMinutes: QUALIFY_WINDOW_MINUTES,
-	dryRun: DRY_RUN,
-	prod: prodOf(node),
+	dryRun: DRY_RUN || planOnly,
+	prod,
 	log,
 	state,
 	deps: {
@@ -300,14 +347,22 @@ const out = await runQualification({
 		},
 		proveJob: (args) =>
 			spawnJsonToFile(process.execPath, [PROVE_JOB, ...args], { timeoutMs: 60 * 60_000 }),
-		observeHosting,
+		observeHosting: observe,
 		now: Date.now,
 	},
 });
 
 if (out.status === 'refused') {
+	if (planOnly) {
+		log(`fleet qualify: --confirm would be REFUSED — ${out.reason}`);
+		finish({ ...form.done.doc, ok: false, status: 'refused', reason: out.reason }, 2);
+	}
 	log(`fleet qualify: REFUSED — ${out.reason}`);
 	finish({ ok: false, node, status: out.status, reason: out.reason, results: [] }, 2);
+}
+if (planOnly) {
+	log('   --confirm would run: no refusal holds for this node now');
+	finish(form.done.doc, form.done.code);
 }
 
 const at = new Date().toISOString();
