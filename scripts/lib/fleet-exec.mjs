@@ -386,10 +386,26 @@ export function machineArg(argv = process.argv.slice(2), { valueFlags = [] } = {
  * ssh stuck resolving a name prints nothing). So a kill says it was one, and
  * otherwise the far side's own last words win over the argv.
  */
-function failureReason(err, timeoutMs, stderr) {
+function failureReason(err, timeoutMs, stderr, stdout) {
 	if (err.killed)
 		return `no answer within ${Math.round(timeoutMs / 1000)}s (killed by ${err.signal ?? 'timeout'})`;
-	return stderr.trim().split('\n').at(-1) || String(err.message);
+	return stderr.trim().split('\n').at(-1) || silentFailure(err.code, stdout, err.message);
+}
+
+/**
+ * A call that failed and said NOTHING on stderr (fleet-manager#210). The bare
+ * "Command failed: <argv>" names the ssh command line and nothing the far side
+ * did; two hosting-verify pages on 2026-12-03 carried only that. The exit
+ * status and the last line the script printed are what is left to go on, so
+ * they are what the reason says.
+ */
+function silentFailure(code, stdout, message) {
+	const last = String(stdout ?? '')
+		.trim()
+		.split('\n')
+		.at(-1);
+	const status = typeof code === 'number' ? `exited ${code}` : String(message).split('\n')[0];
+	return `${status} with nothing on stderr; ${last ? `its last output: ${last.slice(0, 160)}` : 'no output at all'}`;
 }
 
 /** A role that cannot be acted as is a result, like an unreachable node: never a throw. */
@@ -436,7 +452,7 @@ export function runOn(
 				stderr: e,
 				out: o + e,
 				local,
-				error: err ? failureReason(err, timeoutMs, e) : stdinError,
+				error: err ? failureReason(err, timeoutMs, e, o) : stdinError,
 			});
 		});
 		/*
@@ -535,7 +551,7 @@ export function runOnSync(
 			local,
 			error: (err.code === 'ETIMEDOUT'
 				? `no answer within ${Math.round(timeoutMs / 1000)}s (killed by ${err.signal ?? 'timeout'})`
-				: String(err.stderr || err.message)
+				: String(err.stderr || silentFailure(err.status, o, err.message))
 			)
 				.trim()
 				.slice(0, 200),

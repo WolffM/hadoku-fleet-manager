@@ -369,6 +369,22 @@ test("otherwise the far side's last words are the reason", async () => {
 	assert.equal(r.error, 'ssh: Could not resolve hostname x');
 });
 
+test('a script that dies with nothing on stderr says its exit status and last output, never just the argv (#210)', async () => {
+	const r = await runOn(LOCAL, 'echo HOSTING-STEP slice; exec 2>/dev/null; false', {
+		as: 'admin',
+		manifest: { machines: {} },
+	});
+	assert.equal(r.ok, false);
+	assert.equal(r.error, 'exited 1 with nothing on stderr; its last output: HOSTING-STEP slice');
+	const quiet = await runOn(LOCAL, 'exit 3', { as: 'admin', manifest: { machines: {} } });
+	assert.equal(quiet.error, 'exited 3 with nothing on stderr; no output at all');
+	const sync = runOnSync(LOCAL, 'echo half way; exit 4', {
+		as: 'admin',
+		manifest: { machines: {} },
+	});
+	assert.equal(sync.error, 'exited 4 with nothing on stderr; its last output: half way');
+});
+
 test('the sync transport says so too, and keeps ETIMEDOUT as the branchable code', () => {
 	const r = runOnSync(LOCAL, 'sleep 5', {
 		as: 'admin',

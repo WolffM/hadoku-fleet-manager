@@ -157,12 +157,19 @@ export const TIER1_SYSTEM_SLICES: Readonly<Record<string, string>> = {
  * (not a zone, or before the toolchain repair reached it) guarantees nothing,
  * so there is nothing to hold. The CI line on the node and the dispatcher's
  * probe both run it, so they cannot read two different guarantees.
+ *
+ * `|| true` IS LOAD-BEARING (fleet-manager#210). The hosting deploy script runs
+ * this under `set -eu`, and an assignment whose substitution fails takes the
+ * command's status: on a node with no Garage slice (claw-4, claw-6) the bare
+ * `cat` killed the deploy right here, silently, since stderr went to
+ * /dev/null. Both shared-tenant re-asserts paged on 2026-12-03 18:38Z with
+ * nothing to say why.
  */
 export const TIER1_MIN_SH = [
 	't1=0',
 	...Object.entries(TIER1_SYSTEM_SLICES).map(
 		([name, slice]) =>
-			`t1_${name}=$(cat /sys/fs/cgroup/${slice}/memory.min 2>/dev/null); ` +
+			`t1_${name}=$(cat /sys/fs/cgroup/${slice}/memory.min 2>/dev/null || true); ` +
 			`case "$t1_${name}" in '' | *[!0-9]*) t1_${name}=0 ;; esac; t1=$((t1 + t1_${name}))`
 	),
 ].join('; ');
