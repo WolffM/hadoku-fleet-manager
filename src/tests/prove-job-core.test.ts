@@ -235,6 +235,28 @@ test('an on-demand backstop takes the JIT path, its unit capped by the backstop 
 	assert.deepEqual(w.leaked(), { units: [], registered: [], staged: [] });
 });
 
+test("a claw's proof runner gets the dispatcher's cap, its measured ceiling, not the flat 4096 (#211)", async () => {
+	const w = world({ memTotalMb: 15910 });
+	const r = await proveJob(SPEC, w.deps(node({ minFreeMb: 2048 } as Partial<ManifestNode>)));
+	assert.equal(r.verdict, 'pass', JSON.stringify(r.findings));
+	const run = w.log.sh.find((c) => c.startsWith('systemd-run'));
+	assert.ok(run, 'the proof runner is minted on the node');
+	// MemTotal 15910 less minFreeMb 2048: what claw-8's dispatcher mints give forge-e2e.
+	assert.match(run, /MemoryMax=13862M/);
+});
+
+test('a claw whose memory cannot be read is not proved under a guessed cap', async () => {
+	const w = world({ memTotalMb: null });
+	const r = await proveJob(SPEC, w.deps(node()));
+	assert.equal(r.verdict, 'error');
+	assert.ok(
+		r.findings.some((f) => f.rule === 'unmeasured-memory'),
+		JSON.stringify(r.findings)
+	);
+	assert.ok(!w.log.sh.some((c) => c.startsWith('systemd-run')), 'nothing is minted');
+	assert.deepEqual(w.leaked(), { units: [], registered: [], staged: [] });
+});
+
 test('a backstop that does not mint on demand is refused before anything is reached', async () => {
 	const w = world({ target: 'hokon' });
 	const r = await proveJob(

@@ -18,6 +18,7 @@ import { isProofRunnerName } from '../../lib/jit-naming.js';
 import type { ProofGh, ProveSpec } from '../../runners/prove-job-types.js';
 import { __resetTarballCacheForTesting } from '../../runners/ephemeral-exec-jit.js';
 import { proveJob } from '../../runners/prove-job.js';
+import { MEM_TOTAL_PROBE } from '../../lib/job-reserve.js';
 import { GOOD_JITCONFIG } from './fleet-fakes.js';
 
 export const T0 = 1_790_000_000_000;
@@ -66,6 +67,8 @@ export interface Scenario {
 	workflow?: string;
 	log?: string | Error;
 	unreachable?: boolean;
+	/** The node's MemTotal in MiB (default 15910, claw-8's); `null` answers unparseably. */
+	memTotalMb?: number | null;
 	/** API reads that throw, by path fragment. */
 	broken?: string[];
 	/** DELETE of a registration answers this status instead of succeeding. */
@@ -318,6 +321,8 @@ export function world(sc: Scenario = {}) {
 		log.sh.push(cmd);
 		if (sc.unreachable) return null;
 		if (cmd === 'echo REACHABLE') return 'REACHABLE\n';
+		if (cmd === MEM_TOTAL_PROBE)
+			return sc.memTotalMb === null ? 'garbage\n' : `MEMTOTAL ${sc.memTotalMb ?? 15910}\n`;
 		if (cmd.includes("list-units 'jit-*'"))
 			return [...units.keys()].map((u) => `${u}.service loaded active running x`).join('\n');
 		if (cmd.includes('pgrep -af'))

@@ -14,6 +14,9 @@
 import { nodeHome } from '../../dist/lib/node-users.js';
 import { mintEphemeralRunner } from '../../dist/runners/ephemeral-exec-jit.js';
 import { nodeOf } from '../../dist/runners/census.js';
+import { MEM_TOTAL_PROBE, measuredUnitMemoryMaxMb } from '../../dist/lib/job-reserve.js';
+import { backstopUnitMemoryMaxMb } from '../../dist/runners/ephemeral-slice.js';
+import { mintsOnDemand } from '../../dist/lib/node-role.js';
 import { PROBE_CALLS } from './floor-probe.mjs';
 import { sleep } from './floor-probe-dispatch.mjs';
 
@@ -48,6 +51,23 @@ export async function mintProbeRunner({
 	PROBE_TTL_SECONDS,
 	mintFailDetail = () => undefined,
 }) {
+	// The dispatcher's own per-unit cap (#211), never the flat 4096: this runner
+	// serves a real job, and a tighter cap than production's kills it first.
+	const m = machines[node];
+	const cap = mintsOnDemand(m)
+		? {
+				ok: true,
+				memoryMaxMb: backstopUnitMemoryMaxMb({
+					requestedMb: m?.slice?.unitMaxMb,
+					sliceMaxMb: m?.slice?.maxMb,
+				}),
+			}
+		: measuredUnitMemoryMaxMb(node, m, await sh(node, MEM_TOTAL_PROBE));
+	if (!cap.ok) {
+		releaseIntent();
+		fail(`could not size the probe runner on ${node}: ${cap.reason}`, mintFailDetail());
+		return undefined;
+	}
 	const mint = await mintEphemeralRunner(
 		{
 			node,
@@ -59,7 +79,7 @@ export async function mintProbeRunner({
 			slotIndex: PROBE_SLOT,
 			homeDir: nodeHome(machines[node], 'ci'),
 			tarballUrl: null,
-			memoryMaxMb: machines[node]?.slice?.unitMaxMb ?? 4096,
+			memoryMaxMb: cap.memoryMaxMb,
 			ttlSeconds: PROBE_TTL_SECONDS,
 		},
 		token,

@@ -13,6 +13,7 @@
  * reason `jobReserve` is here rather than in `ephemeral-slice.ts`.
  */
 import { jobKind } from './job-kind.js';
+import { ciCeilingMb, type CeilingInputs } from './node-resources.js';
 
 /**
  * What a job is RESERVED at when nothing has measured it.
@@ -333,4 +334,59 @@ export function unitMemoryMaxMb(o: {
 			? Math.floor(o.sliceCeilingMb)
 			: 0;
 	return ceiling > 0 ? Math.max(requested, ceiling) : requested;
+}
+
+/**
+ * THE CAP FOR A MINT OUTSIDE THE DISPATCHER (fleet-manager#211). The canary
+ * (`prove-job`) and the floor probe mint their own runners, and both passed no
+ * ceiling to {@link unitMemoryMaxMb}, so a claw's unit got the flat 4096 MB
+ * fallback that #26 took off every real mint. On 2026-12-03 claw-8's jdk21
+ * canary (cardtable forge-e2e: a JVM and chromium) was memcg-OOM-killed at
+ * exactly 4 GiB, recorded as a FAIL, and the workload gate withdrew jdk21 from
+ * the fastest claw, while the dispatcher runs that same job under ~13.8 GB.
+ *
+ * A proof must run under the cap production gives the job, or its verdict is
+ * about the proof's limit and not about the node. So the caller reads MemTotal
+ * off the node with {@link MEM_TOTAL_PROBE} (the `free -m` line the
+ * dispatcher's probe reads) and this gives back the dispatcher's number. An
+ * unreadable total refuses rather than guess: a guessed cap is how the false
+ * FAIL happened. A backstop's cap is its declared allowance, which the caller
+ * takes from `backstopUnitMemoryMaxMb` exactly as the dispatcher does.
+ */
+export const MEM_TOTAL_PROBE = 'free -m | awk \'/^Mem:/{print "MEMTOTAL", $2}\'';
+
+/** The MemTotal (MiB) a {@link MEM_TOTAL_PROBE} reply carries, or null. */
+export function parseMemTotalMb(raw: string | null): number | null {
+	const m = raw === null ? null : /^MEMTOTAL (\d+)\s*$/m.exec(raw);
+	const mb = m ? Number(m[1]) : NaN;
+	return Number.isFinite(mb) && mb > 0 ? mb : null;
+}
+
+export type MeasuredUnitCap = { ok: true; memoryMaxMb: number } | { ok: false; reason: string };
+
+/** A claw's per-unit `MemoryMax` from a {@link MEM_TOTAL_PROBE} reply: the dispatcher's own answer. */
+export function measuredUnitMemoryMaxMb(
+	node: string,
+	m: (CeilingInputs & { slice?: { unitMaxMb?: number } }) | null | undefined,
+	raw: string | null
+): MeasuredUnitCap {
+	const total = parseMemTotalMb(raw);
+	if (total === null) {
+		const said = raw === null ? 'no answer' : JSON.stringify(raw.trim().slice(0, 80));
+		return {
+			ok: false,
+			reason: `could not read ${node}'s installed memory (${said}); refusing to cap the unit at a guess`,
+		};
+	}
+	const ceiling = ciCeilingMb(m, total);
+	if (ceiling === null || ceiling <= 0) {
+		return {
+			ok: false,
+			reason: `${node}'s measured ${total} MB is not above its floor, so it has no CI ceiling to cap the unit at`,
+		};
+	}
+	return {
+		ok: true,
+		memoryMaxMb: unitMemoryMaxMb({ requestedMb: m?.slice?.unitMaxMb, sliceCeilingMb: ceiling }),
+	};
 }

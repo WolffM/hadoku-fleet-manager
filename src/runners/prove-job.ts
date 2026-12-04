@@ -24,7 +24,8 @@
  * --------------------------------
  * The mint is `mintEphemeralRunner` — slot preparation, `generate-jitconfig`,
  * the DisableUpdate/Ephemeral assertion, the 0600 config, the transient unit in
- * `runners.slice` — called exactly as the dispatcher calls it. The seam is that
+ * `runners.slice` — called exactly as the dispatcher calls it, under the dispatcher's own
+ * per-unit `MemoryMax` (`measuredUnitMemoryMaxMb`, #211). The seam is that
  * `MintRequest.labels` is ALREADY per call, so a proof runner carries the label
  * set the target job asks for without the manifest, the node's offer
  * (`nodeOffer`) or the routing of any real job being touched. The manifest node
@@ -83,9 +84,9 @@ import {
 	mintEphemeralRunner,
 	runnerTarballUrl,
 	backstopUnitMemoryMaxMb,
-	unitMemoryMaxMb,
 	JIT_UNIT_MAX_SEC,
 } from './ephemeral-exec.js';
+import { MEM_TOTAL_PROBE, measuredUnitMemoryMaxMb } from '../lib/job-reserve.js';
 import { jobKind } from '../lib/job-kind.js';
 import {
 	MAX_ATTEMPTS_CEILING,
@@ -238,8 +239,22 @@ export async function proveJob(spec: ProveSpec, d: ProveDeps): Promise<ProofResu
 		await teardownProofRunners(spec, d, find, owned, dispatched, scratch, listRunners, r.teardown);
 	};
 
-	const slice = d.node.slice as { unitMaxMb?: number; maxMb?: number } | undefined;
 	const mint = async (): Promise<Owned | null> => {
+		// The dispatcher's own cap for this node (#211, `measuredUnitMemoryMaxMb`).
+		const slice = d.node.slice as { unitMaxMb?: number; maxMb?: number } | undefined;
+		const cap = mintsOnDemand(d.node)
+			? ({
+					ok: true,
+					memoryMaxMb: backstopUnitMemoryMaxMb({
+						requestedMb: slice?.unitMaxMb,
+						sliceMaxMb: slice?.maxMb,
+					}),
+				} as const)
+			: measuredUnitMemoryMaxMb(spec.node, d.node, await d.sh(spec.node, MEM_TOTAL_PROBE));
+		if (!cap.ok) {
+			find('unmeasured-memory', `could not size the proof runner on ${spec.node}: ${cap.reason}`);
+			return null;
+		}
 		const used = await liveJitSlots(spec.node, d.sh);
 		let slotIndex = 0;
 		for (const o of owned) used.add(o.slotIndex);
@@ -266,9 +281,7 @@ export async function proveJob(spec: ProveSpec, d: ProveDeps): Promise<ProofResu
 				labels: runnerLabels,
 				slotIndex,
 				homeDir: home,
-				memoryMaxMb: mintsOnDemand(d.node)
-					? backstopUnitMemoryMaxMb({ requestedMb: slice?.unitMaxMb, sliceMaxMb: slice?.maxMb })
-					: unitMemoryMaxMb({ requestedMb: slice?.unitMaxMb }),
+				memoryMaxMb: cap.memoryMaxMb,
 				ttlSeconds: JIT_UNIT_MAX_SEC,
 				tarballUrl: tarball,
 			},

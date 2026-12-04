@@ -59,6 +59,7 @@ const REQ = {
 function harness(over = {}) {
 	const calls = [];
 	const sh = async (_node, cmd) => {
+		if (cmd.includes('MEMTOTAL')) return over.mem === undefined ? 'MEMTOTAL 15910\n' : over.mem;
 		if (cmd.includes('CFG-OK')) return 'CFG-OK';
 		if (cmd.includes('jit-provision')) {
 			calls.push('provision');
@@ -71,6 +72,7 @@ function harness(over = {}) {
 			return '';
 		}
 		calls.push('spawn');
+		over.spawned?.push(cmd);
 		return over.spawn === undefined ? 'Running as unit: x.service' : over.spawn;
 	};
 	const gh = {
@@ -150,6 +152,42 @@ test('mintProbeRunner: the forced-rerun caller omits mintFailDetail, and fail is
 	// CLI's own `fail(msg, extra = {})` already treats identically to omitting
 	// the argument — see floor-probe.mjs's `fail`.
 	assert.equal(failArgsLength, 2);
+});
+
+test("mintProbeRunner: the probe runner gets the dispatcher's cap, the node's measured ceiling, not a flat 4096 (#211)", async () => {
+	const spawned = [];
+	const { sh, gh } = harness({ spawned });
+	await mintProbeRunner({
+		...REQ,
+		machines: { 'claw-5': { minFreeMb: 2048, slice: { unitMaxMb: 4096 } } },
+		token: 'tok',
+		gh,
+		sh,
+		releaseIntent: () => {},
+		fail: () => assert.fail('must not fail on a measured node'),
+	});
+	assert.equal(spawned.length, 1);
+	assert.match(spawned[0], /MemoryMax=13862M/);
+});
+
+test('mintProbeRunner: a node whose memory cannot be read is never minted on, and the intent is released first', async () => {
+	const { calls, sh, gh } = harness({ mem: null });
+	const order = [];
+	let msg = null;
+	await mintProbeRunner({
+		...REQ,
+		token: 'tok',
+		gh,
+		sh,
+		releaseIntent: () => order.push('release'),
+		fail: (m) => {
+			order.push('fail');
+			msg = m;
+		},
+	});
+	assert.deepEqual(order, ['release', 'fail']);
+	assert.match(msg, /could not read claw-5's installed memory/);
+	assert.deepEqual(calls, [], 'no slot, no jitconfig, no unit');
 });
 
 test('mintProbeRunner-returned cleanUp deletes the registration BEFORE stopping the unit', async () => {

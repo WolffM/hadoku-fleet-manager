@@ -247,6 +247,7 @@ script=$(cat)
 echo "ssh $(printf %s "$script" | head -c 80 | tr '\\n' ' ')" >>${JSON.stringify(calls)}
 case "$script" in
   *"echo REACHABLE"*) echo REACHABLE ;;
+  *MEMTOTAL*) echo "MEMTOTAL 15910" ;;
   *jit-provision*) echo SLOT-READY ;;
   *"echo CFG-OK"*) echo CFG-OK ;;
   *"systemctl --user stop"*) echo ${teardownUnitGone ? 'UNIT-GONE' : 'UNIT-ACTIVE'}; echo CFG-GONE; echo LISTENER-GONE ;;
@@ -485,6 +486,7 @@ script=$(cat)
 echo "ssh $(printf %s "$script" | head -c 80 | tr '\\n' ' ')" >>${JSON.stringify(calls)}
 case "$script" in
   *"echo REACHABLE"*) echo REACHABLE ;;
+  *MEMTOTAL*) echo "MEMTOTAL 15910" ;;
   *jit-provision*) echo SLOT-READY ;;
   *"echo CFG-OK"*) echo CFG-OK ;;
   *"systemctl --user stop"*) echo UNIT-GONE; echo CFG-GONE; echo LISTENER-GONE ;;
