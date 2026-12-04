@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -220,4 +220,55 @@ test('a standing runner is moved with its unit and started again AS ci, never le
 	assert.ok(b.indexOf('as_ci systemctl --user disable --now "$u"') < b.indexOf('step stop ok'));
 	assert.match(b, /systemctl --user enable --now "\$u" >\/dev\/null 2>&1 \|\| die standing/);
 	assert.match(b, new RegExp(`STANDING='${STANDING}'`));
+});
+
+test('a link inside the 0700 ci home is read as root, and an unreadable one stops the cutover', () => {
+	// claw-1/3/4/6/8/9 (2026-10-28/30): admin's own readlink of a link inside
+	// ci's home answered nothing, and every such link was re-pointed at the
+	// bare home: trunk's venv python3, .local/bin/claude, uv's wheel cache.
+	const s = cutoverScript(USERS, KEYS);
+	assert.doesNotMatch(s, /\$\(readlink /, 'admin cannot read a link inside the ci home');
+	assert.match(s, /t=\$\(sudo -n readlink "\$l"\)\n\t\[ -n "\$t" \] \|\| die relink /);
+});
+
+test("trunk's venv entry scripts and pyvenv.cfg are re-pointed, and nothing else in its cache", () => {
+	const s = cutoverScript(USERS, KEYS);
+	const lines = s.split('\n');
+	const end = lines.findIndex((l) => l.includes("-path '*/bin/*' -o -name pyvenv.cfg"));
+	assert.ok(end > 0, 'no trunk venv rewrite');
+	const loop = lines.slice(end - 3, end + 1).join('\n');
+	const root = mkdtempSync(join(tmpdir(), 'node-users-trunk-'));
+	try {
+		const ch = join(root, 'ops-ci');
+		const venv = join(ch, '.cache/trunk/tools/bandit/1.9.4-041fcc7a');
+		mkdirSync(join(venv, 'bin'), { recursive: true });
+		mkdirSync(join(venv, 'lib/site-packages'), { recursive: true });
+		writeFileSync(
+			join(venv, 'bin/bandit'),
+			'#!/home/ops/.cache/trunk/tools/bandit/1.9.4-041fcc7a/bin/python\nimport bandit\n'
+		);
+		writeFileSync(
+			join(venv, 'pyvenv.cfg'),
+			'home = /home/ops/.cache/trunk/tools/python/3.14.4/bin\n'
+		);
+		writeFileSync(join(venv, 'lib/site-packages/RECORD'), '/home/ops/elsewhere\n');
+		const body = loop.replaceAll('sudo -n -u "$CI" ', '').replaceAll('sudo -n ', '');
+		execFileSync('bash', ['-c', `rewritten=0\n${body}`], {
+			env: { ...process.env, AH: '/home/ops', CH: ch },
+		});
+		assert.equal(
+			readFileSync(join(venv, 'bin/bandit'), 'utf8'),
+			`#!${ch}/.cache/trunk/tools/bandit/1.9.4-041fcc7a/bin/python\nimport bandit\n`
+		);
+		assert.equal(
+			readFileSync(join(venv, 'pyvenv.cfg'), 'utf8'),
+			`home = ${ch}/.cache/trunk/tools/python/3.14.4/bin\n`
+		);
+		assert.equal(
+			readFileSync(join(venv, 'lib/site-packages/RECORD'), 'utf8'),
+			'/home/ops/elsewhere\n'
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

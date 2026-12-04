@@ -67,6 +67,9 @@ export const CONFIG_STAYS = ['systemd'];
  */
 export const REWRITE_TREES = ['.local/share/uv', '.local/bin', '.cargo/env'];
 
+/** Trunk's tool cache: its Python venvs carry the home as an absolute path. */
+export const TRUNK_TOOLS = '.cache/trunk/tools';
+
 /** System places a toolchain repair linked INTO admin's home (`/usr/local/bin/rustc` and friends). */
 export const LINK_DIRS = ['/usr/local/bin', '/opt/hostedtoolcache'];
 
@@ -293,9 +296,14 @@ done
 step chown ok "$CH and the toolcache are $CI's"
 
 # 6. Links that pointed into admin's home, system-wide and inside the moved trees.
+# readlink as root: after step 5 the new home is ci's and 0700, so admin's own
+# readlink of a link inside it answered nothing, and every such link was
+# re-pointed at the bare home (claw-1/3/4/6/8/9, 2026-10-28/30: trunk's venv
+# python3, .local/bin/claude, uv's wheel cache).
 relinked=0
 while IFS= read -r l; do
-	t=$(readlink "$l")
+	t=$(sudo -n readlink "$l")
+	[ -n "$t" ] || die relink "could not read the link $l"
 	rest=\${t#"$AH"/}
 	top=\${rest%%/*}
 	[ "$top" = .config ] && top=.config/$(printf '%s' "$rest" | cut -d/ -f2)
@@ -318,6 +326,14 @@ while IFS= read -r f; do
 	sudo -n grep -qF -- "$AH/" "$f" || continue
 	sudo -n -u "$CI" sed -i -E "s#$AH(/|\\$|[^-a-zA-Z0-9_])#$CH\\1#g" "$f" && rewritten=$((rewritten + 1))
 done < <(sudo -n find "$CH/runners" -mindepth 2 -maxdepth 2 -type f \\( -name .env -o -name .path \\) 2>/dev/null)
+# Trunk's Python venvs name their interpreter by absolute path, in each
+# entry script's shebang and in pyvenv.cfg. Only those files, not the cache
+# (claw-1 held 403k files there): a missed one is "execve failed: Permission
+# denied" for that linter, on every scan.
+while IFS= read -r f; do
+	sudo -n grep -qF -- "$AH/" "$f" || continue
+	sudo -n -u "$CI" sed -i -E "s#$AH(/|\\$|[^-a-zA-Z0-9_])#$CH\\1#g" "$f" && rewritten=$((rewritten + 1))
+done < <(sudo -n find "$CH/${TRUNK_TOOLS}" -mindepth 3 -maxdepth 4 -type f \\( -path '*/bin/*' -o -name pyvenv.cfg \\) 2>/dev/null)
 step rewrite ok "$rewritten file(s) re-pointed"
 
 # 8. Nothing of the moved trees may still name the old home through a link.
