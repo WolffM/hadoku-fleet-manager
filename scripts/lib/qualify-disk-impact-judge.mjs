@@ -139,7 +139,14 @@ const q90 = (xs) => {
  *   alone?: object|null }} a  `alone`: the node's concurrency-ramp k=1 step metrics
  * @returns {{ verdict: 'held'|'crossed'|'could-not-look', reasons: string[], metrics: object }}
  */
-export function judgeLevel({ step, samples, rootP99Base, rootP99Load, alone = null }) {
+export function judgeLevel({
+	step,
+	samples,
+	rootP99Base,
+	rootP99Load,
+	alone = null,
+	tiers = null,
+}) {
 	const own = ownHeat(step.metrics, alone);
 	const reasons =
 		step.verdict === 'crossed'
@@ -170,10 +177,55 @@ export function judgeLevel({ step, samples, rootP99Base, rootP99Load, alone = nu
 		rootP99Base,
 		rootP99Load,
 		...(own.why ? { ownHeat: own.why } : {}),
+		...(tiers ? { tiers, tierNotes: tierNotes(tiers) } : {}),
 	};
 	if (reasons.length) return { verdict: 'crossed', reasons: [...reasons, ...unknown], metrics };
 	if (unknown.length) return { verdict: 'could-not-look', reasons: unknown, metrics };
 	return { verdict: 'held', reasons: [], metrics };
+}
+
+/**
+ * Share of the loaded phase (%) a tier-1 cgroup or tenant spent stalled, at
+ * or above which the soak NOTES it (claw-resource-ranks step 6). A note, not a
+ * bar: the node's own IO pressure and root fsync above are what fail a level,
+ * and this ships quiet until its false-positive rate is known. 10 is the
+ * host's own IO bar (IMPACT_IO_PSI_P90), read per cgroup.
+ */
+export const IMPACT_TIER_NOTE_PCT = 10;
+
+/**
+ * PURE. Each tier-1 cgroup's and tenant's stall share (`some`, % of the
+ * window) between two `parseTierPressure` reads `ns` nanoseconds apart. CI is
+ * left out: the soak runs under the drain. null when either read is missing.
+ * @param {{ kind: string, name: string, cpu: object|null, io: object|null, memory: object|null }[]|null} a
+ * @param {typeof a} b
+ * @returns {{ kind: string, name: string, cpu: number|null, io: number|null, memory: number|null }[]|null}
+ */
+export function tierStalls(a, b, ns) {
+	if (!a || !b || !(ns > 0)) return null;
+	const pct = (x, y) =>
+		Number.isFinite(x) && Number.isFinite(y) && y >= x
+			? Math.round(((y - x) / (ns / 1000)) * 1000) / 10
+			: null;
+	return b
+		.filter((t) => t.kind !== 'ci')
+		.map((t) => {
+			const was = a.find((x) => x.kind === t.kind && x.name === t.name);
+			const of = (r) => pct(was?.[r]?.someUsec, t[r]?.someUsec);
+			return { kind: t.kind, name: t.name, cpu: of('cpu'), io: of('io'), memory: of('memory') };
+		});
+}
+
+/** PURE. `tierStalls` rows at or over {@link IMPACT_TIER_NOTE_PCT}, as sentences. */
+export function tierNotes(stalls) {
+	const out = [];
+	for (const t of stalls ?? [])
+		for (const r of ['cpu', 'io', 'memory'])
+			if (t[r] !== null && t[r] >= IMPACT_TIER_NOTE_PCT)
+				out.push(
+					`${t.kind === 'tier1' ? t.name : `tenant ${t.name}`} ${r} stalled ${t[r]}% of the loaded phase`
+				);
+	return out;
 }
 
 /**
@@ -189,7 +241,10 @@ export function impactResult(serial, levels) {
 		`level ${l.level} (resync ${l.load.writeMbps} MB/s + scrub ${l.load.readMbps} MB/s)`;
 	const base = { serial, tolerated, tuning, levels };
 	const said = held ?? last;
-	const note = said?.metrics?.ownHeat ? `; not counted: ${said.metrics.ownHeat}` : '';
+	const tierNote = said?.metrics?.tierNotes?.length
+		? `; noted, not judged yet: ${said.metrics.tierNotes.join(', ')}`
+		: '';
+	const note = (said?.metrics?.ownHeat ? `; not counted: ${said.metrics.ownHeat}` : '') + tierNote;
 	if (held)
 		return {
 			verdict: 'pass',

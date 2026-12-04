@@ -238,6 +238,20 @@ function adminSessionsOf(kv: Map<string, string>): PerfSampleRow['adminSessions'
 	};
 }
 
+/**
+ * `tierp`'s output alone (`k=v` lines) as rows: for a reader that runs
+ * {@link TIER_PRESSURE_FN} by itself, like the node-impact soak, which reads
+ * it before and after its loaded phase and judges the difference.
+ */
+export function parseTierPressure(text: string): TierCgroupPressure[] | null {
+	const kv = new Map<string, string>();
+	for (const line of String(text).split('\n')) {
+		const i = line.indexOf('=');
+		if (i > 0) kv.set(line.slice(0, i).trim(), line.slice(i + 1).trim());
+	}
+	return tiersOf(kv);
+}
+
 /** `tierp`'s lines as rows, in the order the probe found them. null: the probe printed none (older probe). */
 function tiersOf(kv: Map<string, string>): TierCgroupPressure[] | null {
 	if (kv.get('cg.read') !== '1') return null;

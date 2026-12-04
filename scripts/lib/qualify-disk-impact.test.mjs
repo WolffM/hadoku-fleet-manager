@@ -5,11 +5,14 @@ import { judgeStep } from './qualify-concurrency.mjs';
 import {
 	IMPACT_IO_PSI_P90,
 	IMPACT_TEMP_MARGIN_C,
+	IMPACT_TIER_NOTE_PCT,
 	impactResult,
 	judgeLevel,
 	ownHeat,
 	RESYNC_LINK_MBPS,
 	loadAt,
+	tierNotes,
+	tierStalls,
 	tuningFor,
 } from './qualify-disk-impact-judge.mjs';
 import {
@@ -17,6 +20,8 @@ import {
 	loadStopScript,
 	makeImpactTest,
 	parseRootProbe,
+	parseTierSnapshot,
+	TIER_SNAPSHOT_SCRIPT,
 	rootProbeScript,
 } from './qualify-disk-impact.mjs';
 import { validateTest } from './qualify-registry.mjs';
@@ -149,9 +154,32 @@ const PATHS = { rootZoneDir: '/srv/storage/root', mountPointFor: (s) => `/srv/st
 const PROBE = (p99) =>
 	`PROBE_BEGIN\n${JSON.stringify({ jobs: [{ error: 0, write: { clat_ns: { percentile: { '99.000000': p99 * 1e6 } } } }] })}\nPROBE_RC 0\nPROBE_END`;
 
-function fakeNode({ rootLoaded = 20, unitSec = 310, ioP = 2, loadFailed = '', heat = null } = {}) {
+/**
+ * TIER_SNAPSHOT_SCRIPT's answer: garage and one tenant, `ioUsec` of io stall
+ * so far, `cpuUsec` of cpu stall, at `ns` on the node's clock.
+ */
+const SNAP = ({ ns, gio = 0, tio = 0, tcpu = 0, ci = 0 }) =>
+	[
+		'cg.read=1',
+		`cg.tier1.garage.io.some=0.00,${gio}`,
+		`cg.tier1.garage.io.full=0.00,${gio}`,
+		`cg.tenant.cardtable.cpu.some=0.00,${tcpu}`,
+		`cg.tenant.cardtable.io.some=0.00,${tio}`,
+		`cg.ci.ci.io.some=0.00,${ci}`,
+		`clock.ns=${ns}`,
+	].join('\n');
+
+function fakeNode({
+	rootLoaded = 20,
+	unitSec = 310,
+	ioP = 2,
+	loadFailed = '',
+	heat = null,
+	snaps = [],
+} = {}) {
 	const calls = [];
 	let probes = 0;
+	let snap = 0;
 	return {
 		calls,
 		ctx: {
@@ -167,6 +195,8 @@ function fakeNode({ rootLoaded = 20, unitSec = 310, ioP = 2, loadFailed = '', he
 					return { ok: true, stdout: 'LOAD_DIR /srv/storage/root/qualify-impact.Ab12Cd' };
 				if (/DISK_IMPACT_STOP_EOF/.test(script))
 					return { ok: true, stdout: `LOAD_STOPPED ${loadFailed ? `failed: ${loadFailed}` : ''}` };
+				if (/^tierp \/sys\/fs\/cgroup$/m.test(script))
+					return { ok: true, stdout: snaps[snap++] ?? '' };
 				if (/EMU-T0/.test(script))
 					return {
 						ok: true,
@@ -314,4 +344,57 @@ void test("#162: the soak passes the node's ramp k=1 to the judge", async () => 
 	const cool = await t({ tempMax: 60, throttleDelta: 0, samples: 77 }).run(fakeNode({ heat }).ctx);
 	assert.equal(cool.status, 'fail');
 	assert.match(cool.reason, /package reached 98 °C/);
+});
+
+void test("step 6: each tier's stall share over the loaded phase, CI left out", () => {
+	const a = parseTierSnapshot(SNAP({ ns: 1e12, gio: 1e6, tio: 0, tcpu: 0, ci: 5e6 }));
+	// 100 s later: garage 2 s more io stall, cardtable 14 s io and 0.5 s cpu.
+	const b = parseTierSnapshot(SNAP({ ns: 1e12 + 1e11, gio: 3e6, tio: 14e6, tcpu: 5e5, ci: 9e7 }));
+	const st = tierStalls(a.tiers, b.tiers, b.ns - a.ns);
+	assert.deepEqual(st, [
+		{ kind: 'tier1', name: 'garage', cpu: null, io: 2, memory: null },
+		{ kind: 'tenant', name: 'cardtable', cpu: 0.5, io: 14, memory: null },
+	]);
+	assert.deepEqual(tierNotes(st), [`tenant cardtable io stalled 14% of the loaded phase`]);
+	assert.ok(14 >= IMPACT_TIER_NOTE_PCT && 2 < IMPACT_TIER_NOTE_PCT);
+	assert.equal(tierStalls(null, b.tiers, 1), null, 'a read that failed is no reading');
+	assert.equal(parseTierSnapshot('cg.read=1\n'), null, 'no clock, no window');
+	assert.match(TIER_SNAPSHOT_SCRIPT, /^tierp \/sys\/fs\/cgroup$/m);
+	// A counter that went backwards (a cgroup recreated mid-phase) is unknown, not negative.
+	assert.equal(tierStalls(b.tiers, a.tiers, 1e11)[0].io, null);
+});
+
+void test('step 6: a tenant that stalled under the load is NOTED on the result, never failed (quiet)', async () => {
+	const t = makeImpactTest({
+		zoneDisks: [{ serial: null, root: true }],
+		benchOf: () => READING,
+		ramp: RAMP,
+		...PATHS,
+		sleep: async () => {},
+	});
+	const n = fakeNode({
+		snaps: [SNAP({ ns: 1e12 }), SNAP({ ns: 1e12 + 1e11, tio: 14e6 })],
+	});
+	const r = await t.run(n.ctx);
+	assert.equal(r.status, 'pass', r.reason);
+	assert.match(
+		r.reason,
+		/noted, not judged yet: tenant cardtable io stalled 14% of the loaded phase/
+	);
+	const lv = r.metrics.disks[0].levels[0];
+	assert.deepEqual(lv.metrics.tierNotes, ['tenant cardtable io stalled 14% of the loaded phase']);
+	assert.equal(
+		n.calls.filter((c) => /^cgp\(\) \{$/.test(c)).length,
+		2,
+		'read at the start and the end'
+	);
+
+	const quiet = await t.run(fakeNode().ctx);
+	assert.equal(quiet.status, 'pass');
+	assert.doesNotMatch(quiet.reason, /noted/);
+	assert.equal(
+		quiet.metrics.disks[0].levels[0].metrics.tiers,
+		undefined,
+		'not read: nothing claimed'
+	);
 });

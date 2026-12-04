@@ -26,7 +26,14 @@ import { onAbort } from './qualify-abort.mjs';
 import { assertSerial } from './qualify-disk-burnin.mjs';
 import { readInventory } from './qualify-disk-inventory.mjs';
 import { benchTargets } from './qualify-disk-bench-judge.mjs';
-import { IMPACT_LEVELS, impactResult, judgeLevel, loadAt } from './qualify-disk-impact-judge.mjs';
+import {
+	IMPACT_LEVELS,
+	impactResult,
+	judgeLevel,
+	loadAt,
+	tierStalls,
+} from './qualify-disk-impact-judge.mjs';
+import { TIER_PRESSURE_FN, parseTierPressure } from '../../dist/perf-probe.js';
 import { judgeStep } from './qualify-concurrency.mjs';
 import { emulatorScript, parseEmulator } from './qualify-emulator.mjs';
 import { QUALIFY_BARS, QUALIFY_TTL_DAYS } from './qualify-registry.mjs';
@@ -234,6 +241,26 @@ export function makeImpactTest({
 	};
 }
 
+/**
+ * Each tier-1 cgroup's and tenant's pressure totals, and the node's clock: read
+ * at the start and the end of the loaded phase, so the soak can say whether
+ * Garage and the tenants stalled while it ran (claw-resource-ranks step 6).
+ */
+export const TIER_SNAPSHOT_SCRIPT = `${TIER_PRESSURE_FN}
+tierp /sys/fs/cgroup
+echo "clock.ns=$(date +%s%N)"
+`;
+
+/** A TIER_SNAPSHOT_SCRIPT answer: the rows and the clock, or null. */
+export function parseTierSnapshot(out) {
+	const tiers = parseTierPressure(String(out ?? ''));
+	const ns = Number(/^clock\.ns=(\d+)$/m.exec(String(out ?? ''))?.[1]);
+	return tiers && Number.isFinite(ns) ? { tiers, ns } : null;
+}
+
+const tierSnapshot = async (ctx) =>
+	parseTierSnapshot((await ctx.exec(TIER_SNAPSHOT_SCRIPT, { timeoutMs: 60_000 })).stdout);
+
 /** One level on one zone. The load is stopped on every path. */
 async function runLevel(ctx, { t, level, load, shape, baseSec, alone, sleep }) {
 	const out = (verdict, reasons, metrics = {}) => ({ level, load, verdict, reasons, metrics });
@@ -270,12 +297,14 @@ async function runLevel(ctx, { t, level, load, shape, baseSec, alone, sleep }) {
 	try {
 		await sleep((LOAD_WARM_SEC + 5) * 1000);
 		sampler = await ctx.sample({ everySec: 5, maxMinutes: Math.ceil(totalSec / 60) + 5 });
+		const tiersFrom = await tierSnapshot(ctx);
 		const loaded = parseRootProbe(
 			(await ctx.exec(rootProbeScript(), { timeoutMs: 180_000 })).stdout
 		);
 		const emu = await ctx.exec(emulatorScript({ k: 1, shape, timeoutSec: unitTimeout }), {
 			timeoutMs: (unitTimeout + 120) * 1000,
 		});
+		const tiersTo = await tierSnapshot(ctx);
 		const rows = await sampler.stop();
 		stopped = await stop();
 		// A load that died early measured an unloaded node: that is no reading.
@@ -289,7 +318,15 @@ async function runLevel(ctx, { t, level, load, shape, baseSec, alone, sleep }) {
 			baselineSec: baseSec,
 			noDieTemperature: ctx.machine?.thermal?.noDieTemperature === true,
 		});
-		const j = judgeLevel({ step, samples: rows, rootP99Base: base, rootP99Load: loaded, alone });
+		const tiers = tierStalls(tiersFrom?.tiers, tiersTo?.tiers, tiersTo?.ns - tiersFrom?.ns);
+		const j = judgeLevel({
+			step,
+			samples: rows,
+			rootP99Base: base,
+			rootP99Load: loaded,
+			alone,
+			tiers,
+		});
 		return out(j.verdict, j.reasons, j.metrics);
 	} finally {
 		if (sampler && !sampler.stopped) await sampler.stop().catch(() => []);

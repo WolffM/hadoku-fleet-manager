@@ -133,7 +133,10 @@ each have another host still serving them through the window, as long as
 nothing else is running in the node's hosting slice. A node that is
 itself the app's whole box, or has a drain planned in the window, is
 still refused. A burn-in's plan, before `--confirm`, says whether the
-real run would be allowed.
+real run would be allowed. The node-impact soak also records how long the storage
+pool and each app spent stalled while its load ran, and names any that
+stalled a tenth of the time or more. For now that is a note on the
+result, not a reason to fail it.
 Bootcamp's nightly idle re-measure asks the same question, and also skips
 a leased node. The previous record stands, and the skip is reported as a
 warning, never a finding. The nightly health check judges each node's
