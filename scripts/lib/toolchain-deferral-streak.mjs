@@ -51,9 +51,39 @@ export function deferralStreakPath() {
 }
 
 /**
- * The current per-node streak counts. Missing, unreadable, or malformed
- * (not a plain object) all read as "nothing recorded yet" — never a crash,
- * and never silently treated as a reason to page.
+ * How many nights' reasons a streak keeps: enough to show every night of the
+ * one that pages (`DEFERRAL_STREAK_PAGE_AFTER + 1`) and a few beyond it.
+ */
+export const DEFERRAL_REASONS_KEPT = 7;
+
+/**
+ * THE REASON IS KEPT WITH THE COUNT (fleet-manager#209). The file held a bare
+ * count until 2026-12-04, and the cycle's per-node reason went only to stderr,
+ * which mgmt-api's execFile discards. claw-8 then paged on its fourth night
+ * with nothing anywhere saying why any of the four happened, and the page
+ * could only list the reasons a deferral MIGHT have. Each entry is now
+ * `{ nights, reasons: [{ at, reason }] }`, newest last.
+ *
+ * A legacy bare count still reads, as that many nights with no reasons: the
+ * page then says those nights were not recorded rather than inventing one.
+ */
+function streakOf(v) {
+	if (typeof v === 'number') {
+		return Number.isFinite(v) && v >= 0 ? { nights: v, reasons: [] } : null;
+	}
+	if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+	const { nights } = v;
+	if (typeof nights !== 'number' || !Number.isFinite(nights) || nights < 0) return null;
+	const reasons = Array.isArray(v.reasons)
+		? v.reasons.filter((r) => r && typeof r.at === 'string' && typeof r.reason === 'string')
+		: [];
+	return { nights, reasons: reasons.map(({ at, reason }) => ({ at, reason })) };
+}
+
+/**
+ * The current per-node streaks. Missing, unreadable, or malformed (not a
+ * plain object) all read as "nothing recorded yet" — never a crash, and never
+ * silently treated as a reason to page. A malformed entry is dropped.
  */
 export function readDeferralStreaks(path = deferralStreakPath()) {
 	let raw;
@@ -64,8 +94,9 @@ export function readDeferralStreaks(path = deferralStreakPath()) {
 	}
 	if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {};
 	const out = {};
-	for (const [node, n] of Object.entries(raw)) {
-		if (typeof n === 'number' && Number.isFinite(n) && n >= 0) out[node] = n;
+	for (const [node, v] of Object.entries(raw)) {
+		const st = streakOf(v);
+		if (st) out[node] = st;
 	}
 	return out;
 }
@@ -74,19 +105,27 @@ export function readDeferralStreaks(path = deferralStreakPath()) {
  * This run's streaks, from last night's and what PASS 2 decided for each
  * node this run. Pure, so the paging rule is testable without a filesystem.
  *
- * A node `deferred` again EXTENDS its streak by one. Any other status —
- * `current`, `updated`, `update-failed`, `held`, `expected-down`,
- * `known-down`, `unreadable`, `rechecked`, `swept`, `planned` — means the
- * cycle actually reached a verdict for it this run, which resets the streak:
- * the cadence is not stuck on that node, whatever else is true of it. A node
- * absent from `statuses` this run (an excluded machine, say) simply carries
- * no entry forward — the streak for a node no longer in the fleet is not
- * kept alive by a file nobody prunes.
+ * A node `deferred` again EXTENDS its streak by one, and its `reason` (the
+ * cycle's own words, or "no reason given" when it had none) is appended. Any
+ * other status — `current`, `updated`, `update-failed`, `held`,
+ * `expected-down`, `known-down`, `unreadable`, `rechecked`, `swept`,
+ * `planned` — means the cycle actually reached a verdict for it this run,
+ * which resets the streak: the cadence is not stuck on that node, whatever
+ * else is true of it. A node absent from `statuses` this run (an excluded
+ * machine, say) simply carries no entry forward — the streak for a node no
+ * longer in the fleet is not kept alive by a file nobody prunes.
  */
-export function nextDeferralStreaks(previous, statuses) {
+export function nextDeferralStreaks(previous, statuses, at = new Date().toISOString()) {
 	const next = {};
-	for (const { node, status } of statuses) {
-		if (status === 'deferred') next[node] = (previous[node] ?? 0) + 1;
+	for (const { node, status, reason } of statuses) {
+		if (status !== 'deferred') continue;
+		const prev = previous[node] ?? { nights: 0, reasons: [] };
+		next[node] = {
+			nights: prev.nights + 1,
+			reasons: [...prev.reasons, { at, reason: reason || 'no reason given' }].slice(
+				-DEFERRAL_REASONS_KEPT
+			),
+		};
 	}
 	return next;
 }
@@ -106,17 +145,24 @@ export function writeDeferralStreaks(streaks, path) {
 /**
  * Findings for every node whose streak has crossed the page threshold.
  * `node` is included (never `null`): a deferral streak is specifically about
- * ONE node's cadence, unlike a fleet-wide "nothing was probed" finding.
+ * ONE node's cadence, unlike a fleet-wide "nothing was probed" finding. The
+ * reason names each recorded night's own reason, and says how many nights
+ * predate the record rather than guess at them.
  */
 export function deferralStreakFindings(streaks, pageAfter = DEFERRAL_STREAK_PAGE_AFTER) {
 	return Object.entries(streaks)
-		.filter(([, n]) => n > pageAfter)
-		.map(([node, n]) => ({
-			node,
-			kind: 'deferral-streak',
-			reason:
-				`deferred ${n} night(s) in a row — the toolchain refresh has not reached this node ` +
-				`since, whatever its own reason each night (an operator hold, queue pressure, the ` +
-				`run's time budget, or jobs still running at the drain deadline)`,
-		}));
+		.filter(([, st]) => st.nights > pageAfter)
+		.map(([node, { nights, reasons }]) => {
+			const shown = reasons.slice(-nights);
+			const unrecorded = nights - shown.length;
+			const each = shown.map((r) => `${r.at.slice(0, 10)}: ${r.reason}`);
+			if (unrecorded > 0) each.unshift(`${unrecorded} earlier night(s): reason not recorded`);
+			return {
+				node,
+				kind: 'deferral-streak',
+				reason:
+					`deferred ${nights} night(s) in a row — the toolchain refresh has not reached ` +
+					`this node since. Each night: ${each.join('; ')}`,
+			};
+		});
 }

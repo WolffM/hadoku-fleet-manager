@@ -395,7 +395,7 @@ async function refresh() {
 	const previousStreaks = readDeferralStreaks(streakPath);
 	const nextStreaks = nextDeferralStreaks(
 		previousStreaks,
-		report.nodes.map((n) => ({ node: n.node, status: n.status }))
+		report.nodes.map((n) => ({ node: n.node, status: n.status, reason: n.reason }))
 	);
 	if (!PLAN) writeDeferralStreaks(nextStreaks, streakPath);
 	report.findings.push(...deferralStreakFindings(nextStreaks));
