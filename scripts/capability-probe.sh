@@ -1137,4 +1137,41 @@ ctypes.CFUNCTYPE(None)(ctypes.addressof(ctypes.c_char.from_buffer(m)))()
 # shellcheck disable=SC2046
 say avx2 $(avx2_try)
 
+# --- trunk-linters: do trunk's cached Python linters EXECUTE as this user ----
+# vibeCheck's scan routes on it (2026-12-04). trunk keeps each Python linter
+# in a venv under ~/.cache/trunk/tools, and the venv names its interpreter by
+# absolute path. The ci-user cutover moved admin's cache into ci's home and
+# left bandit, black, isort and yamllint naming /home/<admin> (which ci cannot
+# enter) or a python3 re-pointed at the bare home: "execve failed: Permission
+# denied" on claw-1/3/4/5/6/8/9, on every scan, while the scans succeeded.
+# Each cached venv's own tool runs (`--version`), or its python3 when there is
+# no entry named for it; the first that cannot execute is named. An empty
+# cache is a pass: trunk builds a fresh venv correctly (claw-2's, 2026-12-02).
+trunk_linters_try() {
+	tl_ran=0
+	tl_to=
+	command -v timeout >/dev/null 2>&1 && tl_to="timeout 60"
+	for tl_cfg in "$HOME"/.cache/trunk/tools/*/*/pyvenv.cfg; do
+		[ -f "$tl_cfg" ] || continue
+		tl_dir=${tl_cfg%/pyvenv.cfg}
+		tl_name=${tl_dir%/*}
+		tl_name=${tl_name##*/}
+		if [ -e "$tl_dir/bin/$tl_name" ]; then
+			$tl_to "$tl_dir/bin/$tl_name" --version >/dev/null 2>&1
+		else
+			$tl_to "$tl_dir/bin/python3" -c pass >/dev/null 2>&1
+		fi
+		tl_rc=$?
+		if [ "$tl_rc" != 0 ]; then
+			printf 'no %s@%s-exit-%s' "$tl_name" "${tl_dir##*/}" "$tl_rc"
+			return
+		fi
+		tl_ran=$((tl_ran + 1))
+	done
+	printf 'ok %s-venvs-ran' "$tl_ran"
+}
+
+# shellcheck disable=SC2046
+say trunk-linters $(trunk_linters_try)
+
 printf 'PROBE-END %s\n' "$(hostname)"

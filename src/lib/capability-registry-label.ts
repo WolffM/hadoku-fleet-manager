@@ -568,6 +568,9 @@ export const ML_CPU_CAPABILITY: Capability = {
 			'job cannot move it, so draining a node to read it would buy nothing.',
 	},
 };
+/** The repo whose workload-proof.yml is the job proof for vibeCheck's scan labels. */
+const VIBECHECK_REPO = 'WolffM/vibecheck';
+
 export const AVX2_CAPABILITY: Capability = {
 	/*
 	 * avx2 (2026-12-02): vibeCheck's scan job routes on it. knip 6.50.0's
@@ -612,12 +615,59 @@ export const AVX2_CAPABILITY: Capability = {
 		'builds such as knip’s oxc parser assume. Routed on by vibeCheck’s scan job. EARNED by ' +
 		'executing those instructions, never by reading /proc/cpuinfo; claw-5 and claw-10 lack it.',
 	jobProof: {
-		repo: 'WolffM/vibecheck',
+		repo: VIBECHECK_REPO,
 		workflow: 'workload-proof.yml',
 		job: 'vibeCheck scan (proof)',
 		ref: 'main',
 		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'avx2'] },
 		evidence: 'avx2 proof: knip reported [1-9]',
 		budget: { factor: 3, minProven: 2 },
+	},
+};
+
+export const TRUNK_LINTERS_CAPABILITY: Capability = {
+	/*
+	 * trunk-linters (2026-12-04): vibeCheck's scan job routes on it, beside
+	 * avx2. Every scan runs trunk, and trunk keeps each Python linter (bandit,
+	 * black, isort, ruff, yamllint) in a venv under the CI user's
+	 * ~/.cache/trunk/tools that names its interpreter by absolute path. The
+	 * ci-user cutover moved admin's cache into ci's home without re-pointing
+	 * those: shebangs kept /home/<admin>, which ci cannot enter, and its
+	 * relink step (reading links as admin inside ci's 0700 home) re-pointed
+	 * each venv's python3 at the bare home. trunk reported "execve failed:
+	 * Permission denied" for those linters on claw-1/3/4/5/6/8/9, on every
+	 * scan, and the scans succeeded. Operator: "if the claws cannot handle it
+	 * then they should not be able to earn the label".
+	 *
+	 * THE PROBE EXECUTES EACH CACHED VENV: its own tool with --version, or its
+	 * python3. By hand on 2026-12-04 as hadoku-ci: claw-1 bandit exit 126,
+	 * claw-6 bandit exit 127, claw-2 and claw-10 ok (8 venvs each). An empty
+	 * cache passes: trunk builds a fresh venv correctly (claw-2's, rebuilt
+	 * 2026-12-02, is one).
+	 *
+	 * THE JOB PROOF IS THE SCAN, with trunk as a fleet repo gets it: vibecheck's
+	 * workload-proof.yml drops the repo's own .trunk so `trunk init` enables
+	 * bandit 1.9.4, black 26.10.1, isort 9.0.2 and yamllint 1.38.0, the very
+	 * versions broken on those claws. The evidence is vibeCheck's own line
+	 * naming every linter trunk ran and every one that failed; bandit must be
+	 * among them and none may have failed. The scan also needs avx2 (knip) to
+	 * finish. No budget until passes are measured.
+	 */
+	id: 'trunk-linters',
+	label: 'Runs trunk’s cached Python linters',
+	kind: 'identity',
+	surface: 'label',
+	verify: 'probe',
+	description:
+		'Every Python linter venv in the CI user’s trunk cache executes (bandit, black, isort, ' +
+		'ruff, yamllint). Routed on by vibeCheck’s scan job. EARNED by running each one, so a ' +
+		'cache whose venvs name another user’s home fails, as seven claws’ did after the ci-user cutover.',
+	jobProof: {
+		repo: VIBECHECK_REPO,
+		workflow: 'workload-proof.yml',
+		job: 'vibeCheck scan (proof)',
+		ref: 'main',
+		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'trunk-linters'] },
+		evidence: 'Trunk linters: [0-9]+ ran \\([^)]*\\bbandit\\b[^)]*\\), 0 failed',
 	},
 };
