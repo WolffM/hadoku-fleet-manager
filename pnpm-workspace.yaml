@@ -3,3 +3,12 @@
 # needing a postinstall must be named here explicitly.
 allowBuilds:
   - esbuild
+
+# Supply-chain: external packages must be 7 days old before they resolve
+# (pnpm 11's own default is one day). @wolffm/* is EXEMPT: it is the
+# cross-ecosystem deploy path and must install immediately. GLOB only: pinned
+# `pkg@version` entries never match in pnpm 11, so they rot the moment the next
+# version publishes. Fleet standard: hadoku_site templates/*/pnpm-workspace.yaml.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - '@wolffm/*'
