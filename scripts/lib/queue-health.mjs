@@ -296,7 +296,11 @@ export const CLOCK_SKEW_TOLERANCE_SEC = 60;
  * alongside into `stranded` (crossed the line recently: a finding) and `zombie`
  * (days old: reported, not failed). See ZOMBIE_SECONDS. A run flagged
  * `saturated` and still under the stuck ceiling goes to `saturated`, out of
- * the percentile — see isSaturated. Past the ceiling, a saturated run whose
+ * the percentile — see isSaturated. So does one carrying `admissionFull`
+ * (queue-admission-full.mjs, #214): the dispatcher refused every queued job on
+ * a fleet whose eligible nodes are all running work, which GitHub's runner
+ * listing cannot show on the JIT fleet. That flag counts ONLY under the
+ * ceiling. Past it, a saturated run whose
  * `wedged` reasons were read and are EMPTY goes to `busyPool` instead of
  * `stranded`: every claw it waits on is running a job younger than its
  * timeout, which is capacity, not the fleet stopping (fleet-manager#75). An
@@ -412,6 +416,10 @@ export function summariseQueue(
 			drainHeld.push(held);
 		} else if (r.saturated === true) {
 			saturated.push({ repo: r.repo, ageSec });
+		} else if (r.admissionFull) {
+			// GitHub cannot see this saturation on the JIT fleet (#214).
+			const { busyNodes, refusals } = r.admissionFull;
+			saturated.push({ repo: r.repo, ageSec, via: 'dispatcher', id: r.id, busyNodes, refusals });
 		} else {
 			waiting.push({ repo: r.repo, ageSec });
 		}

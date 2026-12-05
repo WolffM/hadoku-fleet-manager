@@ -87,6 +87,7 @@ import { carryHolds, drainHoldContext, describeDrainHold } from './lib/queue-dra
 import { createEmitter } from './lib/emit.mjs';
 import { readRunsOnce, readUnfilteredOnce } from './lib/queue-run-reads.mjs';
 import { describeUnplaceable, markUnplaceable } from './lib/queue-unplaceable.mjs';
+import { markAdmissionFull } from './lib/queue-admission-full.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
 // One stdout discipline, shared — see lib/emit.mjs. `emit` is the ONLY write
@@ -421,6 +422,18 @@ for (const r of runs) {
 }
 // A run once held is aged from the hold's end, not its creation (#188).
 carryHolds(runs, { unread: unreadable, log, nowMs: sweptAt });
+// Under the ceiling, a run the dispatcher refused on a full fleet is saturated
+// too (#214): on the JIT fleet no registration exists for isSaturated to read.
+markAdmissionFull(
+	runs.filter(
+		(r) =>
+			r.queuedJobs &&
+			!r.saturated &&
+			!r.drainHeld &&
+			sweptAt - Date.parse(r.createdAt) <= MAX_QUEUED_MS
+	),
+	{ stateDir: stateDir(), log, nowMs: sweptAt }
+);
 // Past the stuck ceiling, busy is capacity only if the pool is turning over
 // (fleet-manager#75); that costs one more read per such repo. A separate pass
 // so every queued run's own running jobs are in hand first: GitHub lists a
@@ -665,7 +678,8 @@ if (saturated.length) {
 		`  saturated=${saturated.length} (every runner that could take them is busy — capacity, ` +
 			`not a stall; out of the p95, and busyPool past the stuck ceiling unless a claw is wedged)`
 	);
-	for (const s of saturated.slice(0, 5)) log(`    ${s.repo}  ${s.ageSec}s`);
+	for (const s of saturated.slice(0, 5))
+		log(`    ${s.repo}  ${s.ageSec}s` + (s.via ? `  dispatcher: ${s.refusals}` : ''));
 }
 
 if (invisible.length) {

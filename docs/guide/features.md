@@ -45,7 +45,10 @@ time. It is not treated as a sign the fleet stopped serving, and it counts
 again once the drain ends. A job that every node refuses while the
 dispatcher goes on placing other work is reported as unplaceable, with each
 node's refusal, rather than as an outage: it is still a finding, and the fix
-is a placement rule or a missing label.
+is a placement rule or a missing label. A job that waits because every node
+that could take it is already running work is reported as saturated, not as
+an outage, while the dispatcher keeps starting jobs elsewhere. If that wait
+passes the long ceiling, it is a finding again.
 
 **When most of the fleet goes dark at once.** If at least three claws, and
 at least half of those in service, stop answering for two fast-loop passes in

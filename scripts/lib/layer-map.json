@@ -2802,6 +2802,13 @@
     "why": "#197: which past-ceiling runs the dispatcher refused on every node while placing others, for check-queue-health (observation). Reads the decision log through decision-log-storage.ts (state), never through the dispatcher it judges."
   },
   {
+    "glob": "scripts/lib/queue-admission-full.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "#214: which queued runs under the stuck ceiling the dispatcher refused on a fleet whose eligible nodes are all running work, for check-queue-health (observation). Reads the decision log through decision-log-storage.ts (state), never through the dispatcher it judges; same placement as queue-unplaceable.mjs."
+  },
+  {
     "glob": "scripts/lib/queue-run-reads.mjs",
     "layer": "access",
     "why": "#197 split of check-queue-health.mjs (800-line ceiling), a pure move: its two unretried `gh api .../actions/runs` listings. Another system's data, like gh-runners.mjs."
