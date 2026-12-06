@@ -527,9 +527,10 @@ export async function runRefreshCycle({
 		const w = await attempt(() => deps.waitDrained(name, { deadline }));
 		if (!w.ok || !w.value?.drained) {
 			const why = w.ok ? (w.value?.reason ?? 'not drained') : w.reason;
-			// The run's budget is not a fault on the node: a deferral, which the
+			// The run's budget is not a fault on the node, nor is a GitHub budget
+			// that refused the progress reads (#220): a deferral, which the
 			// deferral streak pages on if it repeats night after night.
-			if (w.ok && w.value?.budget === true) {
+			if (w.ok && (w.value?.budget === true || w.value?.couldNotLook === true)) {
 				rec.status = 'deferred';
 				rec.reason = `${why}; put back, not updated (the next run picks it up)`;
 				await putBack(name, rec, deps, finding, log, state);

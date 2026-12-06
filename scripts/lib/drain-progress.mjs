@@ -15,7 +15,14 @@
  *   - STUCK, a finding: a running job that has not finished a step for longer
  *     than its own allowance (`stepAllowance`, the rule runner-health pages a
  *     hung job on), or a count or a job's progress that could not be read
- *     UNREADABLE_READS times running. Never because N minutes passed.
+ *     UNREADABLE_READS times running, naming the last read's reason. Never
+ *     because N minutes passed.
+ *   - COULD NOT LOOK, not a finding (fleet-manager#220): a progress read that
+ *     GitHub refused with its PRIMARY rate limit. That is one fact about the
+ *     token, not about the node or its jobs: on 2026-12-06 the operator's pool
+ *     was spent from about 12:10Z, and two healthy jobs (a 4.7 h ingest, a
+ *     Forge shard) were reported "[drain-stuck]" and paged. The wait ends at
+ *     once and the caller defers the node, as it does on the run's budget.
  *   - THE RUN'S BUDGET: the caller's `deadline` (converge-toolchain's
  *     `--budget-min`), so the cron's own ceiling ends the wait and says that
  *     is why. No deadline, no clock: the wait runs on signals alone.
@@ -37,6 +44,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { stateDir } from '../../dist/lib/fleet-paths.js';
+import { isRateLimitFailure } from './gh-reserve.mjs';
+import { describeReadFailure } from './read-retry-policy.mjs';
 import { STUCK_MINUTES, stepAllowance } from '../../dist/runner-health-step-allowance.js';
 import { POLL_MS, SETTLE_MS, sessionCount } from './drain-wait.mjs';
 import { runOnSync } from './fleet-exec.mjs';
@@ -97,23 +106,30 @@ export function readWorkerJobs(node) {
 	return res.ok ? parseWorkerJobs(res.out) : null;
 }
 
-/** `{ status, name, done, step }` for one job as GitHub reports it now, or null. */
+const READ_TIMEOUT_MS = 20_000;
+
+/**
+ * `{ status, name, done, step }` for one job as GitHub reports it now, or
+ * `{ unread: reason }` when it could not be read. The caller counts
+ * consecutive misses (one blip is not a finding), and ends the wait on a
+ * spent budget; either way the reason is kept, never dropped.
+ */
 export function readJobProgress(repo, jobId) {
 	let doc;
 	try {
 		doc = JSON.parse(
 			execFileSync('gh', ['api', `repos/${repo}/actions/jobs/${jobId}`], {
 				encoding: 'utf8',
-				timeout: 20_000,
+				timeout: READ_TIMEOUT_MS,
 				stdio: ['ignore', 'pipe', 'pipe'],
 			})
 		);
-	} catch {
-		// The caller counts consecutive nulls; one blip is not a finding.
-		return null;
+	} catch (err) {
+		return { unread: describeReadFailure(err, READ_TIMEOUT_MS) };
 	}
 	const steps = Array.isArray(doc?.steps) ? doc.steps : null;
-	if (!steps || typeof doc.status !== 'string') return null;
+	if (!steps || typeof doc.status !== 'string')
+		return { unread: "GitHub answered without the job's status or steps" };
 	return {
 		status: doc.status,
 		name: typeof doc.name === 'string' ? doc.name : '',
@@ -155,10 +171,11 @@ export function liveAllowance(repo, name) {
 }
 
 /**
- * Wait for `node` to go quiet, on signals. See the header for the three ways
+ * Wait for `node` to go quiet, on signals. See the header for the ways
  * it ends. Returns `{ drained: true }`, or `{ drained: false, running, reason }`
- * plus `budget: true` when the caller's deadline ended it, or `stuck: true`
- * when a signal said stuck or unreadable.
+ * plus `budget: true` when the caller's deadline ended it, `couldNotLook: true`
+ * when GitHub's spent budget refused a progress read, or `stuck: true` when a
+ * signal said stuck or unreadable.
  */
 export async function waitUntilQuiet({
 	node,
@@ -199,6 +216,13 @@ export async function waitUntilQuiet({
 				const stuck = jobs.length
 					? await judgeJobs(jobs, progress, { clock, readJob, allowance, progressPollMs })
 					: null;
+				if (stuck?.couldNotLook)
+					return {
+						drained: false,
+						running: jobs.length,
+						couldNotLook: true,
+						reason: stuck.couldNotLook,
+					};
 				if (stuck) return { drained: false, running: jobs.length, stuck: true, reason: stuck };
 			}
 		}
@@ -218,7 +242,11 @@ export async function waitUntilQuiet({
 	}
 }
 
-/** The first stuck or unreadable job among `jobs`, as a reason; null when every one is advancing. */
+/**
+ * The first stuck or unreadable job among `jobs`, as a reason; `{ couldNotLook }`
+ * when GitHub refused a read for its spent budget; null when every one is
+ * advancing. A reader returning null (an injected one) is a miss with no reason.
+ */
 async function judgeJobs(jobs, progress, { clock, readJob, allowance, progressPollMs }) {
 	const now = clock.now();
 	const live = new Set();
@@ -243,11 +271,18 @@ async function judgeJobs(jobs, progress, { clock, readJob, allowance, progressPo
 		const p = progress.get(key);
 		if (p && now - p.lastRead < progressPollMs) continue;
 		const r = await readJob(repo, jobId);
-		if (r === null) {
+		if (r === null || r.unread !== undefined) {
+			const why = r?.unread ?? 'no answer';
+			if (isRateLimitFailure(why))
+				return {
+					couldNotLook:
+						`GitHub's primary rate limit is spent, so the progress of ${repo} job ${jobId} ` +
+						`could not be read and the node was not judged (${why})`,
+				};
 			const misses = (p?.misses ?? 0) + 1;
 			progress.set(key, { ...(p ?? { done: -1, since: now }), misses, lastRead: now });
 			if (misses >= UNREADABLE_READS)
-				return `could not read the progress of ${repo} job ${jobId} (${misses} reads in a row)`;
+				return `could not read the progress of ${repo} job ${jobId} (${misses} reads in a row; last: ${why})`;
 			continue;
 		}
 		// Finished on GitHub's side: its worker is on its way out.

@@ -253,3 +253,42 @@ test('sessions that cannot be counted twice running are the finding, like jobs',
 	assert.equal(r.stuck, true);
 	assert.match(r.reason, /could not count running sessions on claw-fixture/);
 });
+
+// fleet-manager#220: 2026-12-06 12:07-12:25Z, the operator's GitHub pool was
+// spent, and two healthy jobs were reported "[drain-stuck]" and paged.
+const SPENT =
+	'exit 1: gh: API rate limit exceeded for user ID 1. If you reach out to GitHub Support ... (HTTP 403)';
+
+test("a read refused by GitHub's primary rate limit ends the wait as could-not-look, not stuck", async () => {
+	const w = world(() => ({ jobs: [SHARD] }));
+	const r = await waitUntilQuiet({
+		...w.opts,
+		readJob: async () => {
+			w.reads.jobs++;
+			return { unread: SPENT };
+		},
+	});
+	assert.equal(r.drained, false);
+	assert.equal(r.stuck, undefined, 'a spent budget is not a stuck node');
+	assert.equal(r.couldNotLook, true);
+	assert.match(
+		r.reason,
+		/primary rate limit is spent.*job 7 .*not judged \(exit 1: gh: API rate limit/
+	);
+	assert.equal(w.reads.jobs, 1, 'asked once: the next read cannot come out differently');
+});
+
+test('any other unread read still counts toward stuck, and the finding names the last reason', async () => {
+	const w = world(() => ({ jobs: [SHARD] }));
+	const r = await waitUntilQuiet({
+		...w.opts,
+		readJob: async () => ({ unread: 'exit 1: gh: Not Found (HTTP 404)' }),
+	});
+	assert.equal(r.stuck, true);
+	assert.match(
+		r.reason,
+		new RegExp(
+			`could not read the progress of WolffM/hadoku-cardtable job 7 \\(${UNREADABLE_READS} reads in a row; last: exit 1: gh: Not Found \\(HTTP 404\\)\\)`
+		)
+	);
+});

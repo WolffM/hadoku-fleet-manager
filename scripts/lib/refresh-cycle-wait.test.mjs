@@ -39,6 +39,26 @@ test("the run's budget ending mid-wait is a DEFERRAL: put back, not updated, no 
 	assert.equal(world['claw-b'].claude.version, '2.1.284');
 });
 
+test("a progress read GitHub's spent budget refused is a DEFERRAL, not a finding (#220)", async () => {
+	const world = { 'claw-b': stale() };
+	const h = harness([['claw-b', TASKAUTO]], world, {
+		waitResult: {
+			drained: false,
+			running: 1,
+			couldNotLook: true,
+			reason:
+				"GitHub's primary rate limit is spent, so the progress of WolffM/x job 7 could not be read",
+		},
+	});
+	const r = await h.run();
+	assert.ok(!h.events.includes('update claw-b'));
+	assert.ok(h.events.includes('undrain claw-b'));
+	assert.equal(r.ok, true, JSON.stringify(r.findings));
+	const rec = r.nodes.find((n) => n.node === 'claw-b');
+	assert.equal(rec.status, 'deferred');
+	assert.match(rec.reason, /primary rate limit is spent/);
+});
+
 test('a STUCK or unreadable signal is a finding, the node put back and not updated', async () => {
 	for (const waitResult of [
 		{ drained: false, running: 1, stuck: true, reason: 'job 7 has not finished a step in 90m' },
