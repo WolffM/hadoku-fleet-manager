@@ -56,25 +56,6 @@ export const GARAGE_USER_SH = [
 	`getent passwd ${GARAGE_USER} >/dev/null ||`,
 	`  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ${GARAGE_USER}`,
 ];
-/**
- * What a formatted disk is for. `garage`: a storage-pool data disk, the
- * default and the original purpose. `ci-home`: the CI user's whole home moves
- * onto it, so CI's builds, caches and runner trees stop writing to the disk a
- * root-disk Garage zone and its metadata share (operator, 2026-12-04, claw-8's
- * 250 GB SSD: step 2 of the resource plan measured Garage's fsync tail coming
- * from the ext4 journal CI's write bursts share with it). The whole home, not
- * `~/.hadoku/jit`: the warm listener hardlinks the JIT payload, and a
- * hardlink cannot cross a mount, not even two bind mounts of one filesystem.
- */
-export const PURPOSES = ['garage', 'ci-home'];
-/** Where the CI home lives on its disk: `<mount>/home`, bind-mounted at the home. */
-export const CI_HOME_SUBDIR = 'home';
-/** The drop-in that makes the CI user's manager wait for its home at boot. */
-export const CI_HOME_DROPIN = 'fleet-ci-home.conf';
-
-const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
-const HOME_RE = /^\/[A-Za-z0-9._/-]+$/;
-
 /** F2's disk tests (#137). Every one must have passed THIS serial. */
 export const DISK_QUALIFY_TESTS = ['disk-smr', 'disk-smart', 'disk-burnin'];
 export const FILESYSTEMS = ['ext4', 'xfs'];
@@ -148,30 +129,18 @@ export function judgeDisk({
 	ledger,
 	fs = 'ext4',
 	wipeSignature = false,
-	purpose = 'garage',
-	ciUser = null,
-	ciHome = null,
 }) {
 	const base = { serial: d.serial, device: d.device, model: d.model, sizeBytes: d.sizeBytes };
 	const mount = d.serial && SERIAL_RE.test(d.serial) ? mountPointFor(d.serial) : null;
-	const moving = purpose === 'ci-home';
-	if (
-		mount &&
-		d.mountpoints.includes(mount) &&
-		(!moving || (ciHome && d.mountpoints.includes(ciHome)))
-	) {
+	if (mount && d.mountpoints.includes(mount)) {
 		return {
 			...base,
 			verdict: 'converged',
-			reasons: [`already mounted at ${mount}${moving ? ` and ${ciHome}` : ''}`],
+			reasons: [`already mounted at ${mount}`],
 			script: null,
 		};
 	}
 	const reasons = [];
-	if (!PURPOSES.includes(purpose))
-		reasons.push(`purpose ${purpose} is not one of ${PURPOSES.join('/')}`);
-	if (moving && !(ciUser && USER_RE.test(ciUser) && ciHome && HOME_RE.test(ciHome)))
-		reasons.push(`CI does not run as a user of its own on ${node}: its home is the admin's`);
 	if (!FILESYSTEMS.includes(fs))
 		reasons.push(`filesystem ${fs} is not one of ${FILESYSTEMS.join('/')}`);
 	if (!inventory.lsblk)
@@ -199,40 +168,17 @@ export function judgeDisk({
 	return {
 		...base,
 		verdict: 'would-format',
-		reasons: [
-			...(sig.length ? [`will WIPE ${sig.join(', ')}`] : []),
-			...(moving ? [`will MOVE ${ciHome} onto it (${ciUser}'s session stopped for the copy)`] : []),
-		],
-		script: formatScript({
-			serial: d.serial,
-			device: d.path,
-			fs,
-			wipeSignature,
-			purpose,
-			ciUser,
-			ciHome,
-		}),
+		reasons: sig.length ? [`will WIPE ${sig.join(', ')}`] : [],
+		script: formatScript({ serial: d.serial, device: d.path, fs, wipeSignature }),
 	};
 }
 
 /** PURE. Every candidate (non-root, media present) disk, or one by serial. */
-export function planNode({
-	node,
-	inventory,
-	ledger,
-	disk = null,
-	fs,
-	wipeSignature,
-	purpose,
-	ciUser,
-	ciHome,
-}) {
+export function planNode({ node, inventory, ledger, disk = null, fs, wipeSignature }) {
 	const pick = disk
 		? inventory.disks.filter((d) => d.serial === disk)
 		: inventory.disks.filter((d) => !d.isRoot && d.mediaPresent && d.sizeBytes > 0);
-	return pick.map((d) =>
-		judgeDisk({ node, inventory, disk: d, ledger, fs, wipeSignature, purpose, ciUser, ciHome })
-	);
+	return pick.map((d) => judgeDisk({ node, inventory, disk: d, ledger, fs, wipeSignature }));
 }
 
 const MKFS = {
@@ -247,25 +193,11 @@ const MKFS = {
  * `FSTAB` and `SYSBLOCK` are named once at the top so a test can point them
  * at a scratch tree; nothing on a node changes them.
  */
-export function formatScript({
-	serial,
-	device,
-	fs = 'ext4',
-	wipeSignature = false,
-	purpose = 'garage',
-	ciUser = null,
-	ciHome = null,
-}) {
+export function formatScript({ serial, device, fs = 'ext4', wipeSignature = false }) {
 	if (!SERIAL_RE.test(serial)) throw new Error(`unsafe serial ${JSON.stringify(serial)}`);
 	if (!DEVICE_RE.test(device)) throw new Error(`unsafe device ${JSON.stringify(device)}`);
 	if (!MKFS[fs]) throw new Error(`unsupported filesystem ${fs}`);
-	if (!PURPOSES.includes(purpose)) throw new Error(`unknown purpose ${purpose}`);
-	if (purpose === 'ci-home') {
-		if (!USER_RE.test(ciUser ?? '')) throw new Error(`unsafe CI user ${JSON.stringify(ciUser)}`);
-		if (!HOME_RE.test(ciHome ?? '')) throw new Error(`unsafe CI home ${JSON.stringify(ciHome)}`);
-	}
 	const mnt = mountPointFor(serial);
-	const ci = purpose === 'ci-home';
 	return [
 		'set -eu',
 		`SERIAL='${serial}'`,
@@ -276,7 +208,7 @@ export function formatScript({
 		"SYSBLOCK='/sys/block'",
 		`refuse() { echo "REFUSED $SERIAL on $(hostname): $*" >&2; exit ${REFUSED_EXIT}; }`,
 		'# --- guards: read the node NOW; nothing below writes until all pass ---',
-		`for t in lsblk wipefs sfdisk udevadm blkid findmnt mkfs.${fs} chattr getent${ci ? '' : ' useradd'}; do`,
+		`for t in lsblk wipefs sfdisk udevadm blkid findmnt mkfs.${fs} chattr getent useradd; do`,
 		'  command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed: nothing was touched"',
 		'done',
 		'n=0; found=""',
@@ -301,7 +233,6 @@ export function formatScript({
 		'  refuse "carries signatures [$sig] partitions [$parts]: needs --wipe-signature"',
 		'fi',
 		'! grep -qs "[[:space:]]$MNT[[:space:]]" "$FSTAB" || refuse "$FSTAB already names $MNT"',
-		...(ci ? ciHomeGuards({ ciUser, ciHome }) : []),
 		'# --- actions ---',
 		'if [ "$WIPE" = 1 ]; then',
 		'  for p in $(lsblk -nrpo NAME,TYPE "$DEV" | awk \'$2 == "part" { print $1 }\'); do wipefs -a "$p"; done',
@@ -326,108 +257,10 @@ export function formatScript({
 		'systemctl daemon-reload',
 		'mount "$MNT"',
 		'[ "$(findmnt -no UUID "$MNT")" = "$UUID" ] || { echo "$MNT is not $UUID after mount" >&2; exit 1; }',
-		...(ci
-			? ciHomeActions()
-			: [
-					...GARAGE_USER_SH,
-					`install -d -m 0750 -o ${GARAGE_USER} -g ${GARAGE_USER} "$MNT/${GARAGE_DATA_SUBDIR}"`,
-				]),
+		...GARAGE_USER_SH,
+		`install -d -m 0750 -o ${GARAGE_USER} -g ${GARAGE_USER} "$MNT/${GARAGE_DATA_SUBDIR}"`,
 		'echo "FORMATTED $SERIAL $PART $UUID $MNT"',
 	].join('\n');
-}
-
-/**
- * The ci-home guards, run with every other guard before anything is written.
- * The home must be the one planned, a plain directory on `/`, named by no
- * fstab line, with no CI job running in it, and its contents must fit the
- * disk with a quarter to spare.
- */
-function ciHomeGuards({ ciUser, ciHome }) {
-	return [
-		`CIU='${ciUser}'`,
-		`CIHOME='${ciHome}'`,
-		'OLD="$CIHOME.fleet-moved"',
-		`DROPIN_DIR='/etc/systemd/system'`,
-		'for t in rsync stat du pgrep pkill systemctl; do',
-		'  command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed: nothing was touched"',
-		'done',
-		'ent=$(getent passwd "$CIU") || refuse "no user $CIU"',
-		'[ "$(printf "%s" "$ent" | cut -d: -f6)" = "$CIHOME" ] || refuse "the home of $CIU is $(printf "%s" "$ent" | cut -d: -f6), not the planned $CIHOME"',
-		'CIUID=$(printf "%s" "$ent" | cut -d: -f3)',
-		'[ -d "$CIHOME" ] && [ ! -L "$CIHOME" ] || refuse "$CIHOME is not a plain directory"',
-		'[ "$(findmnt -no TARGET -T "$CIHOME")" = / ] || refuse "$CIHOME is not on / (it is on $(findmnt -no TARGET -T "$CIHOME"))"',
-		'! awk -v h="$CIHOME" \'$1 !~ /^#/ && $2 == h { f = 1 } END { exit !f }\' "$FSTAB" || refuse "$FSTAB already names $CIHOME"',
-		'[ ! -e "$OLD" ] || refuse "$OLD exists: a previous move did not finish"',
-		'! pgrep -u "$CIU" -x Runner.Worker >/dev/null || refuse "a CI job is running as $CIU"',
-		'need=$(du -sxk "$CIHOME" | cut -f1)',
-		'size=$(lsblk -bdno SIZE "$DEV")',
-		'[ $((need * 1024 / 4 * 5)) -lt "$size" ] || refuse "$CIHOME holds ${need} KB, too much for $((size / 1024)) KB with a quarter spare"',
-	];
-}
-
-/**
- * The ci-home actions, after the disk is mounted at `$MNT`. CI's session is
- * stopped (its manager and every process it owns: a lingering user runs
- * rootless docker and the memory harvester even with no job), the home is
- * copied with hardlinks, ACLs and xattrs and compared by checksum, the
- * original moves aside, an immutable empty directory takes its place, and
- * the copy is bind-mounted there. The user's manager is made to wait for that
- * mount at boot: a `nofail` mount is not ordered before local-fs.target. Any
- * failure after the move puts the home, fstab and the drop-in back; the
- * session is started again on every path. The original is removed only once
- * the bind is in place and the session is up.
- */
-function ciHomeActions() {
-	return [
-		`NEW="$MNT/${CI_HOME_SUBDIR}"`,
-		`DROPIN="$DROPIN_DIR/user@$CIUID.service.d/${CI_HOME_DROPIN}"`,
-		'STAGE=stopping',
-		'ci_home_undo() {',
-		'  rc=$?',
-		'  [ "$rc" = 0 ] && return 0',
-		'  if [ "$STAGE" = swapped ]; then',
-		'    umount "$CIHOME" 2>/dev/null || true',
-		'    chattr -i "$CIHOME" && rmdir "$CIHOME" && mv "$OLD" "$CIHOME"',
-		'    cp -p "$FSTAB.fleet-ci-home.bak" "$FSTAB"',
-		'    rm -f "$DROPIN"',
-		'    systemctl daemon-reload',
-		'    echo "UNDONE: $CIHOME is back on / and $FSTAB restored" >&2',
-		'  fi',
-		'  systemctl start "user@$CIUID.service" || echo "could not start user@$CIUID.service" >&2',
-		'  exit "$rc"',
-		'}',
-		'trap ci_home_undo EXIT',
-		'systemctl stop "user@$CIUID.service"',
-		'pkill -u "$CIU" || true',
-		'i=0',
-		'while pgrep -u "$CIU" >/dev/null; do',
-		'  i=$((i + 1))',
-		'  [ "$i" -le 60 ] || { echo "processes of $CIU still running after 60s: $(pgrep -u "$CIU" -l | tr "\\n" " ")" >&2; exit 1; }',
-		'  sleep 1',
-		'done',
-		'STAGE=copying',
-		'install -d -m "$(stat -c %a "$CIHOME")" -o "$CIU" -g "$(stat -c %g "$CIHOME")" "$NEW"',
-		'rsync -aHAX --numeric-ids "$CIHOME/" "$NEW/"',
-		'diffs=$(rsync -aHAXn --numeric-ids --checksum --delete --itemize-changes "$CIHOME/" "$NEW/" | head -5)',
-		'[ -z "$diffs" ] || { echo "the copy of $CIHOME differs: $diffs" >&2; exit 1; }',
-		'cp -p "$FSTAB" "$FSTAB.fleet-ci-home.bak"',
-		'mv "$CIHOME" "$OLD"',
-		'STAGE=swapped',
-		'install -d -m 0000 "$CIHOME"',
-		'chattr +i "$CIHOME"',
-		`printf '%s\\n' "# fleet ci-home $SERIAL (fleet-manager scripts/lib/storage-format.mjs)" \\`,
-		'  "$NEW $CIHOME none bind,nofail,x-systemd.requires-mounts-for=$MNT 0 0" >> "$FSTAB"',
-		'install -d -m 0755 "${DROPIN%/*}"',
-		`printf '%s\\n' "[Unit]" "RequiresMountsFor=$CIHOME" > "$DROPIN"`,
-		'systemctl daemon-reload',
-		'mount "$CIHOME"',
-		'[ "$(stat -c %d "$CIHOME")" = "$(stat -c %d "$MNT")" ] || { echo "$CIHOME is not on $MNT after the bind" >&2; exit 1; }',
-		'[ "$(stat -c %U "$CIHOME")" = "$CIU" ] || { echo "$CIHOME is not owned by $CIU after the bind" >&2; exit 1; }',
-		'STAGE=bound',
-		'systemctl start "user@$CIUID.service"',
-		'rm -rf "$OLD"',
-		'echo "CI-HOME $CIU $CIHOME on $NEW"',
-	];
 }
 
 /** The root script wrapped for an admin-role runOn: fed to `sudo -n sh -s`. */
@@ -453,9 +286,6 @@ export async function convergeNode({
 	confirm = false,
 	fs,
 	wipeSignature,
-	purpose = 'garage',
-	ciUser = null,
-	ciHome = null,
 	deps,
 }) {
 	const inv = await deps.readInventory(node);
@@ -467,9 +297,6 @@ export async function convergeNode({
 		disk,
 		fs,
 		wipeSignature,
-		purpose,
-		ciUser,
-		ciHome,
 	});
 	if (disk && !disks.length) {
 		return { node, status: 'refused', reason: `no disk with serial ${disk} on ${node}`, disks };
@@ -484,8 +311,7 @@ export async function convergeNode({
 			disks,
 		};
 	}
-	const what = purpose === 'ci-home' ? `${d.serial} as the CI home` : d.serial;
-	const held = await deps.hold(node, `storage-format ${what} (returns when formatted)`, () =>
+	const held = await deps.hold(node, `storage-format ${d.serial} (returns when formatted)`, () =>
 		deps.runRoot(node, d.script)
 	);
 	if (held.status !== 'measured') {

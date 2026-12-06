@@ -9,8 +9,6 @@
  *                                                      format, fstab and mount THAT disk, under the idle hold
  *     [--wipe-signature]                               also destroy an existing partition table/filesystem
  *     [--fs=xfs]                                       xfs instead of ext4
- *     [--purpose ci-home]                              the node's CI user's home moves onto it
- *                                                      (manifest machines.<node>.users.ci), not Garage
  *     [--json]
  *
  * Without `--confirm` nothing is drained and nothing but the read-only probe
@@ -26,7 +24,6 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { stateDir } from '../dist/lib/fleet-paths.js';
-import { ciIsSeparate, nodeHome, nodeUser } from '../dist/lib/node-users.js';
 import { drain, busyCount, isDrained, undrain, waitUntilDrained } from './lib/drain-wait.mjs';
 import { ARGV_SPECS } from './lib/argv-specs.mjs';
 import { parseStrict } from './lib/argv.mjs';
@@ -36,7 +33,7 @@ import { loadManifest, machineArg, runOn } from './lib/fleet-exec.mjs';
 import { readDiskRejections, withRejections } from './lib/disk-rejections.mjs';
 import { readQualifyResults } from './lib/qualify-results.mjs';
 import { parseStorage } from './lib/storage-inventory.mjs';
-import { PURPOSES, convergeNode, idleHold, rootWrapped } from './lib/storage-format.mjs';
+import { convergeNode, idleHold, rootWrapped } from './lib/storage-format.mjs';
 
 const argv = process.argv.slice(2);
 const parsed = parseStrict(ARGV_SPECS['storage-format.mjs'], argv);
@@ -47,16 +44,11 @@ const finish = (doc, code) => {
 	process.exit(code);
 };
 
-const only = machineArg(argv, { valueFlags: ['--disk', '--fs', '--purpose'] });
+const only = machineArg(argv, { valueFlags: ['--disk', '--fs'] });
 const disk = parsed.value('--disk');
 const confirm = parsed.has('--confirm');
 const wipeSignature = parsed.has('--wipe-signature');
 const fs = parsed.value('--fs') ?? 'ext4';
-const purpose = parsed.value('--purpose') ?? 'garage';
-if (!PURPOSES.includes(purpose)) {
-	log(`fleet storage-format: --purpose is one of ${PURPOSES.join(', ')}; nothing was done`);
-	finish({ ok: false, error: `unknown purpose ${purpose}` }, 2);
-}
 if (confirm && (!only || !disk)) {
 	log(
 		'fleet storage-format: --confirm needs --machine <node> and --disk <serial>; nothing was done'
@@ -119,21 +111,7 @@ const deps = {
 
 const out = [];
 for (const node of nodes) {
-	// Only a node whose CI runs as its own user has a CI home to move: where CI
-	// runs as the admin user, its home is the admin's.
-	const m = manifest.machines?.[node];
-	const ci = purpose === 'ci-home' && ciIsSeparate(m);
-	const r = await convergeNode({
-		node,
-		disk,
-		confirm,
-		fs,
-		wipeSignature,
-		purpose,
-		ciUser: ci ? nodeUser(m, 'ci') : null,
-		ciHome: ci ? nodeHome(m, 'ci') : null,
-		deps,
-	});
+	const r = await convergeNode({ node, disk, confirm, fs, wipeSignature, deps });
 	out.push(r);
 	log(`== ${node}: ${r.status}${r.reason ? ` — ${r.reason}` : ''}`);
 	for (const d of r.disks) {

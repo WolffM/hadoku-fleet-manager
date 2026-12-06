@@ -258,22 +258,6 @@ with an existing partition table or filesystem also needs
 `--wipe-signature`. The script on the node reads the serial and every
 refusal again just before its first write, and stops having written nothing.
 
-**A disk for CI instead.** `--purpose ci-home` formats the disk the same way
-and moves the CI user's whole home onto it, so CI's builds, caches and runner
-trees stop writing to the disk a storage zone shares with them. It is the
-whole home and not only the runner tree, because the standing runner is a
-hardlink of the runner payload, and a hardlink cannot cross from one disk to
-another. CI's session on the node is stopped for the copy (a node's CI user
-runs container and memory-watching services even with no job). The copy is
-compared by checksum before anything moves. The original stays on its old
-disk until the new one is mounted in its place and CI's session is running
-again. A failure after the swap puts everything back. It refuses a home that
-is not on the root disk, one fstab already names, a node with a CI job
-running, or a home that would not fit the disk with a quarter to spare. If
-the disk is missing at a later boot, the node reads its CI space as
-unreadable and takes no CI work, instead of filling the root disk under an
-empty mount point.
-
 ### Agent sessions on a node
 
 **What it does.** Lets a node host the operator's interactive agent sessions
