@@ -16,6 +16,7 @@ import { summariseQueue, queueFindings } from './queue-health.mjs';
 import {
 	SERVING_WINDOW_MS,
 	SNAPSHOT_FRESH_MS,
+	admissionFullJudgement,
 	admissionFullVerdicts,
 	classifyRefusal,
 } from './queue-admission-full.mjs';
@@ -222,4 +223,31 @@ test('the prefixes are the ones admitMint and refusalFor actually write', () => 
 			src.includes(`\`${p}`) || src.includes(`${p}\${`),
 			`placement-refusal.ts writes "${p}"`
 		);
+});
+
+test('each run not called full says which condition failed, on which job (#214)', () => {
+	const why = (records, ids) => admissionFullJudgement(records, jobs(ids), NOW).why.get(RUN);
+	assert.equal(why([held(23)]), 'the dispatcher minted for no other run in 15 min');
+	assert.equal(why([minted(40)]), `job ${JOB}: no dispatcher row`);
+	const inFlight = { ...held(23), kind: 'in-flight', jobName: 'game-check', refused: [] };
+	assert.equal(
+		why([inFlight, minted(40)]),
+		`game-check (${JOB}): latest row \`in-flight\` at ${inFlight.at}`
+	);
+	const sick = [...REFUSED, { node: 'claw-7', reason: 'unhealthy: probe failed' }];
+	assert.match(
+		why([held(23, { refused: sick }), minted(40)]),
+		/: claw-7 refused it for neither load nor fit \(unhealthy: probe failed\)$/
+	);
+	const idle = CAPACITY.map((f) => (f.node === 'claw-1' ? fig('claw-1', 0, 1) : f));
+	assert.match(
+		why([held(600), { ...minted(30), capacity: idle }]),
+		/: claw-1 refused it for load but ran nothing and took no mint in 5 min$/
+	);
+	const fitOnly = REFUSED.filter((r) => !r.reason.startsWith('at capacity'));
+	assert.match(why([held(23, { refused: fitOnly }), minted(40)]), /: no node refused it for load$/);
+	// The full run has no reason, and the verdict is the same one admissionFullVerdicts gives.
+	const both = admissionFullJudgement([held(23), minted(40)], jobs(), NOW);
+	assert.equal(both.why.has(RUN), false);
+	assert.deepEqual(both.full, admissionFullVerdicts([held(23), minted(40)], jobs(), NOW));
 });

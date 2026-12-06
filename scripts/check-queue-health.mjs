@@ -259,6 +259,7 @@ function readJobs(repo, id) {
 		started: false,
 		queuedSince: undefined,
 		runningJobs: undefined,
+		unreadWhy: read.reason,
 	};
 }
 
@@ -416,6 +417,7 @@ for (const r of runs) {
 		r.queuedSince = jobs.queuedSince;
 		r.queuedJobs = jobs.queuedJobs;
 		r.runningJobs = jobs.runningJobs;
+		r.jobsUnread = jobs.unreadWhy;
 		r.saturated = isSaturated(jobs.queuedJobs, repoRunners(r.repo), { isBackstop });
 		r.drainHeld = drainHold.holdOf(r.repo, jobs.queuedJobs);
 	}
@@ -434,6 +436,17 @@ markAdmissionFull(
 	),
 	{ stateDir: stateDir(), log, nowMs: sweptAt }
 );
+// WHY A RUN PAST THE FLOOR STAYS IN THE P95 (#214). On 2026-12-06 the gate
+// paged for runs a replay called saturated, and nothing it kept said which
+// condition the live sweep saw fail. Each such run now carries the reason into
+// `--json` and into the p95 finding, which is what the alert record keeps.
+for (const r of runs) {
+	if (r.saturated || r.admissionFull || r.drainHeld || r.started || r.jobless) continue;
+	if (sweptAt - Date.parse(r.createdAt) <= FAIL_SECONDS * 1000) continue;
+	if (r.jobsUnread) r.why = `its jobs could not be read: ${r.jobsUnread}`;
+	else if (!r.queuedJobs?.length) r.why = "GitHub's jobs read lists no queued job in it";
+	else r.why = r.notFullWhy ?? 'not judged against the decision log';
+}
 // Past the stuck ceiling, busy is capacity only if the pool is turning over
 // (fleet-manager#75); that costs one more read per such repo. A separate pass
 // so every queued run's own running jobs are in hand first: GitHub lists a
@@ -554,25 +567,23 @@ for (const repo of roster) {
 		);
 }
 
-// STAMPED AFTER THE SWEEP, not before it.
+// ONE CLOCK FOR THE VERDICT: `sweptAt`, read the moment the filtered listings
+// finished, which is when the queue was last observed.
 //
-// The loop above is serial over the whole roster and each iteration shells out
-// to `gh`, so it runs for seconds. A clock read BEFORE that is already stale by
-// the time the last repo answers, and any run created while the sweep was in
-// flight then has `createdAt` in the future — producing a NEGATIVE age, which
-// is not a thing a queue can have. Observed 2026-09-07: `p50=-9s` against
-// `oldest=15s`, the nine seconds being roughly how long the sweep had been
-// running when that run was created.
+// It used to be a clock read HERE, after the jobs reads and the unfiltered
+// listing, 20 to 60 s later. That made two clocks disagree. Which runs got a
+// jobs read (and with it every exemption: saturated, admission-full, drain
+// hold, started, jobless) was decided at `sweptAt`; the p95 aged them at the
+// later clock. A run that crossed the floor in between was never examined and
+// still counted: measured on 2026-12-06, the listings ended 23.4 s into a
+// 58.5 s sweep, and 7 of that day's 8 p95 pages (312-352 s, sweeps of 54-107
+// s) were runs inside that window, refused on a full fleet (fleet-manager#214).
 //
-// It was not merely cosmetic. A negative sorts to the front of the percentile
-// array and drags p50 down, so the gate reported the queue as HEALTHIER than it
-// was — the one direction an outage gate must never round.
-//
-// Reading the clock here instead makes every age "as of when I finished
-// looking", which is both honest and never negative. It overstates by at most
-// the sweep's own duration, seconds against a 300s threshold, and it overstates
-// rather than understates — the safe direction for this gate.
-const now = Date.now();
+// It still cannot be negative. Every listed run was created before the listing
+// that returned it, and that listing ended before `sweptAt`. (A clock read
+// before the listings could: `p50=-9s` against `oldest=15s` on 2026-09-07.)
+// Ages are as of the last look, not inflated by the reads after it.
+const now = sweptAt;
 
 // The verdict is lib/queue-health.mjs's, so the rule that decides an outage is
 // the one the tests beside it exercise — not a second copy living here.
@@ -580,10 +591,12 @@ const q = summariseQueue(runs, { stuckMs: MAX_QUEUED_MS, nowMs: now });
 const { waiting, stuck, stranded, zombie, unscheduled, saturated, started, busyPool } = q;
 const { drainHeld, unplaceable } = q;
 const { held, invisible } = summarisePending(pendingRuns, { nowMs: now });
+// The unfiltered listing was read after `sweptAt`, so its runs are aged on
+// their own clock: after that read, which no run it returned can postdate.
 const unlisted = summariseUnlisted(
 	unfiltered,
 	[...runs, ...pendingRuns].map((r) => r.id),
-	{ nowMs: now }
+	{ nowMs: Date.now() }
 );
 const summary = {
 	queued: q.queued,

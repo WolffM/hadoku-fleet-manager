@@ -421,7 +421,11 @@ export function summariseQueue(
 			const { busyNodes, refusals } = r.admissionFull;
 			saturated.push({ repo: r.repo, ageSec, via: 'dispatcher', id: r.id, busyNodes, refusals });
 		} else {
-			waiting.push({ repo: r.repo, ageSec });
+			// `why` (#214): set by the checker on a run past the floor that no
+			// exemption took, saying which one failed and on what.
+			waiting.push(
+				r.why ? { repo: r.repo, ageSec, id: r.id, why: r.why } : { repo: r.repo, ageSec }
+			);
 		}
 	}
 	stranded.sort((a, b) => b.ageSec - a.ageSec);
@@ -554,8 +558,18 @@ export function summariseUnlisted(
 export function queueFindings(summary, unreadable = [], failSeconds = FAIL_SECONDS) {
 	const findings = [];
 	if (summary.p95 > failSeconds) {
+		// Each run past the floor says why it was not called capacity (#214):
+		// the page is the record that survives, and without this it could not
+		// tell a stall from a saturation the gate failed to recognise.
+		const over = (summary.waiting ?? []).filter((w) => w.ageSec > failSeconds && w.why);
 		findings.push(
-			`p95 queue age is ${summary.p95}s, over the ${failSeconds}s floor — the fleet is not serving work`
+			`p95 queue age is ${summary.p95}s, over the ${failSeconds}s floor — the fleet is not serving work` +
+				(over.length
+					? ` (not called capacity: ${over
+							.slice(0, 3)
+							.map((w) => `${w.repo} run ${w.id} ${w.ageSec}s, ${w.why}`)
+							.join('; ')}${over.length > 3 ? `; and ${over.length - 3} more` : ''})`
+					: '')
 		);
 	}
 	// STRANDED IS A FINDING. Without this the gate got EASIER to pass the longer

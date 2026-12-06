@@ -100,15 +100,33 @@ export function classifyRefusal(reason, fig) {
 /**
  * Each run's admission-full verdict, keyed by run id (string), set only for a
  * run every queued job of which the dispatcher refused on a full fleet. Pure.
+ * {@link admissionFullJudgement} also says why the others were not.
  *
  * @param {Array<{at: string, kind: string, runId?: number|null, jobId?: number|null,
- *   outcome?: string|null, refused?: {node: string, reason: string}[],
+ *   jobName?: string|null, outcome?: string|null, refused?: {node: string, reason: string}[],
  *   capacity?: {node: string, busy: number, max: number}[]}>} records oldest first
  * @param {Map<string, Array<string|number>>} jobsByRun run id → its queued job ids
  * @returns {Map<string, {at: string, busyNodes: string[], refusals: string}>} `at` and
  *   `refusals` are the newest of the run's rows
  */
 export function admissionFullVerdicts(records, jobsByRun, nowMs = Date.now()) {
+	return admissionFullJudgement(records, jobsByRun, nowMs).full;
+}
+
+/** A job named for a reason: its name when the log has one, else its id. */
+const jobLabel = (row, id) => (row?.jobName ? `${row.jobName} (${id})` : `job ${id}`);
+
+/**
+ * {@link admissionFullVerdicts}, plus WHY each other run was not called
+ * saturated (fleet-manager#214). The gate paged on 2026-12-06 for runs a
+ * replay called saturated, and nothing it retained said which condition the
+ * live sweep saw fail: the run stayed in the p95 with no reason attached. The
+ * reason is the first condition that failed, for the first job it failed on.
+ *
+ * @returns {{full: Map<string, {at: string, busyNodes: string[], refusals: string}>,
+ *   why: Map<string, string>}}
+ */
+export function admissionFullJudgement(records, jobsByRun, nowMs = Date.now()) {
 	const wantedJobs = new Set();
 	for (const ids of jobsByRun.values()) for (const id of ids) wantedJobs.add(String(id));
 	const latestByJob = new Map();
@@ -129,44 +147,71 @@ export function admissionFullVerdicts(records, jobsByRun, nowMs = Date.now()) {
 		if (fresh && r.winner) mintedOnto.add(r.winner);
 	}
 	const serving = (node) => Number(current.get(node)?.busy) > 0 || mintedOnto.has(node);
-	const out = new Map();
+	const full = new Map();
+	const why = new Map();
+	const servingMin = Math.round(SERVING_WINDOW_MS / 60_000);
+	const freshMin = Math.round(SNAPSHOT_FRESH_MS / 60_000);
 	for (const [run, jobIds] of jobsByRun) {
 		if (!jobIds.length) continue;
-		if (![...minted].some((m) => m !== String(run))) continue;
+		if (![...minted].some((m) => m !== String(run))) {
+			why.set(run, `the dispatcher minted for no other run in ${servingMin} min`);
+			continue;
+		}
 		const busyNodes = new Set();
 		let newest = null;
-		const full = jobIds.every((id) => {
+		let miss = null;
+		for (const id of jobIds) {
 			const row = latestByJob.get(String(id));
-			if (!row || !REFUSED_KINDS.has(row.kind) || !row.refused?.length) return false;
+			const job = jobLabel(row, id);
+			if (!row) {
+				miss = `${job}: no dispatcher row`;
+				break;
+			}
+			if (!REFUSED_KINDS.has(row.kind) || !row.refused?.length) {
+				miss = `${job}: latest row \`${row.kind}\` at ${row.at}`;
+				break;
+			}
 			const figs = new Map((row.capacity ?? []).map((f) => [f.node, f]));
 			let load = 0;
 			for (const { node, reason } of row.refused) {
 				const verdict = classifyRefusal(reason, figs.get(node));
-				if (verdict === 'open') return false;
+				if (verdict === 'open') {
+					miss = `${job}: ${node} refused it for neither load nor fit (${String(reason).slice(0, 60)})`;
+					break;
+				}
 				if (verdict === 'load') {
-					if (!serving(node)) return false;
+					if (!serving(node)) {
+						miss = `${job}: ${node} refused it for load but ran nothing and took no mint in ${freshMin} min`;
+						break;
+					}
 					load++;
 					busyNodes.add(node);
 				}
 			}
+			if (miss) break;
+			if (!load) {
+				miss = `${job}: no node refused it for load`;
+				break;
+			}
 			if (!newest || Date.parse(row.at) > Date.parse(newest.at)) newest = row;
-			return load > 0;
-		});
-		if (full)
-			out.set(String(run), {
+		}
+		if (miss) why.set(run, miss);
+		else
+			full.set(String(run), {
 				at: newest.at,
 				busyNodes: [...busyNodes].sort(),
 				refusals: describeRefusals(newest.refused),
 			});
 	}
-	return out;
+	return { full, why };
 }
 
 /**
  * Read the log and set `r.admissionFull` on each run in `candidates` whose
- * queued jobs the dispatcher refused on a full fleet. Reads only when there is
- * a candidate. An unreadable log is logged with its reason and sets nothing,
- * so every candidate stays in the p95.
+ * queued jobs the dispatcher refused on a full fleet, and `r.notFullWhy` on
+ * every other one. Reads only when there is a candidate. An unreadable log is
+ * logged with its reason, which every candidate carries as its `notFullWhy`,
+ * and every candidate stays in the p95.
  *
  * @param {Array<{id: string|number, createdAt: string, queuedJobs?: {id: number}[]}>} candidates
  * @param {{stateDir: string, log: (s: string) => void, nowMs?: number}} opts
@@ -180,20 +225,22 @@ export function markAdmissionFull(candidates, { stateDir, log, nowMs = Date.now(
 	try {
 		read = readDecisions(decisionLogDir(stateDir), { sinceMs });
 	} catch (err) {
+		const reason = err instanceof Error ? err.message : String(err);
 		log(
-			`  could not read the dispatcher's decision log: ${err instanceof Error ? err.message : String(err)} ` +
-				'— no run is called saturated from it'
+			`  could not read the dispatcher's decision log: ${reason} — no run is called saturated from it`
 		);
+		for (const r of runs) r.notFullWhy = `the decision log could not be read: ${reason}`;
 		return;
 	}
 	for (const u of read.unreadable) log(`  decision log ${u.file} unreadable: ${u.why}`);
-	const verdicts = admissionFullVerdicts(
+	const { full, why } = admissionFullJudgement(
 		read.records,
 		new Map(runs.map((r) => [String(r.id), r.queuedJobs.map((j) => j.id)])),
 		nowMs
 	);
 	for (const r of runs) {
-		const v = verdicts.get(String(r.id));
+		const v = full.get(String(r.id));
 		if (v) r.admissionFull = v;
+		else r.notFullWhy = why.get(String(r.id));
 	}
 }
