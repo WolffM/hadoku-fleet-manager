@@ -139,7 +139,7 @@ function signatures(d) {
  *   disk: import('./storage-inventory.d.mts').StorageDisk, ledger: any,
  *   fs?: string, wipeSignature?: boolean }} a
  * @returns {{ serial: string|null, device: string, model: string|null,
- *   verdict: 'converged'|'would-format'|'refused', reasons: string[], script: string|null }}
+ *   verdict: 'converged'|'would-format'|'would-move'|'refused', reasons: string[], script: string|null }}
  */
 export function judgeDisk({
 	node,
@@ -165,6 +165,29 @@ export function judgeDisk({
 			verdict: 'converged',
 			reasons: [`already mounted at ${mount}${moving ? ` and ${ciHome}` : ''}`],
 			script: null,
+		};
+	}
+	if (
+		moving &&
+		mount &&
+		ciUser &&
+		USER_RE.test(ciUser) &&
+		ciHome &&
+		HOME_RE.test(ciHome) &&
+		d.mountpoints.length === 1 &&
+		d.mountpoints[0] === mount &&
+		!d.isRoot
+	) {
+		const q = qualifiedFor(ledger, node, d.serial);
+		if (!q.ok) return { ...base, verdict: 'refused', reasons: [q.reason], script: null };
+		return {
+			...base,
+			verdict: 'would-move',
+			reasons: [
+				`already formatted and mounted at ${mount}: only the move is left`,
+				`will MOVE ${ciHome} onto it (${ciUser} locked out and its session stopped for the copy)`,
+			],
+			script: moveScript({ serial: d.serial, device: d.path, ciUser, ciHome }),
 		};
 	}
 	const reasons = [];
@@ -201,7 +224,11 @@ export function judgeDisk({
 		verdict: 'would-format',
 		reasons: [
 			...(sig.length ? [`will WIPE ${sig.join(', ')}`] : []),
-			...(moving ? [`will MOVE ${ciHome} onto it (${ciUser}'s session stopped for the copy)`] : []),
+			...(moving
+				? [
+						`will MOVE ${ciHome} onto it (${ciUser} locked out and its session stopped for the copy)`,
+					]
+				: []),
 		],
 		script: formatScript({
 			serial: d.serial,
@@ -264,29 +291,13 @@ export function formatScript({
 		if (!USER_RE.test(ciUser ?? '')) throw new Error(`unsafe CI user ${JSON.stringify(ciUser)}`);
 		if (!HOME_RE.test(ciHome ?? '')) throw new Error(`unsafe CI home ${JSON.stringify(ciHome)}`);
 	}
-	const mnt = mountPointFor(serial);
 	const ci = purpose === 'ci-home';
 	return [
-		'set -eu',
-		`SERIAL='${serial}'`,
-		`DEV='${device}'`,
-		`MNT='${mnt}'`,
-		`WIPE=${wipeSignature ? 1 : 0}`,
-		"FSTAB='/etc/fstab'",
-		"SYSBLOCK='/sys/block'",
-		`refuse() { echo "REFUSED $SERIAL on $(hostname): $*" >&2; exit ${REFUSED_EXIT}; }`,
-		'# --- guards: read the node NOW; nothing below writes until all pass ---',
+		...scriptHead({ serial, device, wipeSignature }),
 		`for t in lsblk wipefs sfdisk udevadm blkid findmnt mkfs.${fs} chattr getent${ci ? '' : ' useradd'}; do`,
 		'  command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed: nothing was touched"',
 		'done',
-		'n=0; found=""',
-		'for d in $(lsblk -dnpo NAME); do',
-		'  s=$(lsblk -dno SERIAL "$d" | sed "s/[[:space:]]*$//")',
-		'  if [ "$s" = "$SERIAL" ]; then n=$((n + 1)); found=$d; fi',
-		'done',
-		'[ "$n" = 1 ] || refuse "serial matches $n disks, not exactly one"',
-		'[ "$found" = "$DEV" ] || refuse "serial is $found now, not the planned $DEV"',
-		'[ "$(lsblk -dno TYPE "$DEV")" = disk ] || refuse "$DEV is not a whole disk"',
+		...SAME_DISK_SH,
 		'mp=$(lsblk -nro MOUNTPOINT "$DEV") || refuse "lsblk could not read the mounts of $DEV"',
 		'mp=$(printf "%s\\n" "$mp" | grep -v "^$" | tr "\\n" " " || true)',
 		'[ -z "$mp" ] || refuse "mounted: $mp"',
@@ -336,6 +347,65 @@ export function formatScript({
 	].join('\n');
 }
 
+/** Variables, `refuse`, and the guards banner every root script starts with. */
+function scriptHead({ serial, device, wipeSignature = false }) {
+	return [
+		'set -eu',
+		`SERIAL='${serial}'`,
+		`DEV='${device}'`,
+		`MNT='${mountPointFor(serial)}'`,
+		`WIPE=${wipeSignature ? 1 : 0}`,
+		"FSTAB='/etc/fstab'",
+		"SYSBLOCK='/sys/block'",
+		`refuse() { echo "REFUSED $SERIAL on $(hostname): $*" >&2; exit ${REFUSED_EXIT}; }`,
+		'# --- guards: read the node NOW; nothing below writes until all pass ---',
+	];
+}
+
+/** The planned serial is exactly one whole disk, and it is still the planned device. */
+const SAME_DISK_SH = [
+	'n=0; found=""',
+	'for d in $(lsblk -dnpo NAME); do',
+	'  s=$(lsblk -dno SERIAL "$d" | sed "s/[[:space:]]*$//")',
+	'  if [ "$s" = "$SERIAL" ]; then n=$((n + 1)); found=$d; fi',
+	'done',
+	'[ "$n" = 1 ] || refuse "serial matches $n disks, not exactly one"',
+	'[ "$found" = "$DEV" ] || refuse "serial is $found now, not the planned $DEV"',
+	'[ "$(lsblk -dno TYPE "$DEV")" = disk ] || refuse "$DEV is not a whole disk"',
+];
+
+/**
+ * The second half of a ci-home run, for a disk this tool already formatted
+ * and mounted when the move itself failed (claw-8, 2026-12-06: the copy
+ * differed from the home because a login restarted the CI session mid-copy).
+ * Nothing is formatted: the disk must be ours (fstab names its mount under
+ * this tool's header line, and the mount is a partition of the planned disk)
+ * and mounted only there. Then the same guards and move as a fresh run.
+ */
+export function moveScript({ serial, device, ciUser, ciHome }) {
+	if (!SERIAL_RE.test(serial)) throw new Error(`unsafe serial ${JSON.stringify(serial)}`);
+	if (!DEVICE_RE.test(device)) throw new Error(`unsafe device ${JSON.stringify(device)}`);
+	if (!USER_RE.test(ciUser ?? '')) throw new Error(`unsafe CI user ${JSON.stringify(ciUser)}`);
+	if (!HOME_RE.test(ciHome ?? '')) throw new Error(`unsafe CI home ${JSON.stringify(ciHome)}`);
+	return [
+		...scriptHead({ serial, device }),
+		'for t in lsblk findmnt chattr getent; do',
+		'  command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed: nothing was touched"',
+		'done',
+		...SAME_DISK_SH,
+		'grep -qxF "# fleet storage $SERIAL (fleet-manager scripts/lib/storage-format.mjs)" "$FSTAB" || refuse "$FSTAB has no line this tool wrote for $SERIAL: not a disk it formatted"',
+		'grep -qs "[[:space:]]$MNT[[:space:]]" "$FSTAB" || refuse "$FSTAB does not name $MNT"',
+		'src=$(findmnt -no SOURCE "$MNT") || refuse "$MNT is not mounted"',
+		'[ "$(lsblk -no PKNAME "$src")" = "${DEV#/dev/}" ] || refuse "$MNT is $src, not a partition of $DEV"',
+		'mp=$(lsblk -nro MOUNTPOINT "$DEV" | grep -v "^$" | tr "\\n" " " || true)',
+		'[ "$mp" = "$MNT " ] || refuse "$DEV is mounted at [$mp], not only at $MNT"',
+		...ciHomeGuards({ ciUser, ciHome }),
+		'# --- actions ---',
+		...ciHomeActions(),
+		'echo "MOVED $SERIAL $MNT"',
+	].join('\n');
+}
+
 /**
  * The ci-home guards, run with every other guard before anything is written.
  * The home must be the one planned, a plain directory on `/`, named by no
@@ -348,7 +418,7 @@ function ciHomeGuards({ ciUser, ciHome }) {
 		`CIHOME='${ciHome}'`,
 		'OLD="$CIHOME.fleet-moved"',
 		`DROPIN_DIR='/etc/systemd/system'`,
-		'for t in rsync stat du pgrep pkill systemctl; do',
+		'for t in rsync stat du pgrep pkill systemctl chage; do',
 		'  command -v "$t" >/dev/null 2>&1 || refuse "$t is not installed: nothing was touched"',
 		'done',
 		'ent=$(getent passwd "$CIU") || refuse "no user $CIU"',
@@ -366,7 +436,8 @@ function ciHomeGuards({ ciUser, ciHome }) {
 }
 
 /**
- * The ci-home actions, after the disk is mounted at `$MNT`. CI's session is
+ * The ci-home actions, after the disk is mounted at `$MNT`. The CI user is
+ * locked out (its account expired, restored on every path), its session is
  * stopped (its manager and every process it owns: a lingering user runs
  * rootless docker and the memory harvester even with no job), the home is
  * copied with hardlinks, ACLs and xattrs and compared by checksum, the
@@ -382,6 +453,13 @@ function ciHomeActions() {
 		`NEW="$MNT/${CI_HOME_SUBDIR}"`,
 		`DROPIN="$DROPIN_DIR/user@$CIUID.service.d/${CI_HOME_DROPIN}"`,
 		'STAGE=stopping',
+		// Field 8 of shadow: the account's expiry in days, empty for none.
+		'OLDEXP=$(getent shadow "$CIU" | cut -d: -f8)',
+		'LOCKED=0',
+		'ci_home_unlock() {',
+		'  [ "$LOCKED" = 1 ] || return 0',
+		'  chage -E "${OLDEXP:--1}" "$CIU" && LOCKED=0 || echo "could not restore the expiry of $CIU (was ${OLDEXP:-none}): chage -E ${OLDEXP:--1} $CIU" >&2',
+		'}',
 		'ci_home_undo() {',
 		'  rc=$?',
 		'  [ "$rc" = 0 ] && return 0',
@@ -393,10 +471,17 @@ function ciHomeActions() {
 		'    systemctl daemon-reload',
 		'    echo "UNDONE: $CIHOME is back on / and $FSTAB restored" >&2',
 		'  fi',
+		'  ci_home_unlock',
 		'  systemctl start "user@$CIUID.service" || echo "could not start user@$CIUID.service" >&2',
 		'  exit "$rc"',
 		'}',
 		'trap ci_home_undo EXIT',
+		// Every controller probe logs in as the CI user, and pam_systemd starts
+		// its manager (and the harvester, which writes into the home) on each
+		// login, so a stopped session does not stay stopped. An expired account
+		// is refused at PAM's account phase, before any session opens.
+		'LOCKED=1',
+		'chage -E 0 "$CIU"',
 		'systemctl stop "user@$CIUID.service"',
 		'pkill -u "$CIU" || true',
 		'i=0',
@@ -407,7 +492,7 @@ function ciHomeActions() {
 		'done',
 		'STAGE=copying',
 		'install -d -m "$(stat -c %a "$CIHOME")" -o "$CIU" -g "$(stat -c %g "$CIHOME")" "$NEW"',
-		'rsync -aHAX --numeric-ids "$CIHOME/" "$NEW/"',
+		'rsync -aHAX --numeric-ids --delete "$CIHOME/" "$NEW/"',
 		'diffs=$(rsync -aHAXn --numeric-ids --checksum --delete --itemize-changes "$CIHOME/" "$NEW/" | head -5)',
 		'[ -z "$diffs" ] || { echo "the copy of $CIHOME differs: $diffs" >&2; exit 1; }',
 		'cp -p "$FSTAB" "$FSTAB.fleet-ci-home.bak"',
@@ -424,6 +509,7 @@ function ciHomeActions() {
 		'[ "$(stat -c %d "$CIHOME")" = "$(stat -c %d "$MNT")" ] || { echo "$CIHOME is not on $MNT after the bind" >&2; exit 1; }',
 		'[ "$(stat -c %U "$CIHOME")" = "$CIU" ] || { echo "$CIHOME is not owned by $CIU after the bind" >&2; exit 1; }',
 		'STAGE=bound',
+		'ci_home_unlock',
 		'systemctl start "user@$CIUID.service"',
 		'rm -rf "$OLD"',
 		'echo "CI-HOME $CIU $CIHOME on $NEW"',
@@ -437,7 +523,8 @@ export function rootWrapped(script) {
 
 /**
  * Plan one node and, only with `confirm` and a `disk` whose verdict is
- * `would-format`, run it under the idle hold.
+ * `would-format` (or, for a ci-home disk already formatted, `would-move`), run
+ * it under the idle hold.
  *
  * @param {{ node: string, disk?: string|null, confirm?: boolean, fs?: string,
  *   wipeSignature?: boolean, deps: {
@@ -476,7 +563,7 @@ export async function convergeNode({
 	}
 	if (!confirm || !disk) return { node, status: 'dry-run', reason: null, disks };
 	const [d] = disks;
-	if (d.verdict !== 'would-format') {
+	if (d.verdict !== 'would-format' && d.verdict !== 'would-move') {
 		return {
 			node,
 			status: d.verdict === 'converged' ? 'converged' : 'refused',
@@ -510,7 +597,9 @@ export async function convergeNode({
 		.join(': ');
 	// runOn carries no exit code; the guards' own marker line says refused.
 	const status = r.ok
-		? 'formatted'
+		? d.verdict === 'would-move'
+			? 'moved'
+			: 'formatted'
 		: /^REFUSED /m.test(String(r.stderr ?? ''))
 			? 'refused'
 			: 'failed';

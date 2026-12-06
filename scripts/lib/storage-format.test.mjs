@@ -28,6 +28,7 @@ import {
 	formatScript,
 	judgeDisk,
 	mountPointFor,
+	moveScript,
 	planNode,
 	qualifiedFor,
 	rootWrapped,
@@ -606,7 +607,7 @@ describe("ci-home: the CI user's home moves onto the disk (claw-8, 2026-12-04)",
 		});
 		assert.equal(j.verdict, 'would-format');
 		assert.deepEqual(j.reasons, [
-			"will MOVE /home/hadoku-ci onto it (hadoku-ci's session stopped for the copy)",
+			'will MOVE /home/hadoku-ci onto it (hadoku-ci locked out and its session stopped for the copy)',
 		]);
 		assert.match(j.script, /^CIHOME='\/home\/hadoku-ci'$/m);
 		assert.doesNotMatch(j.script, /useradd|\/garage"/);
@@ -626,8 +627,38 @@ describe("ci-home: the CI user's home moves onto the disk (claw-8, 2026-12-04)",
 			}).verdict;
 		};
 		assert.equal(at([mountPointFor(SERIAL), '/home/hadoku-ci']), 'converged');
-		// A move that stopped after the format: mounted, not bound. Not done.
-		assert.equal(at([mountPointFor(SERIAL)]), 'refused');
+		// A move that stopped after the format: mounted, not bound. Not done,
+		// and the format is not done again: only the move is left.
+		assert.equal(at([mountPointFor(SERIAL)]), 'would-move');
+		assert.equal(at(['/somewhere/else']), 'refused');
+		assert.equal(at([mountPointFor(SERIAL), '/somewhere/else']), 'refused');
+	});
+	it('a move to resume says so, runs no format, and still needs the burn-in', () => {
+		const d = { ...sdb, mounted: true, mountpoints: [mountPointFor(SERIAL)] };
+		const judge = (l) =>
+			judgeDisk({
+				node: 'claw-9',
+				inventory: { ...C9, disks: [d] },
+				disk: d,
+				ledger: l,
+				purpose: 'ci-home',
+				ciUser: 'hadoku-ci',
+				ciHome: '/home/hadoku-ci',
+			});
+		const j = judge(qualified);
+		assert.deepEqual(j.reasons, [
+			`already formatted and mounted at ${mountPointFor(SERIAL)}: only the move is left`,
+			'will MOVE /home/hadoku-ci onto it (hadoku-ci locked out and its session stopped for the copy)',
+		]);
+		assert.doesNotMatch(j.script, /mkfs|sfdisk|wipefs/);
+		assert.equal(execFileSync('sh', ['-n', '-c', j.script]).length, 0);
+		assert.equal(judge(ledger('claw-9', [])).verdict, 'refused');
+		// A garage disk mounted at its path is converged, never a move.
+		assert.equal(
+			judgeDisk({ node: 'claw-9', inventory: { ...C9, disks: [d] }, disk: d, ledger: qualified })
+				.verdict,
+			'converged'
+		);
 	});
 	it('refuses an unsafe user or home outright', () => {
 		const base = { serial: 'WD-1', device: '/dev/sdb', purpose: 'ci-home' };
@@ -662,7 +693,8 @@ case "$*" in
   "-dno SERIAL /dev/sda") echo ROOT-1 ;;
   "-dno SERIAL /dev/sdb") echo WD-ABC123 ;;
   "-dno TYPE "*) echo disk ;;
-  "-nro MOUNTPOINT "*) echo "" ;;
+  "-nro MOUNTPOINT "*) echo ""; [ -n "\${STUB_MOUNTED_AT:-}" ] && echo "$STUB_MOUNTED_AT"; true ;;
+  "-no PKNAME /dev/sdb1") echo sdb ;;
   "-nro NAME "*) echo "$dev" ;;
   "-nrpo NAME,TYPE "*) echo "/dev/$dev disk"; [ -e "$STUB/parted" ] && echo "/dev/\${dev}1 part"; true ;;
   "-bdno SIZE "*) echo "\${STUB_SIZE:-250000000000}" ;;
@@ -675,24 +707,37 @@ esac
 		blkid: LOG('blkid', 'echo 1111-uuid'),
 		findmnt: LOG(
 			'findmnt',
-			'case "$*" in "-no TARGET -T "*) echo "${STUB_HOME_ON:-/}" ;; *) echo 1111-uuid ;; esac'
+			'case "$*" in "-no TARGET -T "*) echo "${STUB_HOME_ON:-/}" ;; "-no SOURCE "*) echo /dev/sdb1 ;; *) echo 1111-uuid ;; esac'
 		),
 		chattr: LOG('chattr'),
 		systemctl: LOG('systemctl'),
 		mount: LOG('mount', '[ "$1" = "${STUB_FAIL_MOUNT:-}" ] && exit 32; true'),
 		getent: LOG(
 			'getent',
-			'[ "$2" = "$STUB_CIU" ] && { echo "$STUB_CIU:x:1001:1001::$STUB_GETENT_HOME:/bin/sh"; exit 0; }; exit 2'
+			'[ "$1 $2" = "passwd $STUB_CIU" ] && { echo "$STUB_CIU:x:1001:1001::$STUB_GETENT_HOME:/bin/sh"; exit 0; }; ' +
+				'[ "$1 $2" = "shadow $STUB_CIU" ] && { echo "$STUB_CIU:!:20000:0:99999:7::${STUB_EXPIRE:-}:"; exit 0; }; exit 2'
 		),
 		pgrep: LOG(
 			'pgrep',
 			'case "$*" in *Runner.Worker*) [ -n "${STUB_JOB:-}" ] && exit 0 ;; esac; exit 1'
 		),
 		pkill: LOG('pkill', 'exit 1'),
+		chage: LOG('chage'),
+		// The real rsync; with STUB_WRITE_DURING_COPY, the copy is followed by
+		// a write into the home, as claw-8's harvester did on 2026-12-06.
+		rsync: `#!/bin/sh
+echo "rsync $*" >> "$STUB/log"
+/usr/bin/rsync "$@" || exit $?
+case " $* " in *" -aHAXn "*) ;; *) [ -n "\${STUB_WRITE_DURING_COPY:-}" ] && echo late > "$STUB_WRITE_DURING_COPY" ;; esac
+true
+`,
 	};
-	const WRITES = /^(wipefs -a|sfdisk|mkfs|chattr|mount|systemctl|pkill)/m;
+	const WRITES = /^(wipefs -a|sfdisk|mkfs|chattr|mount|systemctl|pkill|chage)/m;
 
-	function run(env = {}, { oldExists = false, failBind = false, fstabNamesHome = false } = {}) {
+	function run(
+		env = {},
+		{ oldExists = false, failBind = false, fstabNamesHome = false, resume = null } = {}
+	) {
 		const stub = mkdtempSync(join(tmpdir(), 'storage-format-ci-'));
 		dirs.push(stub);
 		mkdirSync(join(stub, 'bin'));
@@ -712,16 +757,28 @@ esac
 		writeFileSync(join(home, '.cache-file'), 'x'.repeat(4096));
 		symlinkSync('.hadoku/jit', join(home, 'jit-link'));
 		if (oldExists) mkdirSync(`${home}.fleet-moved`);
-		writeFileSync(join(stub, 'fstab'), fstabNamesHome ? `/elsewhere ${home} none bind 0 0\n` : '');
-		writeFileSync(join(stub, 'log'), '');
 		const mnt = join(stub, 'storage', 'WD-ABC123');
-		const script = formatScript({
+		// `resume`: the format half already ran (the disk mounted at its path,
+		// its fstab line written); 'ours' with this tool's header, 'foreign'
+		// with a line nobody here wrote.
+		const ownLines = {
+			ours: `# fleet storage WD-ABC123 (fleet-manager scripts/lib/storage-format.mjs)\nUUID=1111-uuid ${mnt} ext4 defaults,nofail 0 2\n`,
+			foreign: `UUID=1111-uuid ${mnt} ext4 defaults 0 2\n`,
+		};
+		if (resume) mkdirSync(mnt);
+		writeFileSync(
+			join(stub, 'fstab'),
+			(resume ? ownLines[resume] : '') +
+				(fstabNamesHome ? `/elsewhere ${home} none bind 0 0\n` : '')
+		);
+		writeFileSync(join(stub, 'log'), '');
+		const plan = {
 			serial: 'WD-ABC123',
 			device: '/dev/sdb',
-			purpose: 'ci-home',
 			ciUser: me.username,
 			ciHome: home,
-		})
+		};
+		const script = (resume ? moveScript(plan) : formatScript({ ...plan, purpose: 'ci-home' }))
 			.replace("FSTAB='/etc/fstab'", `FSTAB='${join(stub, 'fstab')}'`)
 			.replace("SYSBLOCK='/sys/block'", `SYSBLOCK='${join(stub, 'sys')}'`)
 			.replace("MNT='/srv/storage/WD-ABC123'", `MNT='${mnt}'`)
@@ -740,7 +797,11 @@ esac
 				STUB_CIU: me.username,
 				STUB_GETENT_HOME: home,
 				...(failBind ? { STUB_FAIL_MOUNT: home } : {}),
+				...(resume ? { STUB_MOUNTED_AT: mnt } : {}),
 				...env,
+				...(env.STUB_WRITE_DURING_COPY
+					? { STUB_WRITE_DURING_COPY: join(home, 'inflight.json') }
+					: {}),
 			},
 		});
 		return {
@@ -786,12 +847,14 @@ esac
 		assert.equal(readFileSync(r.dropin, 'utf8'), `[Unit]\nRequiresMountsFor=${r.home}\n`);
 		const order = r.log
 			.split('\n')
-			.filter((l) => /^(systemctl (stop|start)|mount |chattr \+i .*ci$)/.test(l));
+			.filter((l) => /^(systemctl (stop|start)|mount |chattr \+i .*ci$|chage )/.test(l));
 		assert.deepEqual(order, [
 			'mount ' + r.mnt,
+			`chage -E 0 ${me.username}`,
 			'systemctl stop user@1001.service',
 			`chattr +i ${r.home}`,
 			`mount ${r.home}`,
+			`chage -E -1 ${me.username}`,
 			'systemctl start user@1001.service',
 		]);
 		assert.match(r.stdout, new RegExp(`^CI-HOME ${me.username} ${r.home} on ${NEW}$`, 'm'));
@@ -821,7 +884,41 @@ esac
 			"the disk's own line stays: the disk is formatted and mounted"
 		);
 		assert.ok(!existsSync(r.dropin));
-		assert.match(r.log, /^systemctl start user@1001\.service$/m);
+		assert.match(
+			r.log,
+			new RegExp(`^chage -E -1 ${me.username}\nsystemctl start user@1001\\.service$`, 'm')
+		);
+	});
+
+	it('a home written to during the copy is not moved: everything is put back, the expiry included', () => {
+		const r = run({ STUB_EXPIRE: '20500', STUB_WRITE_DURING_COPY: '1' });
+		assert.notEqual(r.status, 0);
+		assert.notEqual(r.status, REFUSED_EXIT);
+		assert.match(r.stderr, /the copy of .* differs/);
+		assert.ok(existsSync(join(r.home, '.cache-file')), 'the home is where it was');
+		assert.ok(!existsSync(`${r.home}.fleet-moved`));
+		assert.doesNotMatch(r.fstab, / none bind,/);
+		assert.match(r.log, new RegExp(`^chage -E 0 ${me.username}$`, 'm'));
+		assert.match(
+			r.log,
+			new RegExp(`^chage -E 20500 ${me.username}\nsystemctl start user@1001\\.service$`, 'm'),
+			'the account gets back exactly the expiry it had'
+		);
+	});
+
+	it('resumes a move whose format already ran: no format, the same move', () => {
+		const r = run({}, { resume: 'ours' });
+		assert.equal(r.status, 0, r.stderr);
+		assert.doesNotMatch(r.log, /^(wipefs|sfdisk|mkfs)/m);
+		assert.ok(existsSync(join(r.mnt, 'home', '.cache-file')));
+		assert.match(r.fstab, / none bind,nofail,/);
+		assert.match(r.stdout, /^MOVED WD-ABC123 /m);
+	});
+	it('refuses to resume onto a disk whose fstab line this tool did not write', () => {
+		const r = run({}, { resume: 'foreign' });
+		assert.equal(r.status, REFUSED_EXIT, r.stderr);
+		assert.match(r.stderr, /no line this tool wrote/);
+		assert.doesNotMatch(r.log, WRITES);
 	});
 
 	const refusals = [

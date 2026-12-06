@@ -263,16 +263,22 @@ and moves the CI user's whole home onto it, so CI's builds, caches and runner
 trees stop writing to the disk a storage zone shares with them. It is the
 whole home and not only the runner tree, because the standing runner is a
 hardlink of the runner payload, and a hardlink cannot cross from one disk to
-another. CI's session on the node is stopped for the copy (a node's CI user
-runs container and memory-watching services even with no job). The copy is
-compared by checksum before anything moves. The original stays on its old
+another. The CI user is locked out for the copy: its account is expired and
+given back exactly the expiry it had on every path. The fleet's probes log in
+as that user every few seconds, and each login starts its session again,
+along with a memory watcher that writes into the home. With the lockout in
+place, CI's session is stopped (a node's CI user runs container and
+memory-watching services even with no job). The copy is compared by checksum
+before anything moves. The original stays on its old
 disk until the new one is mounted in its place and CI's session is running
 again. A failure after the swap puts everything back. It refuses a home that
 is not on the root disk, one fstab already names, a node with a CI job
 running, or a home that would not fit the disk with a quarter to spare. If
 the disk is missing at a later boot, the node reads its CI space as
 unreadable and takes no CI work, instead of filling the root disk under an
-empty mount point.
+empty mount point. A run that formatted the disk but did not finish the
+move is planned as `would-move` the next time: the format is not done
+again, only the move, and only onto a disk whose fstab line this tool wrote.
 
 ### Agent sessions on a node
 
