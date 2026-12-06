@@ -90,6 +90,15 @@ export const jobRegistryInProcess: JobEntry[] = [
 		why: 'Active disk and network tests, on an IDLE node only (no CI job, I/O and CPU pressure low, CI workers counted every second during the test): 64 synced 4 KiB writes, 256 MiB written and read with the page cache bypassed, and 100 MiB each way between the controller and the node. One node per 15-minute tick, each node about every 6 hours; a busy node is retried after 30 minutes and a disturbed result is dropped. Rows to perf-sample-store.ts (perf-active-<day>.jsonl). src/perf-active.ts owns the clock; it spawns ssh, not a `fleet` subcommand.',
 	},
 	{
+		name: 'fleet:schedule-shadow',
+		args: [],
+		kind: 'recorder',
+		detectionBudget: '10m',
+		cadence: { clockMs: 60_000 },
+		contract: 'in-process',
+		why: "Step 7 of the resource plan's shadow clock, quiet: every minute it works out which profiles in the site's services/cron-worker/profiles.json fire (src/lib/cron-clock.ts), and judges each fire ten minutes on against the dispatches mgmt-api really made (noteCronStart): dispatched, overlap (the previous run still going) or missed, and a profile's first job starting with no fire near it as unpredicted. Rows to <stateDir>/schedule-shadow/shadow-<day>.jsonl. It fires nothing: the clock has to agree with cron-worker's before it takes any profile over. src/schedule-shadow.ts owns the clock; it spawns nothing.",
+	},
+	{
 		name: 'fleet:ppe-sweep',
 		args: [],
 		kind: 'converger',

@@ -78,19 +78,57 @@ let inFlight = 0;
 const inFlightNames = new Map<string, number>();
 
 /**
+ * Every named cron dispatch this process has seen start, and when it ended
+ * (null while it runs), for the last {@link DISPATCH_HISTORY_MS}. Step 7's
+ * shadow clock (schedule-shadow.ts) matches its predicted fires against
+ * these: they are the dispatches cron-worker really made.
+ */
+export interface CronDispatch {
+	name: string;
+	startMs: number;
+	endMs: number | null;
+}
+export const DISPATCH_HISTORY_MS = 26 * 60 * 60_000;
+const dispatches: CronDispatch[] = [];
+
+/**
+ * Drop runs that ended before the window. A run still going stays however old
+ * it is, and does not hold back the finished ones behind it.
+ */
+function pruneDispatches(nowMs: number): void {
+	const cut = nowMs - DISPATCH_HISTORY_MS;
+	let kept = 0;
+	for (const d of dispatches) if (d.endMs === null || d.endMs >= cut) dispatches[kept++] = d;
+	dispatches.length = kept;
+}
+
+/**
  * Wrap a cron dispatch so the node is reserved for exactly its duration.
  * Pass the SAME name to both calls; a caller that passes none is still counted.
  */
-export function noteCronStart(jobName?: string): void {
+export function noteCronStart(jobName?: string, nowMs: number = Date.now()): void {
 	inFlight++;
-	if (jobName) inFlightNames.set(jobName, (inFlightNames.get(jobName) ?? 0) + 1);
+	if (!jobName) return;
+	inFlightNames.set(jobName, (inFlightNames.get(jobName) ?? 0) + 1);
+	pruneDispatches(nowMs);
+	dispatches.push({ name: jobName, startMs: nowMs, endMs: null });
 }
-export function noteCronEnd(jobName?: string): void {
+export function noteCronEnd(jobName?: string, nowMs: number = Date.now()): void {
 	if (inFlight > 0) inFlight--;
 	if (!jobName) return;
 	const left = (inFlightNames.get(jobName) ?? 0) - 1;
 	if (left > 0) inFlightNames.set(jobName, left);
 	else inFlightNames.delete(jobName);
+	for (let i = dispatches.length - 1; i >= 0; i--) {
+		if (dispatches[i].name === jobName && dispatches[i].endMs === null) {
+			dispatches[i].endMs = nowMs;
+			break;
+		}
+	}
+}
+/** A copy of the dispatch history, oldest first. */
+export function recentCronDispatches(): CronDispatch[] {
+	return dispatches.map((d) => ({ ...d }));
 }
 export function inFlightCronJobs(): number {
 	return inFlight;
@@ -98,6 +136,7 @@ export function inFlightCronJobs(): number {
 export function __resetReservationForTesting(): void {
 	inFlight = 0;
 	inFlightNames.clear();
+	dispatches.length = 0;
 	__resetPm2HostBusyForTesting();
 }
 

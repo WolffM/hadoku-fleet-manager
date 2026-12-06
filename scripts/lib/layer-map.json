@@ -107,6 +107,11 @@
     "layer": "state"
   },
   {
+    "glob": "src/lib/cron-clock.ts",
+    "layer": "config",
+    "why": "A 5-field cron expression evaluated in a time zone, pure and zero-import: which minutes a schedule fires in. Step 7's clock (schedule-shadow.ts now, the scheduler that replaces cron-worker later) sits above it."
+  },
+  {
     "glob": "src/lib/measured.ts",
     "layer": "state"
   },
@@ -2079,6 +2084,13 @@
     "domain": "observation",
     "part": "run",
     "why": "The 5-minute performance recorder: pings each node from the controller, runs perf-probe.ts over node-shell, appends to perf-sample-store.ts, reports through job-runner. Observation run, like the other in-process recorders' clocks."
+  },
+  {
+    "glob": "src/schedule-shadow.ts",
+    "layer": "domain",
+    "domain": "ci-scheduling",
+    "part": "run",
+    "why": "Step 7's quiet shadow clock, the first slice of the scheduler moving out of cron-worker: reads hadoku_site's profiles.json, predicts each profile's fires with lib/cron-clock.ts, judges them against node-reservation.ts's record of real dispatches (same domain), appends rows under stateDir, reports through job-runner. Fires nothing yet."
   },
   {
     "glob": "src/host-pressure.ts",
