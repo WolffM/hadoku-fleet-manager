@@ -741,8 +741,9 @@ test('#8: the backstop is never read per kind, however slow', () => {
 });
 
 test('#8: a node with enough successes is read from them — long failures of a flaky kind do not count', () => {
-	// The baseline is successes only. Adding one side's failures would read a
-	// kind that fails often everywhere as slow on whichever node is asked.
+	// Every node in the baseline has MIN_SAMPLES successes, so it is those
+	// successes. Adding one side's failures would read a kind that fails often
+	// everywhere as slow on whichever node is asked.
 	const records = [
 		...e2eBaseline(),
 		...kindSamples(E2E_REPO, 'e2e', 'claw-1', 1600, MIN_SAMPLES),
@@ -754,6 +755,76 @@ test('#8: a node with enough successes is read from them — long failures of a 
 	const k = model.kindSlowness?.('claw-1', E2E_REPO, 'e2e');
 	assert.equal(k?.lowerBounds, 0);
 	assert.equal(k?.ratio, 1600 / 1500);
+});
+
+const NIGHTLY_REPO = 'WolffM/tsunami-surfer';
+
+/** tsunami-surfer's nightly ppe on 2026-12-06, cut down: a few short
+ * successes on each claw, and long runs that failed or hit the 90-minute cap
+ * on every one of them. */
+function nightlyOthers(): JobRecord[] {
+	const run = (node: string, runSec: number, conclusion = 'success') =>
+		rec({ repo: NIGHTLY_REPO, name: 'nightly ppe part 1/3', runner: node, runSec, conclusion });
+	return [
+		run('claw-2', 250),
+		run('claw-2', 5410, 'cancelled'),
+		run('claw-2', 5410, 'cancelled'),
+		run('claw-2', 4000, 'failure'),
+		run('claw-4', 200),
+		run('claw-4', 220),
+		run('claw-4', 5400, 'cancelled'),
+		run('claw-4', 3400, 'failure'),
+		run('claw-4', 4400, 'failure'),
+		run('claw-6', 180),
+		run('claw-6', 240),
+		run('claw-6', 3900, 'failure'),
+		run('claw-6', 4100, 'failure'),
+	];
+}
+
+test('#8: a kind that fails long on EVERY claw is not slow on the one asked — its baseline counts their long failures too', () => {
+	const records = [
+		...nightlyOthers(),
+		...[240, 300].map((runSec) =>
+			rec({ repo: NIGHTLY_REPO, name: 'nightly ppe part 2/3', runner: 'claw-1', runSec })
+		),
+		...[4800, 5400, 5410].map((runSec) =>
+			rec({
+				repo: NIGHTLY_REPO,
+				name: 'nightly ppe part 3/3',
+				runner: 'claw-1',
+				runSec,
+				conclusion: 'failure',
+			})
+		),
+	];
+	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
+	const k = model.kindSlowness?.('claw-1', NIGHTLY_REPO, 'nightly ppe');
+	assert.ok(k);
+	assert.equal(k.lowerBounds, 3, "the asked node's own long failures still count");
+	// claw-1: median of 240, 300, 4800, 5400, 5410. The others: their five
+	// successes and the eight runs past those successes' median (220 s), whose
+	// median is 3900. Successes alone would read 4800 / 220 = 21.8x.
+	assert.equal(k.ratio, 4800 / 3900);
+	assert.ok(k.ratio < SLOW_P25);
+});
+
+test("(e1b) unfinished runs prove extra time only past what the other claws' unfinished runs reached", () => {
+	// claw-8 on 2026-12-06: one 4267 s failure of nightly ppe and no success,
+	// read as +4,026 s against the others' 241 s successes while they failed
+	// at the same length.
+	const records = [
+		...nightlyOthers(),
+		rec({
+			repo: NIGHTLY_REPO,
+			name: 'nightly ppe part 1/3',
+			runner: 'claw-1',
+			runSec: 4267,
+			conclusion: 'failure',
+		}),
+	];
+	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
+	assert.equal(model.expectedExtraSec('claw-1', NIGHTLY_REPO, 'nightly ppe part 1/3'), 4267 - 3900);
 });
 
 void test('#68: hostPaceOf is the measured factor, and thin history is NEUTRAL, never fast', () => {

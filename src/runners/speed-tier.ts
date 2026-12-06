@@ -105,7 +105,8 @@ export interface KindSlowness {
 	repo: string;
 	/** The job KIND (`jobKind`), so matrix shards share one reading. */
 	job: string;
-	/** Node median / other claws' median. */
+	/** Node median / other claws' median, each counting long unfinished runs
+	 * where successes are short (see MIN_KIND_SAMPLES). */
 	ratio: number;
 	/** Node median - other claws' median, in seconds. */
 	extraSec: number;
@@ -231,12 +232,16 @@ export const TRIVIAL_SEC = 20;
  * was a success. A run that failed sooner than that median says nothing about
  * speed and is ignored.
  *
- * ONLY WHERE SUCCESSES ARE MISSING: below MIN_SAMPLES successes on this node.
- * The baseline is successes only, so adding long failures to one side alone
- * biases a flaky kind upward. Measured 2026-10-27: cardtable's forge-e2e fails
- * ~35% of runs on every claw, and claw-9 read 1.30x on its 306 successes but
- * 1.86x with its 93 long failures added. A node that keeps finishing a job is
- * measured by those finishes; one that cannot is measured by how long it ran.
+ * ONLY WHERE SUCCESSES ARE MISSING: below MIN_SAMPLES successes on a node.
+ * Measured 2026-10-27: cardtable's forge-e2e fails ~35% of runs on every claw,
+ * and claw-9 read 1.30x on its 306 successes but 1.86x with its 93 long
+ * failures added. A node that keeps finishing a job is measured by those
+ * finishes; one that cannot is measured by how long it ran.
+ *
+ * ON BOTH SIDES. The other claws' baseline takes their long failures by the
+ * same rule. Until 2026-12-06 it took successes only, and a job that runs long
+ * and fails on every claw read slow on whichever claw was asked: see
+ * `longUnfinished` in `buildSpeedModel`.
  */
 export const MIN_KIND_SAMPLES = 2;
 
@@ -463,6 +468,35 @@ export function buildSpeedModel(
 	const extraSecMemo = new Map<string, number | null>();
 	const slownessMemo = new Map<string, KindSlowness | null>();
 
+	/**
+	 * A node's runs of one kind that outlasted `floor` without succeeding,
+	 * counted only while it has fewer than MIN_SAMPLES successes (see
+	 * MIN_KIND_SAMPLES). The same rule for the node asked about and for every
+	 * other claw in its baseline, so a kind that runs long and fails on every
+	 * claw compares like with like. Counted on the asked node alone,
+	 * tsunami-surfer's nightly ppe read 8.1-23.8x on claw-1, 4, 6, 9 and 10 on
+	 * 2026-12-06 and was held off all five: all but one of its successes took
+	 * 176-296 s, and its long runs failed or hit the 90-minute cap on six claws.
+	 */
+	function longUnfinished(kk: string, n: string, floor: number): number[] {
+		if ((byKindNode.get(kk)?.get(n)?.length ?? 0) >= MIN_SAMPLES) return [];
+		return (lowerByKindNode.get(kk)?.get(n) ?? []).filter((sec) => sec > floor);
+	}
+
+	/** The other claws' median for one kind: their successes, plus
+	 * {@link longUnfinished} past `floor`, the successes' own median. */
+	function othersBaseline(
+		kk: string,
+		node: string,
+		okSamples: number[],
+		floor: number
+	): number | null {
+		const pooled = [...okSamples];
+		for (const other of clawNodes)
+			if (other !== node) pooled.push(...longUnfinished(kk, other, floor));
+		return median(pooled);
+	}
+
 	function expectedExtraSec(
 		node: string,
 		repo: string,
@@ -506,7 +540,9 @@ export function buildSpeedModel(
 				// five times, and never finished inside its 25-minute cap
 				// (fleet-manager#77). So scale THIS job's own baseline by the node's
 				// overall ratio, and never answer less than the node's own unfinished
-				// runs already prove.
+				// runs already prove. What they prove is measured against the
+				// other claws' own unfinished runs too (`othersBaseline`): a job
+				// that runs into its cap everywhere proves nothing about this node.
 				if (!nodeSamples?.length && othersSamples.length) {
 					const othersMed = median(othersSamples);
 					if (othersMed !== null) {
@@ -514,7 +550,9 @@ export function buildSpeedModel(
 						const ratio = ratios.length ? percentile(ratios, 50) : null;
 						const scaled = ratio !== null ? (ratio - 1) * othersMed : null;
 						const unfinished = lowerByKindNode.get(kk)?.get(node) ?? [];
-						const proven = unfinished.length ? Math.max(...unfinished) - othersMed : null;
+						const reached = othersBaseline(kk, node, othersSamples, othersMed);
+						const proven =
+							unfinished.length && reached !== null ? Math.max(...unfinished) - reached : null;
 						const known = [scaled, proven].filter((x): x is number => x !== null);
 						if (known.length) return Math.max(...known);
 					}
@@ -618,19 +656,16 @@ export function buildSpeedModel(
 		if (!nodeMap) return null;
 		const otherNodes = [...clawNodes].filter((n) => n !== node && nodeMap.has(n));
 		if (otherNodes.length < MIN_OTHER_NODES) return null;
-		const othersSamples = othersFor(nodeMap, clawNodes, node);
-		if (othersSamples.length < MIN_SAMPLES) return null;
-		const othersMed = median(othersSamples);
-		if (othersMed === null || othersMed < TRIVIAL_SEC) return null;
-		const ok = nodeMap.get(node) ?? [];
-		const lower =
-			ok.length < MIN_SAMPLES
-				? (lowerByKindNode.get(kk)?.get(node) ?? []).filter((sec) => sec > othersMed)
-				: [];
-		const samples = [...ok, ...lower];
+		const othersOk = othersFor(nodeMap, clawNodes, node);
+		if (othersOk.length < MIN_SAMPLES) return null;
+		const okMed = median(othersOk);
+		if (okMed === null || okMed < TRIVIAL_SEC) return null;
+		const lower = longUnfinished(kk, node, okMed);
+		const samples = [...(nodeMap.get(node) ?? []), ...lower];
 		if (samples.length < MIN_KIND_SAMPLES) return null;
+		const othersMed = othersBaseline(kk, node, othersOk, okMed);
 		const nodeMed = median(samples);
-		if (nodeMed === null) return null;
+		if (nodeMed === null || othersMed === null) return null;
 		const [repo, job] = kk.split('\u0000');
 		return {
 			repo,
