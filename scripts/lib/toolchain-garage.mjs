@@ -46,6 +46,21 @@
  * measured on claw-1 with a transient unit, with and without). Putting them there is the
  * layout's job (F6, fleet-manager#141): this entry never reads the vault.
  *
+ * EXCEPT ON A ZONE NOT YET BROUGHT UP (fleet-manager#221). Declaring a zone
+ * (`garage-layout --declare`) puts it under this entry at once; the secrets
+ * come only with `--apply`'s bring-up, which also starts Garage for the first
+ * time. Between the two, missing secrets are the plan, not a fault: claw-4 was
+ * declared 2026-12-06 10:04Z, had binary and unit from bootcamp at 12:25Z, no
+ * secrets, and paged @here as "tool install failed" until its apply at 18:12Z.
+ * The node itself tells the two apart: systemd creates {@link GARAGE_STATE_LINK}
+ * (DynamicUser's StateDirectory) the first time the unit starts, and claw-4's
+ * was born in the same second Garage logged "starting fresh". So with the
+ * secrets absent and no state link, the entry's part is done: everything
+ * installed and current, held stopped. The detect answers `OK` (a config, unit
+ * or slice not what it renders is still drift) and the repair exits 0 saying
+ * what the zone awaits. Membership stays `fleet storage-pool`'s `not-in-layout`
+ * finding. Missing secrets where Garage has run before still fail as above.
+ *
  * THE USER IS SYSTEMD'S (`DynamicUser`), not a node role: Garage is not admin,
  * ci or dev work, and a dynamic user owns only /var/lib/garage and the
  * credentials. Ports are Garage's defaults: RPC 3901 (every member), S3 3900,
@@ -79,6 +94,8 @@ export const GARAGE_CONFIG = '/etc/garage.toml';
 export const GARAGE_BIN = '/usr/local/bin/garage';
 export const GARAGE_UNIT_PATH = '/etc/systemd/system/garage.service';
 export const GARAGE_SLICE_PATH = `/etc/systemd/system/${GARAGE_RESOURCES.slice}`;
+/** Created by systemd on the unit's first start; its absence: Garage never ran here (#221). */
+export const GARAGE_STATE_LINK = '/var/lib/garage';
 const CRED = '/run/credentials/garage.service';
 
 /**
@@ -190,12 +207,18 @@ export const GARAGE_UNIT = [
 	'',
 ].join('\n');
 
-/** Shell: `$missing` names every secret item absent or empty on the node. */
+/**
+ * Shell: `$missing` names every secret item absent or empty on the node;
+ * `$awaiting` is 1 when they are absent and Garage has never run here (#221).
+ * `-L` because the link points into /var/lib/private, which only root enters.
+ */
 const MISSING_SECRETS = [
 	'missing=""',
 	`for item in ${GARAGE_SECRET_ITEMS.join(' ')}; do`,
 	`  [ -s "${GARAGE_SECRET_DIR}/$item" ] || missing="$missing $item"`,
 	'done',
+	'awaiting=0',
+	`if [ -n "$missing" ] && [ ! -L ${GARAGE_STATE_LINK} ] && [ ! -e ${GARAGE_STATE_LINK} ]; then awaiting=1; fi`,
 ];
 
 /**
@@ -270,6 +293,11 @@ export const GARAGE_REPAIR = [
 	'  if systemctl is-enabled -q garage.service || systemctl is-active -q garage.service; then',
 	'    sudo -n systemctl disable --now garage.service',
 	'  fi',
+	'  if [ "$awaiting" = 1 ]; then',
+	'    echo "garage installed and held stopped: this zone has not been brought up yet;' +
+		' fleet garage-layout --apply delivers vault item(s)$missing and starts it" >&2',
+	'    exit 0',
+	'  fi',
 	`  echo "garage installed but NOT started: vault item(s)$missing absent from ${GARAGE_SECRET_DIR}" >&2`,
 	'  exit 1',
 	'fi',
@@ -283,16 +311,18 @@ export const GARAGE_REPAIR = [
 
 /**
  * Present, keyed, running, and its config, unit and slice are what this version
- * renders (`WHY drift: <files> ...` otherwise). The first line is the doctor's reason when it is
- * not `OK` (a `WHY ` line; toolchain-doctor.mjs), so a node without its secrets
- * is a finding that names the vault items.
+ * renders (`WHY drift: <files> ...` otherwise); or, on a zone not yet brought
+ * up (#221), present and current and held stopped. The first line is the
+ * doctor's reason when it is not `OK` (a `WHY ` line; toolchain-doctor.mjs),
+ * so a node that ran Garage and lost its secrets is a finding that names the
+ * vault items.
  */
 export const GARAGE_DETECT = [
 	'if ! garage --version >/dev/null 2>&1; then exit 0; fi',
 	...MISSING_SECRETS,
-	'if [ -n "$missing" ]; then',
+	'if [ -n "$missing" ] && [ "$awaiting" = 0 ]; then',
 	`  echo "WHY garage is installed but not running: vault item(s)$missing absent from ${GARAGE_SECRET_DIR}"`,
-	'elif ! systemctl is-active -q garage.service; then',
+	'elif [ "$awaiting" = 0 ] && ! systemctl is-active -q garage.service; then',
 	'  echo "WHY garage.service is not active"',
 	'else',
 	'  tmp="$(mktemp -d)"',

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,6 +24,7 @@ import {
 	GARAGE_CONFIG,
 	GARAGE_SLICE_PATH,
 	GARAGE_SLICE_UNIT,
+	GARAGE_STATE_LINK,
 	GARAGE_UNIT,
 	GARAGE_UNIT_PATH,
 } from './toolchain-garage.mjs';
@@ -97,12 +98,14 @@ test('#139: secrets are files systemd hands over, never config text, and the uni
 /**
  * Run the detect against a fake garage, systemctl and tailscale, a secret dir,
  * and an installed config and unit (by default what this version renders) in
- * a tmp root.
+ * a tmp root. `ran`: systemd's state link exists, as on a node where Garage has
+ * started before. Never the host's own path: some CI runners are pool members.
  */
 function detectIn({
 	installed = true,
 	items = [],
 	active = true,
+	ran = true,
 	toml = garageToml(null, TAILNET_IP),
 	unit = GARAGE_UNIT,
 	slice = GARAGE_SLICE_UNIT,
@@ -120,9 +123,12 @@ function detectIn({
 		stub('systemctl', active ? 'exit 0' : 'exit 3');
 		stub('tailscale', `[ "$*" = "ip -4" ] && printf '%s' '${TAILNET_IP}'`);
 		for (const i of items) writeFileSync(join(secrets, i), 'x\n');
+		// As systemd leaves it: a link into a /var/lib/private this user cannot enter.
+		if (ran) symlinkSync('private/garage', join(root, 'state-link'));
 		// The unit names the config and secret paths, so the installed copy moves with them.
 		const here = (t) =>
 			t
+				.replaceAll(` ${GARAGE_STATE_LINK} ]`, ` ${join(root, 'state-link')} ]`)
 				.replaceAll(GARAGE_SECRET_DIR, secrets)
 				.replaceAll(GARAGE_DATA_DIRS_FILE, join(root, 'data-dirs.toml'))
 				.replaceAll(GARAGE_CONFIG, join(root, 'garage.toml'))
@@ -157,6 +163,81 @@ test('#139: the detect fails closed and names the missing vault items for the do
 	const j = judgeTool('garage', garage, { detect: none, login: none });
 	assert.equal(j.finding, true);
 	assert.match(j.reason, /GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN absent/);
+});
+
+// #221: claw-4, declared 2026-12-06 10:04Z, paged @here from bootcamp at 12:28Z
+// for secrets only its apply (18:12Z) delivers.
+test('#221: a zone not yet brought up is the floor done, held stopped; current files still judged', () => {
+	const awaiting = detectIn({ ran: false, active: false });
+	assert.equal(awaiting, 'OK');
+	const seen = { detect: awaiting, login: awaiting, version: 'garage v2.5.0 [features: lmdb]' };
+	const pinned = lookupPinned(garage.latest.source, { now: NOW });
+	const j = judgeTool('garage', garage, seen, pinned);
+	assert.equal(j.finding, false, JSON.stringify(j));
+	// Its config is still the floor's to keep: drift reads as drift before the apply too.
+	assert.match(
+		detectIn({ ran: false, active: false, unit: `${GARAGE_UNIT}# old\n` }),
+		/^WHY drift: .*garage\.service/
+	);
+	// One secret delivered and the other not is no plan: the apply writes both.
+	assert.equal(detectIn({ ran: false, items: ['GARAGE_RPC_SECRET'], active: false }), 'OK');
+	// Where Garage has run, missing secrets are a fault, as before.
+	assert.match(
+		detectIn({ ran: true, active: false }),
+		/^WHY .*GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN/
+	);
+});
+
+/**
+ * Run the repair's missing-secrets span (from the secret check to its `fi`)
+ * with `systemctl` and `sudo` stubbed, no secrets, and the state link present
+ * or not. `{ status, calls, stderr }`.
+ */
+function missingSecretsSpan(ran) {
+	const root = mkdtempSync(join(tmpdir(), 'garage-awaiting-'));
+	try {
+		const lines = GARAGE_REPAIR.split('\n');
+		const from = lines.findIndex((l) => l === 'missing=""');
+		const to = lines.findIndex(
+			(l, i) => i > from && l === 'fi' && lines[i - 1]?.includes('exit 1')
+		);
+		assert.ok(from > 0 && to > from, 'the repair checks the secrets before it enables anything');
+		spawnSync('mkdir', ['-p', join(root, 'secrets')]);
+		if (ran) symlinkSync('private/garage', join(root, 'state-link'));
+		const text = lines
+			.slice(from, to + 1)
+			.join('\n')
+			.replaceAll(` ${GARAGE_STATE_LINK} ]`, ` ${join(root, 'state-link')} ]`)
+			.replaceAll(GARAGE_SECRET_DIR, join(root, 'secrets'));
+		const stubs = ['systemctl() { echo "systemctl $*"; return 1; }', 'sudo() { shift; "$@"; }'];
+		const r = spawnSync(
+			'bash',
+			['--noprofile', '--norc', '-c', [...stubs, text, 'echo REACHED-ENABLE'].join('\n')],
+			{
+				encoding: 'utf8',
+			}
+		);
+		return { status: r.status, calls: r.stdout.trim().split('\n'), stderr: r.stderr };
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+}
+
+test('#221: the repair on a zone not yet brought up succeeds, starts nothing, and says what it awaits', () => {
+	const awaiting = missingSecretsSpan(false);
+	assert.equal(awaiting.status, 0, awaiting.stderr);
+	assert.ok(!awaiting.calls.includes('REACHED-ENABLE'), 'went on to enable and start');
+	assert.match(
+		awaiting.stderr,
+		/held stopped: .*garage-layout --apply delivers vault item\(s\) GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN/
+	);
+	const fault = missingSecretsSpan(true);
+	assert.equal(fault.status, 1);
+	assert.ok(!fault.calls.includes('REACHED-ENABLE'));
+	assert.match(
+		fault.stderr,
+		/NOT started: vault item\(s\) GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN absent/
+	);
 });
 
 /**
