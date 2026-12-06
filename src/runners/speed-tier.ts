@@ -521,6 +521,17 @@ export function buildSpeedModel(
 		// sides have at least one sample" — unlike the tier rule, an estimate for
 		// ONE queued job does not need MIN_SAMPLES/TRIVIAL_SEC confidence; it needs
 		// to exist.
+		//
+		// EXCEPT AN EVEN COUNT UNDER MIN_SAMPLES, which gets one typical run
+		// added (the others' median at this node's overall pace). The median
+		// of two runs is their mean, a run that never happened: claw-6's two
+		// tsunami-surfer nightly ppe successes, 176 s and 4,534 s against the
+		// others' 227 s, read +2,114 s on 2026-12-06 and sorted claw-6 last.
+		// With the typical run the median is the middle of three. Backtested
+		// over 2026-11-23..12-05 (each day's model against that day's runs),
+		// mean error at two successes 54 -> 52 s and at four 36 -> 31 s, lower
+		// in each half of the period. Trusting the node's speed over its own
+		// thin runs instead was worse at every count (two: 54 -> 92 s).
 		if (jobName !== undefined) {
 			const kk = kindKey(repo, jobName);
 			const nodeMap = byKindNode.get(kk);
@@ -528,9 +539,15 @@ export function buildSpeedModel(
 				const nodeSamples = nodeMap.get(node);
 				const othersSamples = othersFor(nodeMap, clawNodes, node);
 				if (nodeSamples?.length && othersSamples.length) {
-					const nodeMed = median(nodeSamples);
 					const othersMed = median(othersSamples);
-					if (nodeMed !== null && othersMed !== null) return nodeMed - othersMed;
+					if (othersMed !== null) {
+						const evenAndThin = nodeSamples.length % 2 === 0 && nodeSamples.length < MIN_SAMPLES;
+						const pace = evenAndThin ? factorOf(node) : null;
+						const nodeMed = median(
+							evenAndThin ? [...nodeSamples, othersMed * (pace ?? 1)] : nodeSamples
+						);
+						if (nodeMed !== null) return nodeMed - othersMed;
+					}
 				}
 				// 1b. The other claws run THIS job, and it has never succeeded here.
 				// Level 2's per-kind deltas are SECONDS from this repo's OTHER jobs,

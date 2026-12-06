@@ -293,6 +293,43 @@ test('(e2) falls back to (repo) when the exact job is missing on the node — PE
 	assert.equal(model.expectedExtraSec('claw-5', repo, undefined), 200);
 });
 
+test('(e1) two runs are not averaged into one that never happened — a typical run breaks the tie', () => {
+	// claw-6 on 2026-12-06: tsunami-surfer nightly ppe succeeded there in 176 s
+	// and 4,534 s; the others' successes centre on 227 s. Their mean read
+	// +2,114 s and sorted claw-6 last.
+	const repo = 'WolffM/tsunami-surfer';
+	const others = [200, 220, 227, 240, 250].map((runSec, i) =>
+		rec({ repo, name: 'nightly', runner: i % 2 ? 'claw-2' : 'claw-4', runSec })
+	);
+	const two = [176, 4534].map((runSec) => rec({ repo, name: 'nightly', runner: 'claw-6', runSec }));
+	const model = buildSpeedModel([...others, ...two], { nowMs: NOW, nodes: FLEET_NODES });
+	// claw-6 has no tier, so its typical run is the others' 227 s: the middle of 176, 227, 4534.
+	assert.equal(model.expectedExtraSec('claw-6', repo, 'nightly'), 0);
+
+	// An odd count already has a middle run, and is read as before.
+	const three = [...two, rec({ repo, name: 'nightly', runner: 'claw-6', runSec: 4600 })];
+	const m3 = buildSpeedModel([...others, ...three], { nowMs: NOW, nodes: FLEET_NODES });
+	assert.equal(m3.expectedExtraSec('claw-6', repo, 'nightly'), 4534 - 227);
+});
+
+test("(e1) the typical run a thin even count gets is at the node's own pace", () => {
+	const repo = 'WolffM/pace';
+	const kinds = ['k1', 'k2', 'k3', 'k4', 'k5'];
+	const records: JobRecord[] = [
+		// claw-1 runs every kind at 2x.
+		...kinds.flatMap((k) => [
+			...kindSamples(repo, k, 'claw-1', 200),
+			...kindSamples(repo, k, 'claw-2', 100),
+		]),
+		...kindSamples(repo, 'suite', 'claw-2', 300),
+		...[100, 5000].map((runSec) => rec({ repo, name: 'suite', runner: 'claw-1', runSec })),
+	];
+	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
+	assert.equal(model.factorOf?.('claw-1'), 2);
+	// The middle of 100, 2 x 300 and 5000.
+	assert.equal(model.expectedExtraSec('claw-1', repo, 'suite'), 600 - 300);
+});
+
 test("(e1b) a job the others run but this node never finished scales ITS baseline, not the repo's short jobs (fleet-manager#77)", () => {
 	// hadoku-dataplatform on claw-5, 11-09: typecheck/lint ran there at about
 	// +60 s, pytest (~840 s elsewhere) never finished inside its cap, and the
