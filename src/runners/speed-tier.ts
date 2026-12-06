@@ -242,6 +242,9 @@ export const TRIVIAL_SEC = 20;
  * same rule. Until 2026-12-06 it took successes only, and a job that runs long
  * and fails on every claw read slow on whichever claw was asked: see
  * `longUnfinished` in `buildSpeedModel`.
+ *
+ * TWO MUST AGREE. Two samples are read as the middle of them and one typical
+ * run (`thinMedian` in `buildSpeedModel`), so one outlier cannot hold a kind.
  */
 export const MIN_KIND_SAMPLES = 2;
 
@@ -497,6 +500,36 @@ export function buildSpeedModel(
 		return median(pooled);
 	}
 
+	/**
+	 * A node's median over its runs of one kind, where an EVEN count under
+	 * MIN_SAMPLES gets one typical run added: `typical` (the other claws'
+	 * median) at this node's {@link SpeedModel.factorOf}, 1 when unknown.
+	 * The median of two runs is their mean, a run that never happened, and
+	 * one outlier decides it. With the typical run it is the middle of three:
+	 * two runs that agree still decide, and two that disagree read as the
+	 * node's usual pace. Of two lower bounds it keeps the smaller, still a
+	 * lower bound.
+	 *
+	 * Read by expectedExtraSec level 1 and by kindSlowness. 2026-12-06:
+	 * - level 1: claw-6's tsunami-surfer nightly ppe successes, 176 s and
+	 *   4,534 s against the others' 227 s, read +2,114 s and sorted claw-6
+	 *   last. Backtested 11-23..12-05 (each day's model against that day's
+	 *   runs), mean error at two successes 54 -> 52 s and at four 36 -> 31 s,
+	 *   lower in each half. Answering from the node's pace instead was worse
+	 *   at every count (two: 54 -> 92 s).
+	 * - kindSlowness: claw-6 read 7.4x on hadoku-jobplatform update from 17 s
+	 *   and 398 s (others 21-42 s), claw-8 3.2x on tsunami-surfer browser push
+	 *   from one 699 s success and one 5,161 s hang. Over 11-23..12-05, ten
+	 *   holds changed: nine released, one added (claw-5, the slow claw). Every
+	 *   released hold whose node ran the kind again in the next 7 days was
+	 *   right to release: 1.36x, 0.81x and 1.16x over 7-14 runs, and claw-5's
+	 *   task publish at +96 s, under SPILL_FLOOR_SEC.
+	 */
+	function thinMedian(node: string, samples: number[], typical: number): number | null {
+		if (samples.length % 2 !== 0 || samples.length >= MIN_SAMPLES) return median(samples);
+		return median([...samples, typical * (factorOf(node) ?? 1)]);
+	}
+
 	function expectedExtraSec(
 		node: string,
 		repo: string,
@@ -522,16 +555,8 @@ export function buildSpeedModel(
 		// ONE queued job does not need MIN_SAMPLES/TRIVIAL_SEC confidence; it needs
 		// to exist.
 		//
-		// EXCEPT AN EVEN COUNT UNDER MIN_SAMPLES, which gets one typical run
-		// added (the others' median at this node's overall pace). The median
-		// of two runs is their mean, a run that never happened: claw-6's two
-		// tsunami-surfer nightly ppe successes, 176 s and 4,534 s against the
-		// others' 227 s, read +2,114 s on 2026-12-06 and sorted claw-6 last.
-		// With the typical run the median is the middle of three. Backtested
-		// over 2026-11-23..12-05 (each day's model against that day's runs),
-		// mean error at two successes 54 -> 52 s and at four 36 -> 31 s, lower
-		// in each half of the period. Trusting the node's speed over its own
-		// thin runs instead was worse at every count (two: 54 -> 92 s).
+		// The node's median is `thinMedian`'s: an even count under MIN_SAMPLES
+		// takes the middle of its runs and one typical run, not their mean.
 		if (jobName !== undefined) {
 			const kk = kindKey(repo, jobName);
 			const nodeMap = byKindNode.get(kk);
@@ -541,11 +566,7 @@ export function buildSpeedModel(
 				if (nodeSamples?.length && othersSamples.length) {
 					const othersMed = median(othersSamples);
 					if (othersMed !== null) {
-						const evenAndThin = nodeSamples.length % 2 === 0 && nodeSamples.length < MIN_SAMPLES;
-						const pace = evenAndThin ? factorOf(node) : null;
-						const nodeMed = median(
-							evenAndThin ? [...nodeSamples, othersMed * (pace ?? 1)] : nodeSamples
-						);
+						const nodeMed = thinMedian(node, nodeSamples, othersMed);
 						if (nodeMed !== null) return nodeMed - othersMed;
 					}
 				}
@@ -681,7 +702,7 @@ export function buildSpeedModel(
 		const samples = [...(nodeMap.get(node) ?? []), ...lower];
 		if (samples.length < MIN_KIND_SAMPLES) return null;
 		const othersMed = othersBaseline(kk, node, othersOk, okMed);
-		const nodeMed = median(samples);
+		const nodeMed = thinMedian(node, samples, okMed);
 		if (nodeMed === null || othersMed === null) return null;
 		const [repo, job] = kk.split('\u0000');
 		return {

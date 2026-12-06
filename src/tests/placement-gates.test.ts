@@ -235,8 +235,9 @@ test('a slow node that is ALSO full refuses on capacity, not on the spill wait',
 
 const KIND_REPO = 'WolffM/hadoku-dataplatform';
 
-/** History where claw-1 runs `e2e` at ~3x the others (a timeout and a long
- * failure) and `lint` at par; claw-2/claw-4 are the baseline. The REAL model:
+/** History where claw-1 runs `e2e` at 2.4x or more the others (a timeout
+ * and a long failure: two lower bounds, read as the smaller, see
+ * `thinMedian`) and `lint` at par; claw-2/claw-4 are the baseline. The REAL model:
  * the thresholds under test are placement's, over the model's own reading. */
 function kindHistory(startedAt: string): JobRecord[] {
 	let id = 1;
@@ -289,9 +290,9 @@ test('#8: a normal-tier node holds the ONE kind it runs slowly, for as long as i
 	assert.equal(p.node, undefined);
 	assert.match(
 		p.passed[0].reason,
-		/slow kind: holding for a faster node \(queued 30s < 2760s; e2e runs 2\.84x here \(\+2760s, 2 run\(s\), 2 unfinished\)\)/
+		/slow kind: holding for a faster node \(queued 30s < 2100s; e2e runs 2\.40x here \(\+2100s, 2 run\(s\), 2 unfinished\)\)/
 	);
-	assert.equal(p.passed[0].holdSec, 2760);
+	assert.equal(p.passed[0].holdSec, 2100);
 });
 
 test('#8: the same node takes the kinds it runs at par, and the slow kind once it has waited', () => {
@@ -346,7 +347,7 @@ test('#8: slowReposOn names the repo with its slow kind, and nothing for a node 
 	const model = kindModel();
 	assert.deepEqual(
 		[...slowReposOn(model, 'claw-1')],
-		[[KIND_REPO, 'slow kind: e2e runs 2.84x here (+2760s, 2 run(s), 2 unfinished)']]
+		[[KIND_REPO, 'slow kind: e2e runs 2.40x here (+2100s, 2 run(s), 2 unfinished)']]
 	);
 	assert.equal(slowReposOn(model, 'claw-2').size, 0);
 	assert.equal(slowReposOn(undefined, 'claw-1').size, 0);

@@ -701,7 +701,9 @@ test('#8: a timeout and a long failure count as lower bounds — the worst node 
 	const k = model.kindSlowness?.('claw-1', E2E_REPO, 'e2e');
 	assert.ok(k, 'two lower bounds clear MIN_KIND_SAMPLES');
 	assert.equal(k.lowerBounds, 2);
-	assert.equal(k.ratio, (3600 + 4920) / 2 / 1500);
+	// Two lower bounds and one typical run (1500 s, claw-1 has no tier): the
+	// middle is the smaller bound, still a lower bound.
+	assert.equal(k.ratio, 3600 / 1500);
 	// The tier never sees them: a failure is not a speed sample there.
 	assert.equal(model.describe('claw-1').kinds, 0);
 });
@@ -714,6 +716,27 @@ test('#8: a failure SHORTER than the others-median says nothing about speed', ()
 	];
 	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
 	assert.equal(model.kindSlowness?.('claw-1', E2E_REPO, 'e2e'), null);
+});
+
+test('#8: two runs must agree — one outlier of two does not make a kind slow', () => {
+	// claw-6 on 2026-12-06: hadoku-jobplatform update ran there in 17 s and
+	// 398 s against 21-42 s elsewhere, and their mean read 7.4x.
+	const repo = 'WolffM/hadoku-jobplatform';
+	const records = [
+		...kindSamples(repo, 'update', 'claw-2', 25),
+		...kindSamples(repo, 'update', 'claw-4', 25),
+		...[17, 398].map((runSec) => rec({ repo, name: 'update', runner: 'claw-6', runSec })),
+	];
+	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
+	// The middle of 17, 25 (the others' median, claw-6 has no tier) and 398.
+	assert.equal(model.kindSlowness?.('claw-6', repo, 'update')?.ratio, 1);
+
+	// A third run that agrees with the slow one: the middle of three, as before.
+	const three = buildSpeedModel(
+		[...records, rec({ repo, name: 'update', runner: 'claw-6', runSec: 400 })],
+		{ nowMs: NOW, nodes: FLEET_NODES }
+	);
+	assert.equal(three.kindSlowness?.('claw-6', repo, 'update')?.ratio, 398 / 25);
 });
 
 test('#8: kindSlowness is null below MIN_KIND_SAMPLES, below MIN_SAMPLES of others, and under TRIVIAL_SEC', () => {
