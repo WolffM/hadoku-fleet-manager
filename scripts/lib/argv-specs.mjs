@@ -196,6 +196,8 @@ export const ARGV_SPECS = {
 			'                                format THAT disk, under the drain/idle hold',
 			'  --wipe-signature              also destroy an existing partition table/filesystem',
 			'  --fs <ext4|xfs>               default ext4',
+			'  --purpose <garage|ci-home>    garage (default): a storage-pool data disk;',
+			"                                ci-home: the node's CI user's home moves onto it",
 			'  --json                        one document',
 			'',
 			'Without --confirm only the read-only probe runs on a node. --confirm needs',
@@ -204,7 +206,7 @@ export const ARGV_SPECS = {
 			'serial and every refusal before its first write (lib/storage-format.mjs).',
 		].join('\n'),
 		booleans: ['--json', '--confirm', '--wipe-signature'],
-		valued: ['--machine', '--disk', '--fs'],
+		valued: ['--machine', '--disk', '--fs', '--purpose'],
 		positionals: false,
 	},
 

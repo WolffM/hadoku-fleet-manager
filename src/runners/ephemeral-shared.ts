@@ -281,15 +281,27 @@ const JIT_PROBE_PARENT_DIR = JIT_PROBE_DIR.slice(0, JIT_PROBE_DIR.lastIndexOf('/
  * reserve that is not digits: the plain free figure, as before. An empty `df`
  * still prints an empty line, which `parseSpaceProbe` reads as unreadable.
  *
- * `rootZoneDir` is a parameter only so a test can run it against a temp dir.
+ * A CI home on its own disk (`fleet storage-format --purpose ci-home`) is a
+ * bind mount the node's fstab names. When fstab names the CI user's home and
+ * nothing is mounted there (the disk failed to appear at boot: `nofail`), the
+ * line reads `unmounted <home>`, which `parseSpaceProbe` reads as unreadable
+ * and admission refuses. Without it the `df` fallbacks would read the root
+ * disk's free space under the empty mount point and admit. The home is
+ * `$HOME` when `cd ~` fails: the empty mount point is mode 0000, and an empty
+ * `h` would match no fstab line and admit just the same.
+ *
+ * `rootZoneDir` and `fstab` are parameters only so a test can run it against
+ * a temp dir.
  */
-export function spaceProbeCmd(rootZoneDir: string): string {
+export function spaceProbeCmd(rootZoneDir: string, fstab = '/etc/fstab'): string {
 	const reserve = `${rootZoneDir}/${ROOT_ZONE_RESERVE_FILE}`;
 	return (
 		"df -Pm /tmp | awk 'NR==2{print $4, $2}'; " +
 		`w=$( (df -Pm ${JIT_PROBE_DIR} 2>/dev/null || df -Pm ${JIT_PROBE_PARENT_DIR} 2>/dev/null || df -Pm ~) | awk 'NR==2{print $6, $4}'); ` +
 		`r=$(cat ${reserve} 2>/dev/null); rf=$(df -Pm ${rootZoneDir} 2>/dev/null | awk 'NR==2{print $6}'); ` +
-		`echo "$w" | awk -v r="$r" -v rf="$rf" '{ f = $2; if (rf != "" && rf == $1 && r ~ /^[0-9]+$/) f = f - r; if (f < 0) f = 0; print f }'`
+		`h=$(cd ~ 2>/dev/null && pwd -P || echo "$HOME"); ` +
+		`if awk -v h="$h" '$1 !~ /^#/ && $2 == h { f = 1 } END { exit !f }' ${fstab} 2>/dev/null && ! mountpoint -q "$h"; then echo "unmounted $h"; ` +
+		`else echo "$w" | awk -v r="$r" -v rf="$rf" '{ f = $2; if (rf != "" && rf == $1 && r ~ /^[0-9]+$/) f = f - r; if (f < 0) f = 0; print f }'; fi`
 	);
 }
 export const SPACE_PROBE_DF_CMD = spaceProbeCmd(ROOT_ZONE_DIR);

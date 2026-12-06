@@ -1,6 +1,17 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+	chmodSync,
+	existsSync,
+	linkSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,6 +24,7 @@ import {
 	DISK_QUALIFY_TESTS,
 	REFUSED_EXIT,
 	convergeNode,
+	PURPOSES,
 	formatScript,
 	judgeDisk,
 	mountPointFor,
@@ -560,5 +572,290 @@ esac
 			() => formatScript({ serial: 'WD-1', device: '/dev/sdb; reboot' }),
 			/unsafe device/
 		);
+	});
+});
+
+describe("ci-home: the CI user's home moves onto the disk (claw-8, 2026-12-04)", () => {
+	const SERIAL = 'SERIAL-claw-9-sdb';
+	const qualified = ledger('claw-9', [SERIAL]);
+	const sdb = disk(C9, 'sdb');
+
+	it('is one of the purposes, and needs CI to run as a user of its own', () => {
+		assert.deepEqual(PURPOSES, ['garage', 'ci-home']);
+		const j = judgeDisk({
+			node: 'claw-9',
+			inventory: C9,
+			disk: sdb,
+			ledger: qualified,
+			purpose: 'ci-home',
+		});
+		assert.equal(j.verdict, 'refused');
+		assert.deepEqual(j.reasons, [
+			"CI does not run as a user of its own on claw-9: its home is the admin's",
+		]);
+	});
+	it('would format, saying it will move the home, with no garage directory in the script', () => {
+		const j = judgeDisk({
+			node: 'claw-9',
+			inventory: C9,
+			disk: sdb,
+			ledger: qualified,
+			purpose: 'ci-home',
+			ciUser: 'hadoku-ci',
+			ciHome: '/home/hadoku-ci',
+		});
+		assert.equal(j.verdict, 'would-format');
+		assert.deepEqual(j.reasons, [
+			"will MOVE /home/hadoku-ci onto it (hadoku-ci's session stopped for the copy)",
+		]);
+		assert.match(j.script, /^CIHOME='\/home\/hadoku-ci'$/m);
+		assert.doesNotMatch(j.script, /useradd|\/garage"/);
+		assert.equal(execFileSync('sh', ['-n', '-c', j.script]).length, 0);
+	});
+	it('is converged only when the disk is mounted at its fleet path AND at the home', () => {
+		const at = (mountpoints) => {
+			const d = { ...sdb, mounted: true, mountpoints };
+			return judgeDisk({
+				node: 'claw-9',
+				inventory: { ...C9, disks: [d] },
+				disk: d,
+				ledger: qualified,
+				purpose: 'ci-home',
+				ciUser: 'hadoku-ci',
+				ciHome: '/home/hadoku-ci',
+			}).verdict;
+		};
+		assert.equal(at([mountPointFor(SERIAL), '/home/hadoku-ci']), 'converged');
+		// A move that stopped after the format: mounted, not bound. Not done.
+		assert.equal(at([mountPointFor(SERIAL)]), 'refused');
+	});
+	it('refuses an unsafe user or home outright', () => {
+		const base = { serial: 'WD-1', device: '/dev/sdb', purpose: 'ci-home' };
+		assert.throws(
+			() => formatScript({ ...base, ciUser: 'x; reboot', ciHome: '/home/x' }),
+			/unsafe CI user/
+		);
+		assert.throws(
+			() => formatScript({ ...base, ciUser: 'ci', ciHome: "/home/x'y" }),
+			/unsafe CI home/
+		);
+	});
+
+	// The script itself, run by sh against a scratch tree. Only what needs root
+	// or a block device is a stub (they log their argv): the copy, the compare,
+	// the swap and the undo are the real rsync, install, cp, mv and rm.
+	const dirs = [];
+	after(() =>
+		dirs.forEach((d) => {
+			spawnSync('chmod', ['-R', 'u+rwx', d]);
+			rmSync(d, { recursive: true, force: true });
+		})
+	);
+	const me = userInfo();
+	const LOG = (name, body = '') => `#!/bin/sh\necho "${name} $*" >> "$STUB/log"\n${body}\n`;
+	const stubs = {
+		lsblk: `#!/bin/sh
+echo "lsblk $*" >> "$STUB/log"
+dev=""; for a in "$@"; do case $a in /dev/*) dev=\${a#/dev/} ;; esac; done
+case "$*" in
+  "-dnpo NAME") echo /dev/sda; echo /dev/sdb ;;
+  "-dno SERIAL /dev/sda") echo ROOT-1 ;;
+  "-dno SERIAL /dev/sdb") echo WD-ABC123 ;;
+  "-dno TYPE "*) echo disk ;;
+  "-nro MOUNTPOINT "*) echo "" ;;
+  "-nro NAME "*) echo "$dev" ;;
+  "-nrpo NAME,TYPE "*) echo "/dev/$dev disk"; [ -e "$STUB/parted" ] && echo "/dev/\${dev}1 part"; true ;;
+  "-bdno SIZE "*) echo "\${STUB_SIZE:-250000000000}" ;;
+esac
+`,
+		wipefs: LOG('wipefs'),
+		sfdisk: LOG('sfdisk', 'cat > /dev/null; touch "$STUB/parted"'),
+		udevadm: LOG('udevadm'),
+		'mkfs.ext4': LOG('mkfs.ext4'),
+		blkid: LOG('blkid', 'echo 1111-uuid'),
+		findmnt: LOG(
+			'findmnt',
+			'case "$*" in "-no TARGET -T "*) echo "${STUB_HOME_ON:-/}" ;; *) echo 1111-uuid ;; esac'
+		),
+		chattr: LOG('chattr'),
+		systemctl: LOG('systemctl'),
+		mount: LOG('mount', '[ "$1" = "${STUB_FAIL_MOUNT:-}" ] && exit 32; true'),
+		getent: LOG(
+			'getent',
+			'[ "$2" = "$STUB_CIU" ] && { echo "$STUB_CIU:x:1001:1001::$STUB_GETENT_HOME:/bin/sh"; exit 0; }; exit 2'
+		),
+		pgrep: LOG(
+			'pgrep',
+			'case "$*" in *Runner.Worker*) [ -n "${STUB_JOB:-}" ] && exit 0 ;; esac; exit 1'
+		),
+		pkill: LOG('pkill', 'exit 1'),
+	};
+	const WRITES = /^(wipefs -a|sfdisk|mkfs|chattr|mount|systemctl|pkill)/m;
+
+	function run(env = {}, { oldExists = false, failBind = false, fstabNamesHome = false } = {}) {
+		const stub = mkdtempSync(join(tmpdir(), 'storage-format-ci-'));
+		dirs.push(stub);
+		mkdirSync(join(stub, 'bin'));
+		mkdirSync(join(stub, 'sys', 'sdb', 'holders'), { recursive: true });
+		mkdirSync(join(stub, 'storage'));
+		mkdirSync(join(stub, 'systemd'));
+		for (const [n, body] of Object.entries(stubs)) {
+			writeFileSync(join(stub, 'bin', n), body);
+			chmodSync(join(stub, 'bin', n), 0o755);
+		}
+		const home = join(stub, 'home', 'ci');
+		mkdirSync(join(home, '.hadoku', 'jit', 'payload', 'bin'), { recursive: true });
+		mkdirSync(join(home, '.hadoku', 'warm'), { recursive: true });
+		const bin = join(home, '.hadoku', 'jit', 'payload', 'bin', 'Runner.Listener');
+		writeFileSync(bin, 'the runner payload');
+		linkSync(bin, join(home, '.hadoku', 'warm', 'Runner.Listener'));
+		writeFileSync(join(home, '.cache-file'), 'x'.repeat(4096));
+		symlinkSync('.hadoku/jit', join(home, 'jit-link'));
+		if (oldExists) mkdirSync(`${home}.fleet-moved`);
+		writeFileSync(join(stub, 'fstab'), fstabNamesHome ? `/elsewhere ${home} none bind 0 0\n` : '');
+		writeFileSync(join(stub, 'log'), '');
+		const mnt = join(stub, 'storage', 'WD-ABC123');
+		const script = formatScript({
+			serial: 'WD-ABC123',
+			device: '/dev/sdb',
+			purpose: 'ci-home',
+			ciUser: me.username,
+			ciHome: home,
+		})
+			.replace("FSTAB='/etc/fstab'", `FSTAB='${join(stub, 'fstab')}'`)
+			.replace("SYSBLOCK='/sys/block'", `SYSBLOCK='${join(stub, 'sys')}'`)
+			.replace("MNT='/srv/storage/WD-ABC123'", `MNT='${mnt}'`)
+			.replace("install -d -m 0755 '/srv/storage'", `install -d -m 0755 '${join(stub, 'storage')}'`)
+			.replace("DROPIN_DIR='/etc/systemd/system'", `DROPIN_DIR='${join(stub, 'systemd')}'`);
+		assert.doesNotMatch(
+			script,
+			/\/srv\/storage|\/etc\//,
+			'every real path is pointed at the scratch tree'
+		);
+		const r = spawnSync('sh', ['-c', script], {
+			encoding: 'utf8',
+			env: {
+				PATH: `${join(stub, 'bin')}:/usr/bin:/bin`,
+				STUB: stub,
+				STUB_CIU: me.username,
+				STUB_GETENT_HOME: home,
+				...(failBind ? { STUB_FAIL_MOUNT: home } : {}),
+				...env,
+			},
+		});
+		return {
+			...r,
+			home,
+			mnt,
+			stub,
+			log: readFileSync(join(stub, 'log'), 'utf8'),
+			fstab: readFileSync(join(stub, 'fstab'), 'utf8'),
+			dropin: join(stub, 'systemd', 'user@1001.service.d', 'fleet-ci-home.conf'),
+		};
+	}
+	const sameInode = (a, b) => statSync(a).ino === statSync(b).ino;
+
+	it('moves the home: hardlinks kept, the original removed, fstab binds it, the manager waits for it', () => {
+		const r = run();
+		assert.equal(r.status, 0, r.stderr);
+		const NEW = join(r.mnt, 'home');
+		assert.equal(
+			readFileSync(join(NEW, '.hadoku', 'jit', 'payload', 'bin', 'Runner.Listener'), 'utf8'),
+			'the runner payload'
+		);
+		assert.ok(
+			sameInode(
+				join(NEW, '.hadoku', 'jit', 'payload', 'bin', 'Runner.Listener'),
+				join(NEW, '.hadoku', 'warm', 'Runner.Listener')
+			),
+			'the warm listener is still a hardlink of the payload on the new disk'
+		);
+		assert.equal(
+			readFileSync(join(NEW, 'jit-link', 'payload', 'bin', 'Runner.Listener'), 'utf8'),
+			'the runner payload'
+		);
+		assert.ok(!existsSync(`${r.home}.fleet-moved`), 'the original is removed once bound');
+		assert.ok(existsSync(r.home), 'the mount point stays');
+		assert.match(
+			r.fstab,
+			new RegExp(
+				`^${NEW} ${r.home} none bind,nofail,x-systemd.requires-mounts-for=${r.mnt} 0 0$`,
+				'm'
+			)
+		);
+		assert.equal(readFileSync(r.dropin, 'utf8'), `[Unit]\nRequiresMountsFor=${r.home}\n`);
+		const order = r.log
+			.split('\n')
+			.filter((l) => /^(systemctl (stop|start)|mount |chattr \+i .*ci$)/.test(l));
+		assert.deepEqual(order, [
+			'mount ' + r.mnt,
+			'systemctl stop user@1001.service',
+			`chattr +i ${r.home}`,
+			`mount ${r.home}`,
+			'systemctl start user@1001.service',
+		]);
+		assert.match(r.stdout, new RegExp(`^CI-HOME ${me.username} ${r.home} on ${NEW}$`, 'm'));
+	});
+
+	it('a bind that fails puts the home, fstab and the drop-in back, and starts the session again', () => {
+		const r = run({}, { failBind: true });
+		assert.notEqual(r.status, 0);
+		assert.notEqual(r.status, REFUSED_EXIT);
+		assert.match(r.stderr, /UNDONE: .* is back on \//);
+		const H = join(r.home, '.hadoku');
+		assert.equal(
+			readFileSync(join(H, 'jit', 'payload', 'bin', 'Runner.Listener'), 'utf8'),
+			'the runner payload'
+		);
+		assert.ok(
+			sameInode(
+				join(H, 'jit', 'payload', 'bin', 'Runner.Listener'),
+				join(H, 'warm', 'Runner.Listener')
+			)
+		);
+		assert.ok(!existsSync(`${r.home}.fleet-moved`));
+		assert.doesNotMatch(r.fstab, / none bind,/, 'the bind line is gone');
+		assert.match(
+			r.fstab,
+			/^UUID=1111-uuid /m,
+			"the disk's own line stays: the disk is formatted and mounted"
+		);
+		assert.ok(!existsSync(r.dropin));
+		assert.match(r.log, /^systemctl start user@1001\.service$/m);
+	});
+
+	const refusals = [
+		[
+			'the home is not the one planned',
+			{ STUB_GETENT_HOME: '/home/someone-else' },
+			/not the planned/,
+		],
+		[
+			'the home is already on its own mount',
+			{ STUB_HOME_ON: '/data' },
+			/is not on \/ \(it is on \/data\)/,
+		],
+		['a CI job is running', { STUB_JOB: '1' }, /a CI job is running/],
+		['the home does not fit with a quarter spare', { STUB_SIZE: '4096' }, /too much for/],
+	];
+	for (const [what, env, re] of refusals) {
+		it(`refuses, having written nothing, when ${what}`, () => {
+			const r = run(env);
+			assert.equal(r.status, REFUSED_EXIT, r.stderr);
+			assert.match(r.stderr, re);
+			assert.doesNotMatch(r.log, WRITES);
+			assert.equal(r.fstab, '');
+			assert.ok(!existsSync(r.mnt));
+		});
+	}
+	it('refuses when fstab already names the home, or a previous move left the original aside', () => {
+		const named = run({}, { fstabNamesHome: true });
+		assert.equal(named.status, REFUSED_EXIT, named.stderr);
+		assert.match(named.stderr, /already names/);
+		assert.doesNotMatch(named.log, WRITES);
+		const left = run({}, { oldExists: true });
+		assert.equal(left.status, REFUSED_EXIT, left.stderr);
+		assert.match(left.stderr, /a previous move did not finish/);
+		assert.doesNotMatch(left.log, WRITES);
 	});
 });

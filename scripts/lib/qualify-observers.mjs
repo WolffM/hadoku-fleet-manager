@@ -267,6 +267,8 @@ export const NOT_RUN = Object.freeze({
 		"the refresh's drain wait; asks the runner-install rule (lib/runner-install.sh) per worker, so the decoy in a temp dir is by that rule no runner and would read as blind. Its script is held against fake JIT slots in drain-progress.test.mjs",
 	'scripts/runner-identity-probe.sh':
 		'lists each worker beside its runner directory, as ci, for the advisory orphan look; no busy or admission decision reads it',
+	'scripts/lib/storage-format.mjs':
+		"the ci-home move's refusal, inside a script that formats a disk and moves a home, so it cannot be run to read; it runs as root and asks pgrep -u for the CI user's own workers, which root always sees",
 });
 
 const DELIM = 'Q5_OBSERVER_SCRIPT_END';
