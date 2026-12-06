@@ -136,7 +136,20 @@ test('#67: a node that can admit NO job says so, rather than naming a free slot'
 // the flat half: the SAME conf with memory that does not move still refuses at
 // MAX_WAIT_S, fast, as placement.
 
-const HOKON_12 = { MAX_CONCURRENT: 4, MIN_FREE_MB: 8192, MAX_WAIT_S: 2, MAX_HOLD_S: 6 };
+// MEM_SWING_MB is 512 here, not the production 1024. The ramp's two samples
+// can be as little as 1.5s apart, and `el / 300` is whole steps, so they can
+// differ by 4 steps (880MB) as well as 5 (1,100MB). 1024 sat between the two:
+// a hook whose PID-seeded first sleep was ~1.5s and whose whole-second
+// $SECONDS rolled to MAX_WAIT_S inside it read a moving ramp as flat and
+// refused as placement in 1.5s (ppe 92f2efb, claw-8, 2026-12-06). 512 clears
+// every pair of samples on the ramp; the flat A/B half still reads 0.
+const HOKON_12 = {
+	MAX_CONCURRENT: 4,
+	MIN_FREE_MB: 8192,
+	MAX_WAIT_S: 2,
+	MAX_HOLD_S: 6,
+	MEM_SWING_MB: 512,
+};
 
 test('#12: memory MOVING with free slots holds past MAX_WAIT_S and admits once it settles', () => {
 	// The hook's sleep is seeded by its PID, so every pass sleeps the same
@@ -147,7 +160,7 @@ test('#12: memory MOVING with free slots holds past MAX_WAIT_S and admits once i
 	// rather than the default ~3.2s: at load 90 the hook's first sample landed
 	// after the default ramp had gone flat, so it read no swing and refused.
 	// At 220MB per 0.3s, any two samples the hook takes 1.5s apart before ~7.3s
-	// differ by 1,100MB, over MEM_SWING_MB.
+	// differ by 880-1,100MB, over HOKON_12's MEM_SWING_MB (see there).
 	const r = run({
 		conf: { ...HOKON_12, MAX_HOLD_S: 20 },
 		others: 0,
