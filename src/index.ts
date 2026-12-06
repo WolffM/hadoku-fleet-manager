@@ -31,7 +31,6 @@ import {
 } from './provisioning-converge.js';
 import { startCapacitySampling, __stopCapacitySamplingForTesting } from './capacity-sample.js';
 import { startPerfSampling, __stopPerfSamplingForTesting } from './perf-sample.js';
-import { startScheduleShadow, __stopScheduleShadowForTesting } from './schedule-shadow.js';
 import { startPerfActive, __stopPerfActiveForTesting } from './perf-active.js';
 // runner-health (observation) calls the backstop decision and the hosted
 // fallback (both ci-scheduling) through a port it does not own the import
@@ -260,9 +259,6 @@ export function createFleetManager(host: FleetHost): FleetManager {
 			// ppe promotion's one timer: wakes a repo's promoter once its ppe has
 			// gone quiet inside the 30-minute window, which no GitHub event signals.
 			startPpeSweep();
-			// Step 7's shadow clock: what fleet-manager would fire from profiles.json,
-			// matched against cron-worker's real dispatches. Fires nothing.
-			startScheduleShadow();
 		},
 		async stop(boundMs = STOP_DRAIN_MS) {
 			const r = await stopLoops(boundMs);
@@ -340,7 +336,6 @@ export function __resetFleetManagerForTesting(): void {
 	__stopHostPressureForTesting();
 	__stopCapacitySamplingForTesting();
 	__stopPerfSamplingForTesting();
-	__stopScheduleShadowForTesting();
 	__stopPerfActiveForTesting();
 	__stopPpeSweepForTesting();
 	__resetLoopLifecycleForTesting();

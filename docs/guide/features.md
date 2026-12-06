@@ -324,31 +324,6 @@ waits for `fleet drain --status` to say the node is actually drained before
 the operator starts anything that assumes it is empty. The backstop is never
 a candidate for hosting another app's service.
 
-## The scheduled jobs' clock, in shadow
-
-**What it does.** The estate's scheduled jobs (33 profiles, 96 jobs) are
-fired today by the site's cron-worker and run through mgmt-api. That clock is moving
-into fleet-manager, so that a job is placed by the same rail as CI, on a node that has
-earned the label its resources need. The first slice only watches. Every
-minute it works out which profiles should have fired, in each profile's own
-time zone, and checks each fire against the dispatches mgmt-api really
-started. A fire is `dispatched` (with how late its first job started),
-`overlap` (the previous run was still going, which cron-worker skips on
-purpose) or `missed`. A first job that started with no fire near it is
-`unpredicted`, usually a run started by hand.
-
-**Where to look.** One JSON line per verdict in
-`<state dir>/schedule-shadow/<day>.jsonl`, and the `fleet:schedule-shadow`
-row in the job registry. Missed and unpredicted fires are logged at info
-level. Nothing alerts yet: the clock has to agree with cron-worker for a
-while before it is trusted to fire anything.
-
-**What it does not do.** It fires nothing and changes nothing; cron-worker
-is still the clock. A profile run on a trigger rather than a schedule
-(`memtriage`, on memory pressure) has no fires to predict and is listed as
-unclocked. A restart forgets what it had seen, so it judges only fires after
-it started.
-
 ## Hosting a tenant service
 
 **What it does.** Lends a node's spare memory and CPU to another repo's own
