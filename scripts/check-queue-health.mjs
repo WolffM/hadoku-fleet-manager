@@ -73,7 +73,6 @@ import {
 	isSaturated,
 	visibleRunningJobs,
 	wedgedClaws,
-	isRateLimitFailure,
 	queuedSinceOf,
 	groupHeldJobs,
 	FAIL_SECONDS,
@@ -88,6 +87,7 @@ import { createEmitter } from './lib/emit.mjs';
 import { readRunsOnce, readUnfilteredOnce } from './lib/queue-run-reads.mjs';
 import { describeUnplaceable, markUnplaceable } from './lib/queue-unplaceable.mjs';
 import { markAdmissionFull } from './lib/queue-admission-full.mjs';
+import { isRateLimitFailure } from './lib/gh-reserve.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
 // One stdout discipline, shared — see lib/emit.mjs. `emit` is the ONLY write

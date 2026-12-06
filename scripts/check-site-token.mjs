@@ -17,6 +17,16 @@
  * Detection only: it never deletes a secret. A repo it could not read is a
  * finding, and scanning zero repos is a failure, not a clean report.
  *
+ * A SPENT BUDGET IS ONE FACT, NOT 119 (fleet-manager#219). On 2026-12-06 the
+ * user's GitHub pool ran out at 13:05Z mid-scan, and every later repo's
+ * secrets list failed twice into the same wall: 118 `unreadable` findings,
+ * read downstream as 118 repos holding the PAT. So the scan first keeps the
+ * reserve every bulk gate keeps (`gh-reserve.mjs`), and refuses to start
+ * under it; and once a read confirms the primary limit, the rest are not
+ * attempted. Each repo it could not read is still a finding (an older
+ * consumer must still fail closed), and `unread` says how many, and why, so
+ * a consumer can tell "could not look" from a holder.
+ *
  *   fleet check-site-token [--json]
  */
 import { execFileSync } from 'node:child_process';
@@ -24,6 +34,7 @@ import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import { createEmitter } from './lib/emit.mjs';
 import { tryShipped, UnreadableRepo } from './lib/fleet-source.mjs';
+import { checkGhReserve, isRateLimitFailure } from './lib/gh-reserve.mjs';
 import { fleetOwner } from '../dist/lib/fleet-config.js';
 import { manifest } from '../dist/lib/fleet-paths.js';
 import {
@@ -55,8 +66,16 @@ function reason(err) {
 	return stderr || (err instanceof Error ? err.message : String(err));
 }
 
-/** true/false, or a string saying why the list could not be read (one retry). */
+/** The primary rate limit's reason, once a read has confirmed it this run. */
+let budgetSpent = null;
+
+/**
+ * true/false, or a string saying why the list could not be read (one retry;
+ * none, and no further reads at all, once the primary budget is spent).
+ */
 function holdsSecret(repo) {
+	if (budgetSpent)
+		return `not attempted: GitHub's primary rate limit was already spent (${budgetSpent})`;
 	let last = '';
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
@@ -70,6 +89,10 @@ function holdsSecret(repo) {
 			return names.split('\n').includes(SITE_TOKEN);
 		} catch (err) {
 			last = reason(err);
+			if (isRateLimitFailure(last)) {
+				budgetSpent = last;
+				break;
+			}
 		}
 	}
 	return last;
@@ -108,6 +131,20 @@ function shipped(repo) {
 }
 
 function main() {
+	// Before spending: under the reserve this is "could not look", said once.
+	const reserve = checkGhReserve('check-site-token');
+	if (!reserve.ok) {
+		if (JSON_OUT)
+			emitter.emit({
+				error: reserve.reason,
+				notRun: true,
+				examined: { repos: 0, checkouts: 0 },
+				findings: [],
+			});
+		else console.error(reserve.reason);
+		process.exit(1);
+	}
+
 	let repos;
 	try {
 		repos = JSON.parse(
@@ -169,14 +206,24 @@ function main() {
 	}
 
 	const holderList = [...allowed].map(([repo, why]) => ({ repo, why }));
+	// What it could not look at, apart from what it found: the repos, and the
+	// spent budget when that was why.
+	const unreadRepos = new Set(findings.filter((f) => f.kind === 'unreadable').map((f) => f.repo));
+	const unread = { repos: unreadRepos.size, budgetSpent };
 	if (JSON_OUT) {
-		emitter.emit({ examined, holders: holderList, findings });
+		emitter.emit({ examined, holders: holderList, findings, unread });
 	} else {
 		log(
 			`Examined ${examined.repos} repo(s) on GitHub and ${examined.checkouts} default branch(es).\n`
 		);
 		for (const f of findings)
 			log(`  ${f.kind.toUpperCase().padEnd(10)} ${f.repo}\n    ${f.detail}`);
+		if (unread.repos)
+			log(
+				`Could not look at ${unread.repos} of ${examined.repos} repo(s)` +
+					(budgetSpent ? `: GitHub's primary rate limit was spent (${budgetSpent})` : '') +
+					'. Not a holder; not a pass.'
+			);
 		if (!findings.length)
 			log(`Only ${holderList.map((h) => h.repo).join(' and ')} hold ${SITE_TOKEN}.`);
 	}

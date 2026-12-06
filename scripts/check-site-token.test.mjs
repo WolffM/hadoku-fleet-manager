@@ -9,7 +9,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 
@@ -23,6 +23,11 @@ const NO_GIT_ENV = Object.fromEntries(
 /** `repo list` from `repos`; the secrets listing from `secrets` (repo -> names). */
 const GH_SHIM = `const fx = JSON.parse(require('fs').readFileSync(process.env.GH_FIXTURE, 'utf8'));
 const argv = process.argv.slice(2).join(' ');
+if (fx.callLog) require('fs').appendFileSync(fx.callLog, argv + '\\n');
+if (argv.startsWith('api rate_limit') && fx.remaining !== undefined) {
+	process.stdout.write(fx.remaining + ' 1796590000\\n');
+	process.exit(0);
+}
 if (argv.startsWith('repo list')) {
 	const listing = JSON.stringify(
 		fx.repos.map((nameWithOwner) => ({
@@ -35,6 +40,10 @@ if (argv.startsWith('repo list')) {
 	process.exit(0);
 }
 const m = argv.match(new RegExp('repos/([^ ]+)/actions/secrets'));
+if (m && (fx.rateLimited ?? []).includes(m[1])) {
+	process.stderr.write('gh: API rate limit exceeded for user ID 1. (HTTP 403)\\n');
+	process.exit(1);
+}
 if (m) {
 	process.stdout.write((fx.secrets[m[1]] ?? []).join('\\n') + '\\n');
 	process.exit(0);
@@ -47,7 +56,7 @@ const USES_TOKEN =
 	'jobs:\n  bump:\n    runs-on: x\n    steps:\n      - run: echo ${{ secrets.HADOKU_SITE_TOKEN }}\n';
 const CLEAN = 'jobs:\n  check:\n    runs-on: x\n';
 
-function fleet({ repos, secrets = {}, forks = [], remotes: files = {} }) {
+function fleet({ repos, secrets = {}, forks = [], remotes: files = {}, ...gh }) {
 	const remotes = fixtureRemotes('site-token-');
 	const { root } = remotes;
 	for (const [repo, f] of Object.entries(files)) remotes.push(repo, f);
@@ -59,7 +68,9 @@ function fleet({ repos, secrets = {}, forks = [], remotes: files = {} }) {
 		join(manifests, 'repo-policy-manifest.json'),
 		JSON.stringify({ siteTokenHolders: {} })
 	);
-	writeFileSync(join(root, 'gh.json'), JSON.stringify({ repos, secrets, forks }));
+	const callLog = join(root, 'gh-calls.log');
+	writeFileSync(callLog, '');
+	writeFileSync(join(root, 'gh.json'), JSON.stringify({ repos, secrets, forks, callLog, ...gh }));
 	// A .cjs beside a bash wrapper: an extensionless node script would load as ESM
 	// under any ancestor package.json with "type": "module".
 	writeFileSync(join(bin, 'gh.cjs'), GH_SHIM);
@@ -73,7 +84,8 @@ function fleet({ repos, secrets = {}, forks = [], remotes: files = {} }) {
 		REPOS_DIR: reposDir,
 		FLEET_MANIFEST_DIR: manifests,
 	};
-	return { remotes, reposDir, env, cleanup: remotes.cleanup };
+	const calls = () => readFileSync(callLog, 'utf8').split('\n').filter(Boolean);
+	return { remotes, reposDir, env, calls, cleanup: remotes.cleanup };
 }
 
 function run(env) {
@@ -222,6 +234,61 @@ test('a FORK gets the secrets check but its tree is not mirrored', () => {
 			JSON.stringify(r.out.findings)
 		);
 		assert.ok(!r.out.findings.some((f) => f.kind === 'unreadable'), JSON.stringify(r.out.findings));
+	} finally {
+		fx.cleanup();
+	}
+});
+
+// fleet-manager#219: 2026-12-06 13:05Z, the pool ran out mid-scan and 118
+// rate-limited reads were reported as repos holding the PAT.
+test('under the GitHub reserve the scan does not start, and says it could not look', () => {
+	const fx = fleet({ repos: [HUB, 'WolffM/child'], remaining: 213 });
+	try {
+		const r = run(fx.env);
+		assert.equal(r.status, 1);
+		assert.equal(r.out.notRun, true);
+		assert.match(r.out.error, /NOT RUN: 213 GitHub calls left .*could not look/);
+		assert.deepEqual(r.out.findings, []);
+		assert.deepEqual(
+			fx.calls().filter((c) => !c.startsWith('api rate_limit')),
+			[],
+			'nothing spent'
+		);
+	} finally {
+		fx.cleanup();
+	}
+});
+
+test('once a read confirms the primary rate limit, no further repo is read; each is still unread', () => {
+	const repos = [HUB, 'WolffM/a', 'WolffM/b', 'WolffM/c'];
+	const fx = fleet({
+		repos,
+		remaining: 4000,
+		rateLimited: ['WolffM/a', 'WolffM/b', 'WolffM/c'],
+		remotes: Object.fromEntries(repos.map((r) => [r, { '.github/workflows/ci.yml': CLEAN }])),
+	});
+	try {
+		const r = run(fx.env);
+		assert.equal(r.status, 1, 'still fails closed');
+		const secretsCalls = fx.calls().filter((c) => c.includes('/actions/secrets'));
+		// Sorted, a is read first: one attempt, no retry, and nothing after it.
+		assert.deepEqual(secretsCalls, [
+			'api --paginate repos/WolffM/a/actions/secrets --jq .secrets[].name',
+		]);
+		assert.deepEqual(
+			r.out.findings.map((f) => [f.repo, f.kind]),
+			[
+				['WolffM/a', 'unreadable'],
+				['WolffM/b', 'unreadable'],
+				['WolffM/c', 'unreadable'],
+			]
+		);
+		assert.match(
+			r.out.findings[2].detail,
+			/not attempted: GitHub's primary rate limit was already spent/
+		);
+		assert.equal(r.out.unread.repos, 3);
+		assert.match(r.out.unread.budgetSpent, /API rate limit exceeded/);
 	} finally {
 		fx.cleanup();
 	}

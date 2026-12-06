@@ -9,11 +9,11 @@ import {
 	queueFindings,
 	isSaturated,
 	readQueuedWithRetry,
-	isRateLimitFailure,
 	queuedSinceOf,
 	FAIL_SECONDS,
 } from './queue-health.mjs';
 import { describeReadFailure, READ_ATTEMPTS } from './read-retry-policy.mjs';
+import { isRateLimitFailure } from './gh-reserve.mjs';
 // The BUILT copy: the backstop's backlog threshold must be THIS gate's fail
 // floor, so the line that pages and the line that promotes hokon never drift.
 import { BACKLOG_QUEUE_SECONDS } from '../../dist/runners/backstop.js';
