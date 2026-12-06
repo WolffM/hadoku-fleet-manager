@@ -28,9 +28,10 @@
  * then, so that is divided out first ({@link soloRunSec}): the first cut
  * charged it twice and ran 32% more Forge hours than history. Then setup and
  * run scale by THIS KIND's measured median on the new node over the node that
- * ran it ({@link kindRatio}), and only for a kind too thin on either node by
- * the node-level speed factor: claw-8 is the fastest Forge node without being
- * the fastest node.
+ * ran it ({@link kindRatio}), and only for a kind too thin on either node, or
+ * whose two medians caught different kinds of run (a build that skips when
+ * nothing changed), by the node-level speed factor: claw-8 is the fastest
+ * Forge node without being the fastest node.
  *
  * WARM SLOTS are replayed from the dispatch log, not decided (sim-fleet.ts):
  * a node's recorded warm slot serves only its recorded repo, at arrival, with
@@ -537,9 +538,36 @@ export function soloRunSec(
 export const KIND_MIN_RUNS = 3;
 
 /**
+ * The most a kind's own ratio may depart from the two nodes' speed-factor
+ * ratio before it is read as two different kinds of run, not two speeds.
+ *
+ * A kind can do two different jobs under one name. bomberman's `game-check`
+ * takes about 2 s when the crate is unchanged and 10 to 25 minutes when it
+ * builds, so a node's median lands on whichever its sample happened to hold
+ * more of: claw-6's was 984 s and claw-4's 1 s (2026-11-27, three days), and
+ * a replay moving every claw-4 run to claw-6 multiplied each by 984, builds
+ * included. That replay charged `game-check` 35.7 h for 3.0 h of real work.
+ *
+ * Measured 2026-12-05 over every 3-to-14-day window of 14 days of history:
+ * half of all kind ratios depart from their nodes' factor ratio by 1.18x or
+ * less, 99% by 2.96x, 0.31% by more than 4x, and the largest past it were
+ * such two-way kinds (`game-check` 984x, hadoku_site's `notify` 93x). A
+ * real kind-only slowness stays inside it: claw-1's spinning disk ran
+ * dataplatform's browser e2e at about 3x. Scored
+ * over three windows by each kind's |simulated - real| run hours: 235.9 h
+ * before, 195.9 h with this bound. A second rule, dropping a node's median
+ * when its runs spread more than 4x (p75/p25), scored worse at every cutoff
+ * tried (217.9 h at 4, 201.3 h at 8): Forge shards spread 5-7x on every node
+ * and their medians still compare.
+ */
+export const KIND_MAX_DEPARTURE = 4;
+
+/**
  * How much longer (or shorter) `job` runs on `node` than on the node that
  * really ran it: the median solo run of its (repo, job name) on each, when
- * both have {@link KIND_MIN_RUNS}; else the node-level speed factor.
+ * both have {@link KIND_MIN_RUNS} and the two medians are within
+ * {@link KIND_MAX_DEPARTURE} of the nodes' own ratio; else the node-level
+ * speed factor.
  */
 export function kindRatio(
 	jobs: readonly SimJob[],
@@ -568,10 +596,12 @@ export function kindRatio(
 	}
 	return (job, node) => {
 		if (node === job.histNode) return 1;
+		const byNode = factor(node) / factor(job.histNode);
 		const m = medians.get(`${job.repo}\u0000${job.name}`);
 		const to = m?.get(node);
 		const from = m?.get(job.histNode);
-		if (to !== undefined && from !== undefined && from > 0 && to > 0) return to / from;
-		return factor(node) / factor(job.histNode);
+		if (to === undefined || from === undefined || !(from > 0 && to > 0)) return byNode;
+		const own = to / from;
+		return Math.max(own / byNode, byNode / own) <= KIND_MAX_DEPARTURE ? own : byNode;
 	};
 }

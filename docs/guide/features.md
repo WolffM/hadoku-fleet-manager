@@ -511,7 +511,11 @@ search over past Claude sessions, inside a terminal multiplexer, read-only.
 `fleet simulate` replays a whole day of real job history through the actual
 dispatcher logic in virtual time, with no real node touched, and scores a
 candidate placement policy against what really happened. A placement
-change can be judged this way before it reaches a real queue.
+change can be judged this way before it reaches a real queue. A job the
+replay moves to another node takes as long as that kind of job ran there,
+unless the two nodes' runs of it are too far apart to be the same work (a
+build that skips when nothing changed, say), when it moves by the nodes'
+overall speed instead.
 
 **How to use it.** `herdr plugin link herdr/hadoku-fleet` then `herdr plugin
 action invoke hadoku.fleet.open` opens a workspace of panes, one per node

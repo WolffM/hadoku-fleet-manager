@@ -294,6 +294,46 @@ test('kindRatio: a kind’s own medians decide a move; a thin kind falls back to
 	);
 });
 
+test('kindRatio: a kind that skips on some runs and builds on others moves by the node factor', () => {
+	// bomberman's game-check, 2026-11-27: a 1 s skip on claw-4, mostly builds on
+	// claw-6. Its medians made each claw-4 run, builds included, 984x longer.
+	const runs: Array<[string, number]> = [
+		...[1, 1, 2].map((s): [string, number] => ['claw-4', s]),
+		...[2, 984, 1244].map((s): [string, number] => ['claw-6', s]),
+	];
+	const jobs = buildCorpus(
+		runs.map(([n, runSec], i) =>
+			rec(i + 1, (i + 1) * 1000, { name: 'game-check', runner: `jit-${n}-x-j${i + 1}`, runSec })
+		),
+		['claw-4', 'claw-6']
+	).jobs;
+	const ratio = kindRatio(jobs, new Map(), (n) => (n === 'claw-6' ? 0.94 : 0.85));
+	const fromClaw4 = jobs.find((j) => j.histNode === 'claw-4')!;
+	assert.equal(ratio(fromClaw4, 'claw-6'), 0.94 / 0.85);
+});
+
+test('kindRatio: medians far from the node ratio are two kinds of run, not two speeds', () => {
+	// cardtable's forge-jvm (1), 2026-11-25: three hokon runs near 898 s against
+	// claw-9's near 43 s, 21x apart where the factors are 1.3x.
+	const runs: Array<[string, number]> = [
+		...[880, 898, 910].map((s): [string, number] => ['hokon', s]),
+		...[40, 43, 45].map((s): [string, number] => ['claw-9', s]),
+		...[60, 64, 66].map((s): [string, number] => ['claw-8', s]),
+	];
+	const jobs = buildCorpus(
+		runs.map(([n, runSec], i) =>
+			rec(i + 1, (i + 1) * 1000, { name: 'forge-jvm', runner: `jit-${n}-x-j${i + 1}`, runSec })
+		),
+		['hokon', 'claw-9', 'claw-8']
+	).jobs;
+	const factors: Record<string, number> = { hokon: 1, 'claw-9': 1.32, 'claw-8': 0.65 };
+	const ratio = kindRatio(jobs, new Map(), (n) => factors[n]);
+	const fromHokon = jobs.find((j) => j.histNode === 'hokon')!;
+	assert.equal(ratio(fromHokon, 'claw-9'), 1.32, '43/898 departs 16x from the factors');
+	const fromClaw9 = jobs.find((j) => j.histNode === 'claw-9')!;
+	assert.equal(ratio(fromClaw9, 'claw-8'), 64 / 43, 'a kind 3x off the factors keeps its own');
+});
+
 test('legacy-hold: a heavy job does not double before HEAVY_HOLD_SEC; today’s baseline doubles after HEAVY_DOUBLE_HOLD_SEC', () => {
 	// Two slots: below HEAVY_PAIR_MIN_SLOTS, so today's baseline holds the double.
 	const fleet = [node('claw-9', JDK, {}, 2)];
