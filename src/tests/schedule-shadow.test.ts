@@ -14,8 +14,10 @@ import {
 } from '../node-reservation.js';
 import {
 	MATCH_AFTER_MS,
+	SHADOW_DAY_FILE,
 	freshState,
 	readProfiles,
+	shadowDayFile,
 	shadowTick,
 	type ShadowProfile,
 } from '../schedule-shadow.js';
@@ -204,5 +206,16 @@ test('a job run twice at once: each end closes the newest open run of its name',
 			[1_000, null],
 			[2_000, 3_000],
 		]
+	);
+});
+
+test("a day's verdict file is named for its UTC day, and its reader's pattern knows it", () => {
+	const name = shadowDayFile(at('2026-12-05T23:59:59Z'));
+	assert.equal(name, 'shadow-2026-12-05.jsonl');
+	assert.equal(SHADOW_DAY_FILE.exec(name)?.[1], '2026-12-05');
+	assert.equal(
+		SHADOW_DAY_FILE.exec('2026-12-05.jsonl'),
+		null,
+		"decision-log's day files are not ours"
 	);
 });

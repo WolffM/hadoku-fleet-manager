@@ -52,6 +52,15 @@ export const MATCH_BEFORE_MS = 60_000;
 const JOB_NAME = 'fleet:schedule-shadow';
 export const PROFILES_PATH = join('services', 'cron-worker', 'profiles.json');
 
+/**
+ * One file of verdict rows per UTC day, under `<stateDir>/schedule-shadow/`.
+ * A reader recognises them by this; step 7 (b) reads them to decide which
+ * profile the clock can take over.
+ */
+export const SHADOW_DAY_FILE = /^shadow-(\d{4}-\d{2}-\d{2})\.jsonl$/;
+export const shadowDayFile = (nowMs: number): string =>
+	`shadow-${new Date(nowMs).toISOString().slice(0, 10)}.jsonl`;
+
 export interface ShadowProfile {
 	name: string;
 	spec: CronSpec;
@@ -231,9 +240,8 @@ function record(nowMs: number, t: ShadowTick): void {
 	if (!rows.length) return;
 	const dir = join(stateDir(), 'schedule-shadow');
 	mkdirSync(dir, { recursive: true });
-	const day = new Date(nowMs).toISOString().slice(0, 10);
 	appendFileSync(
-		join(dir, `shadow-${day}.jsonl`),
+		join(dir, shadowDayFile(nowMs)),
 		rows.map((r) => JSON.stringify(r)).join('\n') + '\n'
 	);
 }
