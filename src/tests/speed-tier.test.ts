@@ -769,7 +769,8 @@ test('#8: kindSlowness is null below MIN_KIND_SAMPLES, below MIN_SAMPLES of othe
 
 test('#8: kindsOn lists every readable kind on a node, matrix shards folded', () => {
 	const records = [
-		...e2eBaseline(),
+		...kindSamples(E2E_REPO, 'e2e (1)', 'claw-2', 1500),
+		...kindSamples(E2E_REPO, 'e2e (2)', 'claw-4', 1500),
 		...kindSamples(E2E_REPO, 'e2e (3)', 'claw-1', 4500, 2),
 		...kindSamples(E2E_REPO, 'lint', 'claw-2', 60),
 		...kindSamples(E2E_REPO, 'lint', 'claw-4', 60),
@@ -778,6 +779,67 @@ test('#8: kindsOn lists every readable kind on a node, matrix shards folded', ()
 	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
 	const kinds = (model.kindsOn?.('claw-1') ?? []).map((k) => `${k.job}:${k.ratio}`).sort();
 	assert.deepEqual(kinds, ['e2e:3', 'lint:1']);
+});
+
+// tsunami-surfer's `browser`, as job history held it on 2026-12-06: run six
+// ways from 11-23 to 11-25 (legs of 1,300-5,400 s), unsharded from 11-26
+// (~300 s). claw-9 ran nearly all of its runs as legs, the other claws ran
+// both. Folded into one kind, claw-9 read 3.25x slower on a 300-second job
+// it had barely run, and was held off it.
+const TSUNAMI = 'WolffM/tsunami-surfer';
+const OLDER_ISO = new Date(NOW - 5 * 24 * 60 * 60 * 1000).toISOString();
+
+function browserReshard(): JobRecord[] {
+	const leg = (i: number, runner: string, runSec: number): JobRecord =>
+		rec({
+			repo: TSUNAMI,
+			name: `browser (${(i % 6) + 1}/6)`,
+			runner,
+			runSec,
+			startedAt: OLDER_ISO,
+		});
+	return [
+		...Array.from({ length: 5 }, (_, i) => leg(i, 'claw-9', 4000)),
+		...Array.from({ length: 5 }, (_, i) => leg(i, 'claw-2', 3600)),
+		...Array.from({ length: 5 }, (_, i) => leg(i, 'claw-4', 3600)),
+		...kindSamples(TSUNAMI, 'browser', 'claw-2', 300, 8),
+		...kindSamples(TSUNAMI, 'browser', 'claw-4', 300, 8),
+	];
+}
+
+test('a shard is timed only against shards of its own split — tsunami-surfer browser, 2026-12-06', () => {
+	const model = buildSpeedModel(browserReshard(), { nowMs: NOW, nodes: FLEET_NODES });
+	assert.equal(
+		model.kindSlowness?.('claw-9', TSUNAMI, 'browser'),
+		null,
+		'claw-9 has never run the unsharded job'
+	);
+	assert.deepEqual(model.kindSlowness?.('claw-9', TSUNAMI, 'browser (3/6)'), {
+		repo: TSUNAMI,
+		job: 'browser',
+		split: '/6',
+		ratio: 4000 / 3600,
+		extraSec: 400,
+		samples: 5,
+		lowerBounds: 0,
+	});
+	assert.equal(model.expectedExtraSec('claw-9', TSUNAMI, 'browser (2/6)'), 400);
+	assert.equal(model.expectedExtraSec('claw-2', TSUNAMI, 'browser'), 0);
+	assert.equal(
+		model.kindSlowness?.('claw-9', TSUNAMI, 'browser (1/4)'),
+		null,
+		'a split with no runs yet reads the one the job ran in last, unsharded, not every split'
+	);
+});
+
+test('kindsOn lists a kind in the split it runs in now — a split it left holds no warm listener off', () => {
+	const records = [...browserReshard(), ...kindSamples(TSUNAMI, 'browser', 'claw-9', 330, 2)];
+	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
+	assert.ok(model.kindSlowness?.('claw-9', TSUNAMI, 'browser (1/6)'), 'the old split still reads');
+	assert.deepEqual(
+		(model.kindsOn?.('claw-9') ?? []).map((k) => `${k.job}${k.split ?? ''}:${k.ratio}`),
+		['browser:1.1']
+	);
 });
 
 test('#8: one other claw is not a baseline — a kind run by two claws reads nothing', () => {

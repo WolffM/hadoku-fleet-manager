@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { JobRecord } from '../job-history-store.js';
-import { jobKind } from '../lib/job-kind.js';
+import { jobKind, jobSplit } from '../lib/job-kind.js';
 import {
 	buildHeavyModel,
 	HEAVY_P75_SEC,
@@ -40,6 +40,16 @@ test('jobKind: a non-numeric matrix value is a different job and is kept', () =>
 	assert.equal(jobKind('unit (1/2) b'), 'unit (1/2) b');
 	assert.equal(jobKind('test (1/)'), 'test (1/)');
 	assert.equal(jobKind('test (ubuntu/20)'), 'test (ubuntu/20)');
+});
+
+test('jobSplit: the split jobKind folds away — tsunami-surfer browser, 2026-11-23..26', () => {
+	assert.equal(jobSplit('browser (2/6)'), '/6');
+	assert.equal(jobSplit('browser (5/5)'), '/5');
+	assert.equal(jobSplit('nightly ppe part 3/6'), '/6');
+	assert.equal(jobSplit('forge-e2e (2)'), '(n)');
+	assert.equal(jobSplit('browser'), '');
+	assert.equal(jobSplit('test (ubuntu, 20)'), '', 'not a shard, so no split');
+	assert.equal(jobSplit('unit (1/2) b'), '');
 });
 
 function rec(

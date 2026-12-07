@@ -28,7 +28,7 @@
 import type { JobRecord } from '../job-history-store.js';
 import { median, percentile } from '../job-history-stats.js';
 import { nodeOf } from './census.js';
-import { jobKind } from '../lib/job-kind.js';
+import { jobKind, jobSplit } from '../lib/job-kind.js';
 
 export type SpeedTier = 'normal' | 'slow' | 'unknown';
 
@@ -103,8 +103,11 @@ export interface SpeedModel {
 /** One node's reading on one (repo, job) kind — see {@link SpeedModel.kindSlowness}. */
 export interface KindSlowness {
 	repo: string;
-	/** The job KIND (`jobKind`), so matrix shards share one reading. */
+	/** The job KIND (`jobKind`), so the shards of one split share one reading. */
 	job: string;
+	/** The split (`jobSplit`: `/6`, `(n)`), absent for an unsharded job. Each
+	 * split is read apart; one with no run yet reads the kind's last split. */
+	split?: string;
 	/** Node median / other claws' median, each counting long unfinished runs
 	 * where successes are short (see MIN_KIND_SAMPLES). */
 	ratio: number;
@@ -306,11 +309,17 @@ function isLowerBound(r: JobRecord, cutoffIso: string): r is JobRecord & { runSe
 	);
 }
 
-/** `repo` and `name` joined with a separator neither ever contains (a GitHub
- * repo slug and a job name are both NUL-free), so the pair round-trips as one
- * map key without a collision between e.g. `("a-b", "c")` and `("a", "b-c")`. */
+/** `repo`, kind and split joined with a separator none ever contains (both
+ * are NUL-free), so `("a-b", "c")` and `("a", "b-c")` never collide. Shards of
+ * one split fold; other splits and the unsharded job measure different work
+ * and do not (`jobSplit`). */
 function kindKey(repo: string, name: string): string {
-	return `${repo}\u0000${jobKind(name)}`;
+	return `${repo}\u0000${jobKind(name)}\u0000${jobSplit(name)}`;
+}
+
+/** `kindKey` without the split: every shape one kind has run in. */
+function foldKey(kk: string): string {
+	return kk.slice(0, kk.lastIndexOf('\u0000'));
 }
 
 function pushSample(
@@ -380,6 +389,13 @@ export function buildSpeedModel(
 	const lowerByKindNode = new Map<string, Map<string, number[]>>();
 	const kindsByRepo = new Map<string, Set<string>>();
 	const clawNodes = new Set<string>();
+	// foldKey -> the kindKey of the kind's latest run: the split it runs in now.
+	const latestSplit = new Map<string, { kk: string; at: string }>();
+	const noteRun = (kk: string, at: string): void => {
+		const fk = foldKey(kk);
+		const seen = latestSplit.get(fk);
+		if (!seen || at > seen.at) latestSplit.set(fk, { kk, at });
+	};
 
 	// WITHOUT `opts.nodes` THIS IS A SAFE NO-OP, NOT A SILENT MIS-ATTRIBUTION.
 	// `nodeOf(runner, [])` cannot find where a JIT/warm name's node ends and its
@@ -395,7 +411,9 @@ export function buildSpeedModel(
 	// Nothing is ever held back by a missing list; see the test pinning this.
 	for (const r of records) {
 		if (isLowerBound(r, cutoffIso)) {
-			pushSample(lowerByKindNode, kindKey(r.repo, r.name), nodeOfRecord(r), r.runSec);
+			const kk = kindKey(r.repo, r.name);
+			pushSample(lowerByKindNode, kk, nodeOfRecord(r), r.runSec);
+			noteRun(kk, r.startedAt);
 			continue;
 		}
 		if (!isUsable(r, cutoffIso)) continue;
@@ -403,12 +421,23 @@ export function buildSpeedModel(
 		if (CLAW_NODE.test(node)) clawNodes.add(node);
 		const kk = kindKey(r.repo, r.name);
 		pushSample(byKindNode, kk, node, r.runSec);
+		noteRun(kk, r.startedAt);
 		let kindsHere = kindsByRepo.get(r.repo);
 		if (!kindsHere) {
 			kindsHere = new Set();
 			kindsByRepo.set(r.repo, kindsHere);
 		}
 		kindsHere.add(kk);
+	}
+
+	// What a question about `kk` reads: `kk` once any run of its split is on
+	// record, else the split the kind ran in last. A reshard's first legs
+	// (forge-e2e 2026-10-08, tsunami nightly 11-23) have no history of their
+	// own, and the old split is the same job; a sibling job is not. A split
+	// that HAS run is never mixed with another.
+	function readKey(kk: string): string {
+		if (byKindNode.has(kk) || lowerByKindNode.has(kk)) return kk;
+		return latestSplit.get(foldKey(kk))?.kk ?? kk;
 	}
 
 	// node -> the per-kind ratios that qualified — the SAME list both `describe`
@@ -558,7 +587,7 @@ export function buildSpeedModel(
 		// The node's median is `thinMedian`'s: an even count under MIN_SAMPLES
 		// takes the middle of its runs and one typical run, not their mean.
 		if (jobName !== undefined) {
-			const kk = kindKey(repo, jobName);
+			const kk = readKey(kindKey(repo, jobName));
 			const nodeMap = byKindNode.get(kk);
 			if (nodeMap) {
 				const nodeSamples = nodeMap.get(node);
@@ -656,7 +685,7 @@ export function buildSpeedModel(
 
 		let othersMed: number | null = null;
 		if (jobName !== undefined) {
-			const nodeMap = byKindNode.get(kindKey(repo, jobName));
+			const nodeMap = byKindNode.get(readKey(kindKey(repo, jobName)));
 			if (nodeMap) {
 				const othersSamples = othersFor(nodeMap, clawNodes, node);
 				if (othersSamples.length) othersMed = median(othersSamples);
@@ -704,10 +733,11 @@ export function buildSpeedModel(
 		const othersMed = othersBaseline(kk, node, othersOk, okMed);
 		const nodeMed = thinMedian(node, samples, okMed);
 		if (nodeMed === null || othersMed === null) return null;
-		const [repo, job] = kk.split('\u0000');
+		const [repo, job, split] = kk.split('\u0000');
 		return {
 			repo,
 			job,
+			...(split ? { split } : {}),
 			ratio: nodeMed / othersMed,
 			extraSec: nodeMed - othersMed,
 			samples: samples.length,
@@ -716,12 +746,16 @@ export function buildSpeedModel(
 	}
 
 	function kindSlowness(node: string, repo: string, jobName: string): KindSlowness | null {
-		return slownessOf(node, kindKey(repo, jobName));
+		return slownessOf(node, readKey(kindKey(repo, jobName)));
 	}
 
+	// Only the split a kind runs in now is listed: `slowReposOn` evicts a warm
+	// listener for anything listed, and tsunami's five-way `browser` legs
+	// (claw-9 2.83x, last run 11-23) would have kept claw-9 off the repo.
 	function kindsOn(node: string): KindSlowness[] {
 		const out: KindSlowness[] = [];
 		for (const kk of byKindNode.keys()) {
+			if (latestSplit.get(foldKey(kk))?.kk !== kk) continue;
 			const k = slownessOf(node, kk);
 			if (k) out.push(k);
 		}

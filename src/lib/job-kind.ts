@@ -26,3 +26,25 @@
 export function jobKind(name: string): string {
 	return name.replace(/ \(\d+(?:\/\d+)?\)$/, '').replace(/ part \d+\/\d+$/, '');
 }
+
+/**
+ * The SPLIT a shard was cut in, the part of its name {@link jobKind} folds
+ * away: `/6` for `browser (2/6)` or `nightly ppe part 2/6`, `(n)` for a matrix
+ * index with no total (`forge-e2e (2)`), and `''` for a job that is not a
+ * shard.
+ *
+ * A model that compares RUNTIMES keys on the kind AND its split, because a
+ * shard of a six-way split does a sixth of the work of the whole job.
+ * tsunami-surfer ran `browser` five ways on 2026-11-23, six ways until 11-25
+ * and unsharded from 11-26: 900-4,500 s a leg, then about 300 s a run. The
+ * speed model folded all three, so claw-9, 25 of whose 26 `browser` runs
+ * were legs, read 3.25x slower than the claws that ran the new 300-second
+ * job, and was held off it on 12-06. A model that only asks
+ * whether a kind is heavy, or which job a canary is, keeps folding with
+ * `jobKind` alone.
+ */
+export function jobSplit(name: string): string {
+	const total = / \(\d+\/(\d+)\)$/.exec(name) ?? / part \d+\/(\d+)$/.exec(name);
+	if (total) return `/${total[1]}`;
+	return / \(\d+\)$/.test(name) ? '(n)' : '';
+}

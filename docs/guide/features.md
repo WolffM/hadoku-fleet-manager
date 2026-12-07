@@ -26,7 +26,8 @@ than being specially excluded. Placement ranks candidates by how busy they
 are and how long they have been idle, plus two safety rules. A node slow at
 one kind of job loses that kind to faster nodes, once two of its runs
 there agree; a job that runs long and fails on every node is slow on none
-of them. A heavy job may double
+of them. Shards are compared only with shards of the same split, so a job
+split six ways is never timed against the same job run whole. A heavy job may double
 up on a node already running one heavy job, but only after it has waited
 long enough. No job, heavy or light, doubles past the node's CI memory line: on a
 node that hosts a service, CI is throttled at a line below the node's RAM.
