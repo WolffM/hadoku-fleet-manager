@@ -147,16 +147,33 @@ async function garageBinary() {
 	return download(path);
 }
 
-const freePort = () =>
-	new Promise((res, rej) => {
-		const s = createServer();
-		s.unref();
-		s.on('error', rej);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address();
-			s.close(() => res(port));
-		});
-	});
+/**
+ * `n` loopback ports, distinct by construction: every socket stays open until
+ * all `n` are drawn (hadoku-fleet-manager#222). Drawing one, closing it and
+ * drawing the next lets the kernel hand the same port back: 12 of 20,000
+ * three-port draws on hokon repeated one, 0 of 20,000 held. A zone given one
+ * port for RPC and admin never answers its admin API, and the boot times out
+ * (hadoku-dataplatform storage-e2e 47799850083, fixed there in 7564334).
+ * Distinct across zones holds already: a zone boots, and binds its ports,
+ * before the next one draws.
+ */
+async function freePorts(n) {
+	const servers = [];
+	try {
+		for (let i = 0; i < n; i++) {
+			const s = createServer();
+			s.unref();
+			servers.push(s);
+			await new Promise((res, rej) => {
+				s.once('error', rej);
+				s.listen(0, '127.0.0.1', res);
+			});
+		}
+		return servers.map((s) => s.address().port);
+	} finally {
+		await Promise.all(servers.map((s) => new Promise((res) => s.close(() => res()))));
+	}
+}
 
 /** A local cluster of `n` zones named claw-a, claw-b, ...; none in a layout yet. */
 class Cluster {
@@ -171,13 +188,8 @@ class Cluster {
 	async add(name, { dataDirs = null } = {}) {
 		const dir = join(this.root, name);
 		mkdirSync(dir, { recursive: true });
-		const n = {
-			name,
-			dir,
-			rpc: await freePort(),
-			s3: await freePort(),
-			adminPort: await freePort(),
-		};
+		const [rpc, s3, adminPort] = await freePorts(3);
+		const n = { name, dir, rpc, s3, adminPort };
 		writeFileSync(
 			join(dir, 'garage.toml'),
 			[
