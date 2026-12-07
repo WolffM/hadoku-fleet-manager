@@ -144,6 +144,13 @@ export async function attemptFailoverRerun(args: {
 
 	const jobsResp = await ghGet<{ jobs?: GhJob[] }>(`/actions/runs/${run.id}/jobs`, token, repo);
 	if (!jobsResp || !Array.isArray(jobsResp.jobs)) return noRerun();
+	// `updated_at` above is not always the end: GitHub rewrites it when the
+	// run's logs expire, months later (fleet-manager#213). The jobs are already
+	// in hand, and their `completed_at` is the real end.
+	const ended = Math.max(
+		...jobsResp.jobs.map((j) => Date.parse(j.completed_at ?? '')).filter(Number.isFinite)
+	);
+	if (Number.isFinite(ended) && (now - ended) / 60000 > FAILOVER_RECENT_MINUTES) return noRerun();
 
 	// Only jobs that failed on a runner WE own are ever rerun. A failure on
 	// a hosted runner, or on someone else's, is not ours to second-guess.

@@ -39,6 +39,14 @@ export interface CiRun {
 	 * the freshness gate must read THIS and not `created_at`.
 	 */
 	updated_at?: string;
+	/** When THIS attempt started; a re-run moves it, `created_at` stays. */
+	run_started_at?: string;
+	/**
+	 * Not GitHub's: the run's real end time, set by `resolveRunEnds` from its
+	 * jobs' `completed_at` when `updated_at` cannot be trusted as one
+	 * (fleet-manager#213). `runEndedAt` prefers it.
+	 */
+	ended_at?: string;
 }
 
 export interface CiState {
@@ -208,12 +216,78 @@ export function isOffDefaultBranch(run: CiRun, defaultBranch: string | null): bo
  * one of them would have gone unannounced. GitHub's own default job timeout is
  * 360 min, so a `timed_out` run was structurally unalertable to the minute.
  *
- * The poller only ever asks for `status=completed`, so `updated_at` is the
- * conclusion time. Falls back to `created_at`, which is never later.
+ * The poller only ever asks for `status=completed`, so `updated_at` is
+ * NORMALLY the conclusion time, but not always: GitHub also moves it when it
+ * expires the run's logs (fleet-manager#213). A run whose end was read from its
+ * jobs (`ended_at`, see `endNeedsJobs`) answers with that. Falls back to
+ * `created_at`, which is never later.
  */
 export function runEndedAt(run: CiRun): number {
+	const derived = run.ended_at ? Date.parse(run.ended_at) : NaN;
+	if (!Number.isNaN(derived)) return derived;
 	const ended = run.updated_at ? Date.parse(run.updated_at) : NaN;
 	return Number.isNaN(ended) ? Date.parse(run.created_at) : ended;
+}
+
+/**
+ * How far `updated_at` may sit past the attempt's start before it is not
+ * believed as an end time without asking the jobs (fleet-manager#213).
+ *
+ * GitHub rewrites a completed run's `updated_at` when its log retention
+ * expires: `GET /actions/runs/28491553304/logs` answered 410 Gone, and that
+ * brave-quartet run, created and failed 2026-07-01 (job completed 04:06Z,
+ * attempt 1, never re-run), read `updated_at` 2026-12-07T12:42:54Z. 38
+ * brave-quartet runs from before August were bumped in waves from 12-01. Read
+ * as an end time, each one is a run that "just concluded", so every rarely-run
+ * workflow with an old red run turned red again as its logs aged out:
+ * task-mobile/build-apk on 12-03 (a May queue expiry) and again on 12-05 (a
+ * June one), brave-quartet/ci on 12-07. An old GREEN run bumped onto a red row
+ * would announce a recovery that never happened, the same way.
+ *
+ * The threshold only decides who pays one jobs read; the jobs' `completed_at`
+ * is the answer either way. Almost every run ends within an hour of starting,
+ * so a legitimately slow run (a queue stall, a long job) costs one read and
+ * gets the same end time it would have had.
+ */
+export const END_GAP_SUSPECT_MS = 60 * 60_000;
+
+export function endNeedsJobs(run: CiRun): boolean {
+	if (run.ended_at || !run.updated_at) return false;
+	const started = Date.parse(run.run_started_at ?? run.created_at);
+	const updated = Date.parse(run.updated_at);
+	return !Number.isNaN(started) && !Number.isNaN(updated) && updated - started > END_GAP_SUSPECT_MS;
+}
+
+/**
+ * The run's real end from its jobs (the latest attempt's, which is what the
+ * listing defaults to): the newest `completed_at`, or the attempt's start for a
+ * run that has no job at all. `null` when the listing could not be read, or a
+ * job carries no completion time to trust.
+ */
+export async function runEndFromJobs(
+	run: CiRun,
+	repo: string,
+	token: string,
+	ghGet: GhGet
+): Promise<number | null> {
+	const resp = await ghGet<{ jobs?: { completed_at?: string | null }[] }>(
+		`/actions/runs/${run.id}/jobs?per_page=100`,
+		token,
+		repo
+	);
+	if (!resp) return null;
+	const jobs = resp.jobs ?? [];
+	if (!jobs.length) {
+		const started = Date.parse(run.run_started_at ?? run.created_at);
+		return Number.isNaN(started) ? null : started;
+	}
+	let latest = -Infinity;
+	for (const job of jobs) {
+		const done = job.completed_at ? Date.parse(job.completed_at) : NaN;
+		if (Number.isNaN(done)) return null;
+		latest = Math.max(latest, done);
+	}
+	return latest;
 }
 
 /**

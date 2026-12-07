@@ -104,8 +104,12 @@ test('#89: a red run re-run green after it left the listing is re-read by id and
 	const failedAt = iso(14 * HOUR);
 	const t = await tick(RED_ROW(42932948593, failedAt), (path) => {
 		if (path.startsWith('/actions/runs?')) return { workflow_runs: [] };
+		// A re-run keeps `created_at` and moves `run_started_at` to its attempt.
 		if (path === '/actions/runs/42932948593')
-			return wfRun(42932948593, 'success', iso(14 * HOUR + 240_000), iso(60_000));
+			return {
+				...wfRun(42932948593, 'success', iso(14 * HOUR + 240_000), iso(60_000)),
+				run_started_at: iso(5 * 60_000),
+			};
 		throw new Error(`unexpected path ${path}`);
 	});
 	// MUTATION: drop the re-read and the row stays red with nothing said.
@@ -120,7 +124,10 @@ test('#89: a re-run that went green days ago clears the stale red silently', asy
 	const t = await tick(RED_ROW(42932948593, iso(3 * 24 * HOUR)), (path) => {
 		if (path.startsWith('/actions/runs?')) return { workflow_runs: [] };
 		if (path === '/actions/runs/42932948593')
-			return wfRun(42932948593, 'success', iso(3 * 24 * HOUR + 240_000), iso(2.5 * 24 * HOUR));
+			return {
+				...wfRun(42932948593, 'success', iso(3 * 24 * HOUR + 240_000), iso(2.5 * 24 * HOUR)),
+				run_started_at: iso(2.5 * 24 * HOUR + 300_000),
+			};
 		throw new Error(`unexpected path ${path}`);
 	});
 	assert.deepEqual(t.posts, []);
@@ -205,4 +212,90 @@ test('#92: a cancel unreadable past the give-up is passed, and the failure behin
 		t.warns.join(' | ')
 	);
 	assert.equal(t.state?.lastRunId, 501);
+});
+
+/**
+ * fleet-manager#213: GitHub rewrites a run's `updated_at` when its logs
+ * expire. brave-quartet run 28491553304 failed 2026-07-01 (job completed
+ * 04:06Z, attempt 1) and read `updated_at` 2026-12-07T12:42:54Z.
+ */
+const DAY = 24 * HOUR;
+function bumped(id: number, conclusion: string, ageDays: number) {
+	const created = iso(ageDays * DAY);
+	return {
+		run: { ...wfRun(id, conclusion, created, iso(10 * 60_000)), run_started_at: created },
+		completed: iso(ageDays * DAY - 35 * 60_000),
+	};
+}
+
+test('#213: an old red run whose updated_at was bumped does not redden a green row', async () => {
+	const old = bumped(28491553304, 'failure', 159);
+	const t = await tick({ ...GREEN_ROW, lastRunId: 47432118154 }, (path) => {
+		if (path.startsWith('/actions/runs?')) return { workflow_runs: [old.run] };
+		if (path.startsWith('/actions/runs/28491553304/jobs'))
+			return { jobs: [{ id: 1, conclusion: 'failure', completed_at: old.completed }] };
+		throw new Error(`unexpected path ${path}`);
+	});
+	// MUTATION: take updated_at as the end and this is "CI broken" for a July run.
+	assert.equal(t.summary.broken, 0, JSON.stringify(t.summary));
+	assert.equal(t.summary.evaluated, 0);
+	assert.equal(t.state?.lastConclusion, 'success');
+	assert.equal(t.state?.lastEndedAt, GREEN_ROW.lastEndedAt, 'the watermark does not jump');
+});
+
+test('#213: an old green run bumped onto a red row announces no recovery', async () => {
+	const old = bumped(900213, 'success', 120);
+	const t = await tick(RED_ROW(77, iso(HOUR)), (path) => {
+		if (path.startsWith('/actions/runs?')) return { workflow_runs: [old.run] };
+		if (path === '/actions/runs/77') return wfRun(77, 'failure', iso(HOUR + 60_000), iso(HOUR));
+		if (path.startsWith('/actions/runs/900213/jobs'))
+			return { jobs: [{ id: 2, conclusion: 'success', completed_at: old.completed }] };
+		throw new Error(`unexpected path ${path}`);
+	});
+	assert.equal(t.summary.recovered, 0, JSON.stringify(t.summary));
+	assert.equal(t.state?.lastConclusion, 'failure');
+});
+
+test('#213: a bumped run is asked about once, not on every tick', async () => {
+	const old = bumped(900214, 'failure', 90);
+	const answer = (path: string): unknown => {
+		if (path.startsWith('/actions/runs?')) return { workflow_runs: [old.run] };
+		if (path.startsWith('/actions/runs/900214/jobs'))
+			return { jobs: [{ id: 3, conclusion: 'failure', completed_at: old.completed }] };
+		throw new Error(`unexpected path ${path}`);
+	};
+	const first = await tick(GREEN_ROW, answer);
+	const second = await tick(GREEN_ROW, answer);
+	assert.equal(first.calls.filter((c) => c.includes('/jobs')).length, 1);
+	assert.equal(second.calls.filter((c) => c.includes('/jobs')).length, 0, second.calls.join(' '));
+});
+
+test('#213: a slow run that really just ended still pages, at its jobs end', async () => {
+	// The 2026-08-18 stall: queued ~9 h, failed a minute ago.
+	const slow = {
+		...wfRun(900215, 'failure', iso(9 * HOUR), iso(60_000)),
+		run_started_at: iso(9 * HOUR),
+	};
+	const t = await tick(GREEN_ROW, (path) => {
+		if (path.startsWith('/actions/runs?')) return { workflow_runs: [slow] };
+		if (path.startsWith('/actions/runs/900215/jobs'))
+			return { jobs: [{ id: 4, conclusion: 'failure', completed_at: iso(60_000) }] };
+		throw new Error(`unexpected path ${path}`);
+	});
+	assert.equal(t.summary.broken, 1, JSON.stringify(t.summary));
+});
+
+test('#213: jobs that cannot be read leave the run at updated_at, counted and named', async () => {
+	const old = bumped(900216, 'failure', 60);
+	const t = await tick(GREEN_ROW, (path) => {
+		if (path.startsWith('/actions/runs?')) return { workflow_runs: [old.run] };
+		if (path.startsWith('/actions/runs/900216/jobs')) return null;
+		throw new Error(`unexpected path ${path}`);
+	});
+	assert.equal(t.summary.endUnread, 1);
+	assert.equal(t.summary.broken, 1, 'judged at updated_at, the pre-#213 reading');
+	assert.ok(
+		t.warns.some((w) => /could not read run 900216's jobs/.test(w)),
+		t.warns.join(' | ')
+	);
 });

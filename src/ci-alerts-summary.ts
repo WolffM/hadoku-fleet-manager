@@ -66,6 +66,12 @@ export interface CiTickSummary {
 	 * re-run's new attempt.
 	 */
 	rereadUnread: number;
+	/**
+	 * Runs whose `updated_at` was not believable as an end time and whose jobs
+	 * could not be read to say when they really ended (fleet-manager#213). Each
+	 * was judged at `updated_at`, which can be months after it really ended.
+	 */
+	endUnread: number;
 	/** `CiDecision.reason` -> how many times, so a silence is diagnosable. */
 	reasons: Record<string, number>;
 }
@@ -87,6 +93,7 @@ export function emptySummary(targets: number): CiTickSummary {
 		errors: 0,
 		cancelUnjudged: 0,
 		rereadUnread: 0,
+		endUnread: 0,
 		reasons: {},
 	};
 }
@@ -110,7 +117,7 @@ export function formatCiTickSummary(s: CiTickSummary): string {
 		`nothing-new ${s.nothingNew}, no-runs ${s.noRuns}, fork-runs ${s.foreign}, ` +
 		`off-branch-runs ${s.offBranch}, branch-unread ${s.branchUnread}, ` +
 		`unreadable ${s.unreadable}, cancel-unjudged ${s.cancelUnjudged}, ` +
-		`reread-unread ${s.rereadUnread}, ` +
+		`reread-unread ${s.rereadUnread}, end-unread ${s.endUnread}, ` +
 		`errors ${s.errors}`
 	);
 }
@@ -125,7 +132,8 @@ export function logCiTickSummary(s: CiTickSummary): void {
 		s.errors > 0 ||
 		s.branchUnread > 0 ||
 		s.cancelUnjudged > 0 ||
-		s.rereadUnread > 0;
+		s.rereadUnread > 0 ||
+		s.endUnread > 0;
 	const line = formatCiTickSummary(s);
 	if (blind) logger.warn(line);
 	else logger.info(line);

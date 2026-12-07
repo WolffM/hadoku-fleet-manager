@@ -79,6 +79,8 @@ import {
 	isForeignRun,
 	isOffDefaultBranch,
 	cancelledByTimeout,
+	endNeedsJobs,
+	runEndFromJobs,
 	STALE_RUN_MS,
 	type CiRun,
 	type CiState,
@@ -400,9 +402,67 @@ async function defaultBranchOf(
 	return entry;
 }
 
+/**
+ * Real end times already read from a run's jobs, keyed by run id and valid
+ * only for the `updated_at` they were read against. A bumped run stays on its
+ * repo's first page tick after tick, so without this every tick would read its
+ * jobs again. Bounded: the oldest entry goes first.
+ */
+const RUN_END_CACHE_MAX = 5_000;
+const runEnds = new Map<number, { updated: string; end: number }>();
+
+/**
+ * Each run whose `updated_at` is not believable as an end time
+ * (`endNeedsJobs`, fleet-manager#213) comes back carrying its real end in
+ * `ended_at`, read from its jobs. One conditional GET per such run, once.
+ *
+ * A read that fails leaves the run at `updated_at`, counted in `endUnread` and
+ * named at WARN: that direction can raise a stale red the log names, where the
+ * other could drop a real conclusion without a word.
+ */
+async function resolveRunEnds(
+	runs: CiRun[],
+	repo: string,
+	label: string,
+	summary: CiTickSummary,
+	token: string,
+	ghGet: GhGet
+): Promise<CiRun[]> {
+	const out: CiRun[] = [];
+	for (const run of runs) {
+		if (!endNeedsJobs(run)) {
+			out.push(run);
+			continue;
+		}
+		const updated = run.updated_at ?? '';
+		let end = runEnds.get(run.id)?.updated === updated ? runEnds.get(run.id)?.end : undefined;
+		if (end === undefined) {
+			const read = await runEndFromJobs(run, repo, token, ghGet);
+			if (read === null) {
+				summary.endUnread++;
+				logger.warn(
+					`[ci-alerts] ${label}: could not read run ${run.id}'s jobs, so its updated_at ${updated} is taken as its end (${run.html_url})`
+				);
+				out.push(run);
+				continue;
+			}
+			end = read;
+			runEnds.delete(run.id);
+			runEnds.set(run.id, { updated, end });
+			if (runEnds.size > RUN_END_CACHE_MAX) {
+				const oldest = runEnds.keys().next();
+				if (!oldest.done) runEnds.delete(oldest.value);
+			}
+		}
+		out.push({ ...run, ended_at: new Date(end).toISOString() });
+	}
+	return out;
+}
+
 /** Test seam: cross-tick memory this module owns. */
 export function __resetDefaultBranchesForTesting(): void {
 	defaultBranches.clear();
+	runEnds.clear();
 }
 
 /**
@@ -509,7 +569,15 @@ async function evaluateTarget(
 	summary.offBranch += own.length - runs.length;
 
 	const key = stateKey(target);
-	const fresh = runs.length ? runsEndedSince(runs, states[key] ?? null) : [];
+	// Asked twice: `updated_at` names the candidates, and only those whose
+	// `updated_at` is not believable pay to have their real end read (#213).
+	const candidates = runs.length ? runsEndedSince(runs, states[key] ?? null) : [];
+	const fresh = candidates.length
+		? runsEndedSince(
+				await resolveRunEnds(candidates, repo, target.label, summary, token, ghGet),
+				states[key] ?? null
+			)
+		: [];
 	if (!fresh.length) {
 		const row = states[key];
 		if (!row) {

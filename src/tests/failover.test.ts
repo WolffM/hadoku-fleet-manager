@@ -311,6 +311,40 @@ test('failover: a failure older than the recency window is not rerun (no restart
 	assert.equal(rerunPosts.length, 0, 'failures past the window are not auto-rerun');
 });
 
+test('failover: an old failure whose updated_at GitHub rewrote is not rerun (#213)', async () => {
+	// Log-retention expiry moves `updated_at` on a months-old run; its job's
+	// `completed_at` does not move.
+	installFetch({
+		runners: FLEET_CLAW2_DOWN,
+		runs: {
+			workflow_runs: [
+				{
+					id: 28491553304,
+					display_title: 'CI',
+					created_at: minutesAgo(159 * 24 * 60),
+					updated_at: minutesAgo(2),
+					status: 'completed',
+					conclusion: 'failure',
+					run_attempt: 1,
+					html_url: 'u',
+				},
+			],
+		},
+		jobs: {
+			jobs: [
+				{
+					status: 'completed',
+					conclusion: 'failure',
+					runner_name: 'claw-2',
+					completed_at: minutesAgo(159 * 24 * 60 - 35),
+				},
+			],
+		},
+	});
+	await tick('tok');
+	assert.equal(rerunPosts.length, 0, 'a July failure is not a fresh drop');
+});
+
 test('failover: does not double-fire for the same (run, attempt) across ticks', async () => {
 	installFetch({
 		runners: FLEET_CLAW2_DOWN,

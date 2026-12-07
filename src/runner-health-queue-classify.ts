@@ -14,6 +14,7 @@ export interface GhJob {
 	runner_name?: string | null;
 	/** null until a runner actually picks the job up — the queued/running tell. */
 	started_at?: string | null;
+	completed_at?: string | null;
 	/**
 	 * When GitHub created the JOB — the start of ITS wait. A trailing job (a
 	 * matrix's `report`) is created only when its needs finish, so this is

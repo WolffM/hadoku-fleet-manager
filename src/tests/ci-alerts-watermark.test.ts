@@ -190,6 +190,7 @@ test('the summary distinguishes every way of looking away, including the zeroes'
 		errors: 0,
 		cancelUnjudged: 0,
 		rereadUnread: 0,
+		endUnread: 0,
 		reasons: { 'already announced for this run': 1 },
 	});
 	assert.match(line, /polled 67 targets/);
@@ -205,6 +206,7 @@ test('the summary distinguishes every way of looking away, including the zeroes'
 	assert.match(line, /errors 0/);
 	assert.match(line, /cancel-unjudged 0/);
 	assert.match(line, /reread-unread 0/);
+	assert.match(line, /end-unread 0/);
 });
 
 test('the summary names the reason a transition was held back', () => {
@@ -224,6 +226,7 @@ test('the summary names the reason a transition was held back', () => {
 		errors: 0,
 		cancelUnjudged: 0,
 		rereadUnread: 0,
+		endUnread: 0,
 		reasons: { 'run is older than the freshness gate': 1, 'state was stale — cold resync': 1 },
 	});
 	// A rate limit, a timeout and a deleted repo are three different jobs; so are
