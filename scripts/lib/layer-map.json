@@ -2823,7 +2823,14 @@
   {
     "glob": "scripts/lib/queue-run-reads.mjs",
     "layer": "access",
-    "why": "#197 split of check-queue-health.mjs (800-line ceiling), a pure move: its two unretried `gh api .../actions/runs` listings. Another system's data, like gh-runners.mjs."
+    "why": "#197 split of check-queue-health.mjs (800-line ceiling): its unretried `gh api` reads of runs and a run's jobs, async since #215 so the sweep runs them concurrently. Another system's data, like gh-runners.mjs."
+  },
+  {
+    "glob": "scripts/lib/queue-read-guard.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "#215: check-queue-health's retry and sweep-wide rate-limit stop, shared by its sync and concurrent reads. Built on queue-health.mjs's retry (observation) and gh-reserve.mjs's rate-limit classifier; same placement as queue-health.mjs."
   },
   {
     "glob": "scripts/lib/runner-env-drift.mjs",

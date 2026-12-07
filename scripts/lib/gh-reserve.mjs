@@ -119,7 +119,7 @@ export function checkGhReserve(
  *
  * WHAT THIS ACTUALLY FIXES (checked against the logs, wave gates1,
  * 2026-11-08). The PRIMARY run/pending LISTING path
- * (`readRunsOnce`/`runsIn` in `check-queue-health.mjs`) already went through
+ * (`readRuns`/`runsIn` in `check-queue-health.mjs`) already went through
  * `readQueuedWithRetry` and `unreadable`, and every one of the 11
  * rate-limited listing reads in `~/.pm2/logs/mgmt-api-error__2026-11-0*.log`
  * was ALREADY reported correctly: `"could not read the queue for 33
@@ -132,7 +132,7 @@ export function checkGhReserve(
  *       reads for old runs) would otherwise still retry into the same spent
  *       budget, 2 attempts each — calls that cannot come out differently
  *       before the reset, spent on a window that is already decided. See
- *       `budgetSpentReason`/`guardedRead` in `check-queue-health.mjs`.
+ *       `createReadGuard` in `lib/queue-read-guard.mjs`.
  *   (b) A LATENT GAP, not an observed one: `readJobs`/`repoRunners` (the
  *       secondary, per-run/per-repo reads) caught a failure but logged only
  *       `err.message.split('\n')[0]`, which for `execFileSync` is the literal

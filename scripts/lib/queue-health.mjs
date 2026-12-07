@@ -56,6 +56,24 @@ export function readQueuedWithRetry(
 	return { ok: false, reason };
 }
 
+/** `readQueuedWithRetry` for a read that returns a promise (fleet-manager#215). */
+export async function readQueuedWithRetryAsync(
+	repo,
+	readOnce,
+	{ attempts = READ_ATTEMPTS, sleep = async () => {}, timeoutMs } = {}
+) {
+	let reason = 'no attempt was made';
+	for (let attempt = 1; attempt <= attempts; attempt++) {
+		try {
+			return { ok: true, created: await readOnce(repo) };
+		} catch (err) {
+			reason = `${describeReadFailure(err, timeoutMs)} (attempt ${attempt}/${attempts})`;
+			if (attempt < attempts) await sleep();
+		}
+	}
+	return { ok: false, reason };
+}
+
 /**
  * How old a stuck run must be before it stops counting as a fresh casualty.
  *

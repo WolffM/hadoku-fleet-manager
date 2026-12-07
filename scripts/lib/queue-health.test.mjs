@@ -527,12 +527,12 @@ test('#6: a pending run whose jobs could not be read is INVISIBLE — the strict
 });
 
 // Wave gates1 (2026-11-08), item 2. The PRIMARY run/pending listing path
-// (`readRunsOnce`/`runsIn`) was already reporting a spent budget correctly:
+// (`readRuns`/`runsIn`) was already reporting a spent budget correctly:
 // all 11 real `gh: API rate limit exceeded` failures in
 // `~/.pm2/logs/mgmt-api-error__2026-11-0*.log` read "could not read the queue
 // for 33 repo(s): ... exit 1: gh: API rate limit exceeded ... (attempt 2/2)"
 // — could-not-look, with the reason, exactly as intended. `isRateLimitFailure`
-// (and the sweep-wide `budgetSpentReason` guard it feeds in
+// (and the sweep-wide guard in `queue-read-guard.mjs` it feeds in
 // check-queue-health.mjs) fixes two different things instead: (a) stops the
 // REST of that sweep's repos from retrying 2x each into a budget already
 // known spent, and (b) closes a LATENT gap in `readJobs`/`repoRunners` (the

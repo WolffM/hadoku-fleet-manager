@@ -69,7 +69,6 @@ import {
 	summarisePending,
 	summariseUnlisted,
 	queueFindings,
-	readQueuedWithRetry,
 	isSaturated,
 	visibleRunningJobs,
 	wedgedClaws,
@@ -78,13 +77,15 @@ import {
 	FAIL_SECONDS,
 } from './lib/queue-health.mjs';
 import { MAX_QUEUED_MS } from '../dist/lib/queue-thresholds.js';
+import { mapConcurrent, SWEEP_CONCURRENCY } from '../dist/lib/concurrency.js';
 import { backstopNodeNames } from '../dist/lib/node-role.js';
 import { nodeOf } from '../dist/runners/census.js';
 import { readJobQueued } from '../dist/runners/job-queued-log.js';
 import { loadManifest } from './lib/fleet-exec.mjs';
 import { carryHolds, drainHoldContext, describeDrainHold } from './lib/queue-drain-hold.mjs';
 import { createEmitter } from './lib/emit.mjs';
-import { readRunsOnce, readUnfilteredOnce } from './lib/queue-run-reads.mjs';
+import { readRunJobs, readRuns, readUnfiltered } from './lib/queue-run-reads.mjs';
+import { createReadGuard } from './lib/queue-read-guard.mjs';
 import { describeUnplaceable, markUnplaceable } from './lib/queue-unplaceable.mjs';
 import { markAdmissionFull } from './lib/queue-admission-full.mjs';
 import { isRateLimitFailure } from './lib/gh-reserve.mjs';
@@ -100,53 +101,18 @@ const READ_TIMEOUT_MS = 20_000;
 /** Long enough for a blip to pass, short enough to be invisible at a 0.13% rate. */
 const RETRY_DELAY_MS = 1_000;
 
-/** Synchronous sleep. The sweep is serial and sync; a promise cannot help here. */
+/** Synchronous sleep, for the reads that are still sync (runners, holders). */
 function sleepSync(ms) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * Once ANY read this sweep is confirmed to be GitHub's PRIMARY rate limit,
- * every further read is skipped rather than retried or re-attempted.
- *
- * The PRIMARY run/pending listing path was already reporting this correctly
- * as could-not-look, with the reason (see `isRateLimitFailure`'s doc for the
- * 11 real 2026-11-01..11-08 examples) — this is an EFFICIENCY fix, not a
- * correctness one for that path. A spent hourly budget is one fact about the
- * TOKEN, not a fault in the next repo or run — `src/lib/github-client-blackout.ts`
- * already suppresses runner-health's fetch-based calls on exactly this basis.
- * This sweep shells out to `gh` directly and does not share that module's
- * in-memory state (it is a fresh process every run), so it keeps its own
- * sweep-scoped flag: cheap, and it only needs to last one sweep. Without it,
- * every OTHER repo's listings this sweep, plus one jobs/runners read per old
- * run, would retry into the same wall for the rest of the sweep — burning
- * wall clock and the budget's own recovery window on calls that cannot come
- * out differently before the reset. The 2026-11-01 incident alone would have
- * cost up to 33 repos x 2 attempts of wasted retries past the first.
- */
-let budgetSpentReason = null;
-
-/**
- * Run one retried read, honouring (and arming) the sweep-wide budget guard
- * above. `label` names what was skipped, so a repo or run that never got a
- * real attempt still says why in its own reason text.
- */
-function guardedRead(repo, label, readOnce) {
-	if (budgetSpentReason) {
-		return {
-			ok: false,
-			reason:
-				`GitHub's primary rate limit was already spent this sweep (${budgetSpentReason}) — ` +
-				`${label} not attempted`,
-		};
-	}
-	const read = readQueuedWithRetry(repo, readOnce, {
-		sleep: () => sleepSync(RETRY_DELAY_MS),
-		timeoutMs: READ_TIMEOUT_MS,
-	});
-	if (!read.ok && isRateLimitFailure(read.reason)) budgetSpentReason = read.reason;
-	return read;
-}
+/** Every read's retry and the sweep-wide rate-limit stop: lib/queue-read-guard.mjs. */
+const guard = createReadGuard({
+	timeoutMs: READ_TIMEOUT_MS,
+	retryDelayMs: RETRY_DELAY_MS,
+	sleepSync,
+});
+const guardedRead = guard.read;
 
 /**
  * One repo's runs in one status, `queued` or `pending`.
@@ -154,7 +120,7 @@ function guardedRead(repo, label, readOnce) {
  * `{ ok: false, reason }` = COULD NOT LOOK, which is never a pass.
  */
 function runsIn(repo, status) {
-	return guardedRead(repo, `${status} listing`, (r) => readRunsOnce(r, status, READ_TIMEOUT_MS));
+	return guard.readAsync(repo, `${status} listing`, (r) => readRuns(r, status, READ_TIMEOUT_MS));
 }
 
 let roster = [];
@@ -176,18 +142,6 @@ if (!roster.length) {
 	process.exit(1);
 }
 
-/**
- * One jobs read, unretried — `readJobs` below is the retried, classified
- * caller. Throws on any `gh`/parse failure; `guardedRead` turns that into a
- * reason via the same `describeReadFailure` every other read in this gate
- * uses, rather than the bare `err.message.split('\n')[0]` this used to log,
- * which for `execFileSync` is literally the string `"Command failed: gh api
- * ..."` — the actual reason (`err.stderr`) is the NEXT line of `message`, and
- * that single `.split('\n')[0]` threw it away before anything could ever see
- * "rate limit" in it. LATENT, not observed: nothing in the logs shows this
- * read ever actually hit a rate limit (see `isRateLimitFailure`'s doc) — this
- * closes the gap before the day it does (wave gates1, 2026-11-08).
- */
 // WHEN EACH JOB WAS QUEUED, by its webhook delivery (queuedSinceOf in
 // lib/queue-health.mjs). Read once per sweep. A missing directory, torn line or
 // unreadable day file only removes credit, never adds it, so each is logged and
@@ -200,22 +154,9 @@ for (const u of queuedLog.unreadable) log(`  queued-delivery record unreadable: 
 /** Job id → {repo, heldSec}: jobs aged from their delivery, not their creation. */
 const heldJobs = new Map();
 
-function readJobsOnce(repo, id) {
-	const out = execFileSync(
-		'gh',
-		[
-			'api',
-			`repos/${repo}/actions/runs/${id}/jobs?per_page=100`,
-			'-q',
-			'{total: .total_count, ' +
-				'queued: [.jobs[] | select(.status == "queued") | {id, name, labels, created_at}], ' +
-				'running: ([.jobs[] | select(.status == "in_progress" or .status == "completed")] | length), ' +
-				'inProgress: [.jobs[] | select(.status == "in_progress") | ' +
-				'{runner: .runner_name, name, startedAt: .started_at}]}',
-		],
-		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_TIMEOUT_MS }
-	);
-	const doc = JSON.parse(out);
+/** One jobs read, unretried; `readJobs` below is the retried, classified caller. */
+async function readJobsOnce(repo, id) {
+	const doc = await readRunJobs(repo, id, READ_TIMEOUT_MS);
 	const n = Number(doc.total);
 	const queued = Array.isArray(doc.queued) ? doc.queued : undefined;
 	const { since: firstQueued, held } = queuedSinceOf(queued, queuedLog.queuedAt);
@@ -245,8 +186,8 @@ function readJobsOnce(repo, id) {
  * blip, a one-off timeout) keeps the original soft default: it is low-risk for
  * a single run and does not warrant failing the whole sweep over it.
  */
-function readJobs(repo, id) {
-	const read = guardedRead(repo, `jobs for run ${id}`, () => readJobsOnce(repo, id));
+async function readJobs(repo, id) {
+	const read = await guard.readAsync(repo, `jobs for run ${id}`, () => readJobsOnce(repo, id));
 	if (read.ok) return read.created;
 	if (isRateLimitFailure(read.reason)) {
 		unreadable.push({ repo, reason: `jobs for run ${id}: ${read.reason}` });
@@ -382,8 +323,17 @@ const runs = [];
 const pendingRuns = [];
 const unreadable = [];
 
-for (const repo of roster) {
-	const read = runsIn(repo, 'queued');
+// WHERE A SWEEP'S TIME GOES (fleet-manager#215), in `--json` as `phaseMs`.
+const startedAt = Date.now();
+const phaseMs = {};
+// Every repo's two listings, SWEEP_CONCURRENCY at a time, then read in roster
+// order. `pending` is asked only of a repo whose `queued` listing answered.
+const listed = await mapConcurrent(roster, SWEEP_CONCURRENCY, async (repo) => {
+	const queued = await runsIn(repo, 'queued');
+	return { repo, queued, pending: queued.ok ? await runsIn(repo, 'pending') : null };
+});
+phaseMs.listings = Date.now() - startedAt;
+for (const { repo, queued: read, pending } of listed) {
 	if (!read.ok) {
 		unreadable.push({ repo, reason: read.reason });
 		continue;
@@ -392,7 +342,6 @@ for (const repo of roster) {
 		const [id, createdAt] = line.split(' ');
 		runs.push({ repo, id, createdAt });
 	}
-	const pending = runsIn(repo, 'pending');
 	if (!pending.ok) {
 		unreadable.push({ repo, reason: `pending listing: ${pending.reason}` });
 	} else {
@@ -408,10 +357,16 @@ for (const repo of roster) {
 const sweptAt = Date.now();
 // A run every carrier of which is under a dated drain is HELD, not stranded (#186).
 const drainHold = drainHoldContext(log, sweptAt);
+const pastFloor = (r) => (sweptAt - Date.parse(r.createdAt)) / 1000 > FAIL_SECONDS;
+// Every run past the floor, queued or pending, has its jobs read concurrently.
+const jobsOf = new Map();
+await mapConcurrent([...runs, ...pendingRuns].filter(pastFloor), SWEEP_CONCURRENCY, async (r) =>
+	jobsOf.set(r, await readJobs(r.repo, r.id))
+);
+phaseMs.jobs = Date.now() - sweptAt;
 for (const r of runs) {
-	const ageSec = (sweptAt - Date.parse(r.createdAt)) / 1000;
-	if (ageSec > FAIL_SECONDS) {
-		const jobs = readJobs(r.repo, r.id);
+	if (pastFloor(r)) {
+		const jobs = jobsOf.get(r);
 		r.jobless = jobs.jobless;
 		r.started = jobs.started;
 		r.queuedSince = jobs.queuedSince;
@@ -532,8 +487,8 @@ function holderLive(r, name) {
 // The same floor for pending runs: a run held by its concurrency group is
 // usually well under it, so a healthy fleet pays nothing here either.
 for (const r of pendingRuns) {
-	if ((sweptAt - Date.parse(r.createdAt)) / 1000 > FAIL_SECONDS) {
-		const jobs = readJobs(r.repo, r.id);
+	if (pastFloor(r)) {
+		const jobs = jobsOf.get(r);
 		r.jobless = jobs.jobless;
 		r.started = jobs.started;
 		r.queuedSince = jobs.queuedSince;
@@ -556,16 +511,19 @@ for (const r of pendingRuns) {
 // never `unreadable`: while `unlisted` is advisory, its own read failing must
 // not move the verdict either.
 const unfiltered = [];
-for (const repo of roster) {
-	const read = guardedRead(repo, 'unfiltered listing', () =>
-		readUnfilteredOnce(repo, READ_TIMEOUT_MS)
-	);
+const unfilteredFrom = Date.now();
+const unfilteredReads = await mapConcurrent(roster, SWEEP_CONCURRENCY, (repo) =>
+	guard.readAsync(repo, 'unfiltered listing', () => readUnfiltered(repo, READ_TIMEOUT_MS))
+);
+for (const [i, read] of unfilteredReads.entries()) {
 	if (read.ok) unfiltered.push(...read.created);
 	else
 		log(
-			`  could not read the unfiltered listing for ${repo}: ${read.reason} — unlisted not checked`
+			`  could not read the unfiltered listing for ${roster[i]}: ${read.reason} — unlisted not checked`
 		);
 }
+phaseMs.unfiltered = Date.now() - unfilteredFrom;
+phaseMs.total = Date.now() - startedAt;
 
 // ONE CLOCK FOR THE VERDICT: `sweptAt`, read the moment the filtered listings
 // finished, which is when the queue was last observed.
@@ -621,9 +579,14 @@ const summary = {
 	unlisted: unlisted.length,
 	unreadable: unreadable.length,
 	failSeconds: FAIL_SECONDS,
+	// Additive (#215): milliseconds per phase, so a slow sweep says where.
+	phaseMs,
 };
 
-log(`Queue health across ${roster.length} covered repo(s)`);
+log(
+	`Queue health across ${roster.length} covered repo(s) in ${phaseMs.total} ms ` +
+		`(listings ${phaseMs.listings}, jobs ${phaseMs.jobs}, unfiltered ${phaseMs.unfiltered})`
+);
 log(
 	`  waiting=${summary.queued}  p50=${summary.p50}s  p95=${summary.p95}s  ` +
 		`oldest=${summary.oldest}s  (fail above ${FAIL_SECONDS}s)`
