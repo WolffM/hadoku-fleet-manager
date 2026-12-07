@@ -23,7 +23,42 @@ export class CouldNotLook extends Error {}
  * It replaced the `ppe-promoter` deploy key, which vanished on 2026-11-15
  * and stalled every promotion until it was re-minted by hand.
  */
-export async function fetchPushToken({ url, serviceKey, fetchImpl = fetch }) {
+export async function fetchPushToken({
+	url,
+	serviceKey,
+	fetchImpl = fetch,
+	retryDelaysMs = PUSH_TOKEN_RETRY_DELAYS_MS,
+	sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+}) {
+	let got;
+	for (let attempt = 0; ; attempt++) {
+		got = await mintOnce(url, serviceKey, fetchImpl);
+		if (typeof got.token === 'string') {
+			// Masked before anything can print it: git's own errors echo nothing of
+			// the header, but a future log line might.
+			if (process.env.GITHUB_ACTIONS === 'true') process.stdout.write(`::add-mask::${got.token}\n`);
+			return got.token;
+		}
+		if (!got.transient || attempt >= retryDelaysMs.length) break;
+		await sleep(retryDelaysMs[attempt]);
+	}
+	const tries = got.transient ? ` (${retryDelaysMs.length + 1} attempts)` : '';
+	throw new CouldNotLook(`${got.why}${tries}`);
+}
+
+/**
+ * The waits before each retry of a mint that failed on the way, not on a
+ * refusal (fleet-manager#172). On 2026-11-26 and 12-03 the broker answered
+ * 502 because ITS call to api.github.com timed out connecting
+ * (`UND_ERR_CONNECT_TIMEOUT`, 10 s): no request reached GitHub, and the next
+ * promoter run a minute later minted fine. A mint is idempotent (another
+ * one-hour token), so trying again is safe. A 4xx is the broker's answer
+ * about the key or the App's grant, and asking again cannot change it.
+ */
+export const PUSH_TOKEN_RETRY_DELAYS_MS = [5_000, 20_000];
+
+/** One mint: `{token}`, or `{why, transient}` for a failure. */
+async function mintOnce(url, serviceKey, fetchImpl) {
 	let res;
 	try {
 		res = await fetchImpl(url, {
@@ -31,18 +66,23 @@ export async function fetchPushToken({ url, serviceKey, fetchImpl = fetch }) {
 			headers: { 'X-User-Key': serviceKey, ...installHeaders(), 'User-Agent': 'fleet-manager-ppe' },
 		});
 	} catch (err) {
-		throw new CouldNotLook(`push token: ${url} unreachable (${err.message})`);
+		return { why: `push token: ${url} unreachable (${err.message})`, transient: true };
 	}
 	const body = await res.json().catch(() => null);
-	if (!res.ok || typeof body?.token !== 'string' || !body.token) {
-		throw new CouldNotLook(
-			`push token: HTTP ${res.status} ${body?.error ?? '(no usable token in the answer)'}`
-		);
-	}
-	// Masked before anything can print it: git's own errors echo nothing of the
-	// header, but a future log line might.
-	if (process.env.GITHUB_ACTIONS === 'true') process.stdout.write(`::add-mask::${body.token}\n`);
-	return body.token;
+	if (res.ok && typeof body?.token === 'string' && body.token) return { token: body.token };
+	return {
+		why: `push token: HTTP ${res.status} ${body?.error ?? '(no usable token in the answer)'}`,
+		transient: res.status >= 500,
+	};
+}
+
+/** Retry waits from `PPE_PUSH_TOKEN_RETRY_MS` (comma-separated ms), else the default. */
+function retryDelaysFrom(env) {
+	if (env.PPE_PUSH_TOKEN_RETRY_MS === undefined) return PUSH_TOKEN_RETRY_DELAYS_MS;
+	return env.PPE_PUSH_TOKEN_RETRY_MS.split(',')
+		.filter((v) => v.trim() !== '')
+		.map((v) => Number(v.trim()))
+		.filter((n) => Number.isFinite(n) && n >= 0);
 }
 
 /**
@@ -112,6 +152,7 @@ export function pushTokenSource(env, fetchImpl) {
 			url: env.PPE_PUSH_TOKEN_URL,
 			serviceKey: env.FLEET_SERVICE_KEY,
 			fetchImpl,
+			retryDelaysMs: retryDelaysFrom(env),
 		}).catch((err) => {
 			pending = null;
 			throw err;

@@ -136,6 +136,10 @@ export const ENV_READS: readonly EnvRead[] = [
 	ci('GIT_CONFIG_KEY_0', 'ppe scripts: the https extraheader key'),
 	ci('GIT_CONFIG_VALUE_0', 'ppe scripts: the App push token as a basic-auth header', true),
 	ci('PPE_PUSH_TOKEN_URL', 'ppe promoter/sync: the mgmt-api push-token verb, set by the workflow'),
+	ci(
+		'PPE_PUSH_TOKEN_RETRY_MS',
+		'ppe promoter/sync: waits before retrying a failed push-token mint (tests set 0)'
+	),
 	ci('PPE_REMOTE', 'ppe promoter/sync remote'),
 	ci('PPE_BRANCH', 'ppe branch name'),
 	ci('PPE_MAIN_BRANCH', 'main branch name'),

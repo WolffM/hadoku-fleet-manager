@@ -22,7 +22,11 @@ async function run(repo, state, extra = {}) {
 	}
 }
 
-const UNMINTABLE = { FLEET_SERVICE_KEY: 'k', PPE_PUSH_TOKEN_URL: 'http://127.0.0.1:1/push-token' };
+const UNMINTABLE = {
+	FLEET_SERVICE_KEY: 'k',
+	PPE_PUSH_TOKEN_URL: 'http://127.0.0.1:1/push-token',
+	PPE_PUSH_TOKEN_RETRY_MS: '0,0',
+};
 
 test('a token URL with no service key is refused before touching anything', async () => {
 	assert.equal(await main({ GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 'x' }), 1);

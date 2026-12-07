@@ -25,7 +25,11 @@ function botPush(repo, file, content) {
 	return sha;
 }
 
-const UNMINTABLE = { FLEET_SERVICE_KEY: 'k', PPE_PUSH_TOKEN_URL: 'http://127.0.0.1:1/push-token' };
+const UNMINTABLE = {
+	FLEET_SERVICE_KEY: 'k',
+	PPE_PUSH_TOKEN_URL: 'http://127.0.0.1:1/push-token',
+	PPE_PUSH_TOKEN_RETRY_MS: '0,0',
+};
 
 async function runWith(repo, extra) {
 	const api = await fakeApi({ checks: {} });
