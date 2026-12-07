@@ -105,6 +105,13 @@ filed naming the session that made it. The package's version is set at
 publish time (the registry's newest plus one patch) and is never hand-edited
 in a commit.
 
+vibeCheck scans the repo too (`.github/workflows/vibecheck.yml`, which the
+platform dispatches at night once enough has changed). It files an issue
+labelled `vibeCheck` for each security hole, leaked secret, vulnerable
+dependency or stretch of dead code it finds; the operator triages them, and
+nothing fixes them automatically. The scan runs only on a runner that has
+earned both `avx2` and `trunk-linters`.
+
 Publishing to GitHub Packages happens on every version bump. The platform's
 own management service installs the new version on its own deploy cycle —
 a push here does not, by itself, restart anything that is running it.
