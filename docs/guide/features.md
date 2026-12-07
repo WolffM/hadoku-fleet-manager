@@ -488,6 +488,13 @@ third-party action is counted, not read. A repo with no
 header or externals auditors to say, which is a fact about that repo, not a
 gap in the auditor.
 
+**The runner labels a workflow may ask for** are published as
+`manifests/runner-labels.json`: every capability label, the three labels
+GitHub puts on every self-hosted runner, and the `lane-*` pattern. It is
+generated from the capability registry (`node scripts/runner-labels.mjs
+--write`) and a test fails when it is stale, so a linter in another repo can
+read it from this public repo and tell a real fleet label from a typo.
+
 ## The operator CLI
 
 **What it does.** One `fleet <subcommand>` command is the whole operator

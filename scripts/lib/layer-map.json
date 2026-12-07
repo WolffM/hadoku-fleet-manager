@@ -836,6 +836,16 @@
     "layer": "config"
   },
   {
+    "glob": "scripts/lib/runner-labels.mjs",
+    "layer": "config",
+    "why": "#224: the routable runner-label roster as data, derived only from capability-labels.ts (config) for manifests/runner-labels.json."
+  },
+  {
+    "glob": "scripts/runner-labels.mjs",
+    "layer": "automation",
+    "why": "#224: regenerator CLI for manifests/runner-labels.json, the same maintenance bucket as file-size-debt.mjs."
+  },
+  {
     "glob": "scripts/lib/capability-seeds.mjs",
     "layer": "config"
   },

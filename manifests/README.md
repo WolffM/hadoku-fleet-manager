@@ -97,3 +97,11 @@ copy it there alongside the others. The loader will tell you which path it
 looked at; it does not fall back to a `__dirname` walk and it does not return an
 empty profile set, because a stick written from an empty profile images a node
 into a shape nobody declared and prints a green summary doing it.
+
+## `runner-labels.json` is GENERATED
+
+The routable runner-label roster, for readers outside this package
+(fleet-manager#224: vibeCheck writes actionlint's self-hosted label list from
+it). Regenerate it after a capability change with `pnpm run build && node
+scripts/runner-labels.mjs --write`; `scripts/lib/runner-labels.test.mjs` fails
+while it is stale. It is not a fixture, and nothing in the fleet reads it.
