@@ -3,8 +3,9 @@
  * charged calls — the `meterGhPool(caller, fn)` half of `gh-budget.ts`'s
  * NAMING WHAT IS NOT THIS PROCESS work (fleet-manager#9, 2026-10-27). Split
  * out of `gh-budget.ts` (wave 5r lane C, pure move) to bring that file under
- * the 800-line ceiling; every name here stays re-exported from
- * `gh-budget.ts`, so no importer elsewhere needed to change.
+ * the 800-line ceiling. Import it from HERE, never through `gh-budget.ts`:
+ * this file imports `lib/github-client.ts`, which imports `gh-budget.ts`, so
+ * a re-export there closed a runtime import cycle (fleet-manager#227/#229).
  *
  * The window bookkeeping (`windows`, `lastWindowByToken`, `loadBooks`,
  * `saveBooks`, `openWindow`, `absorbReading`, `windowFor`, `closeSuperseded`,

@@ -75,8 +75,8 @@ export { noteCronStart, noteCronEnd } from './node-reservation.js';
 
 /** mgmt-api wraps each cron dispatch in this, so the GitHub budget's books can
  *  name what a cron spent outside this process (fleet-manager#9). */
-export { meterGhPool } from './gh-budget.js';
-export type { GhPoolReading } from './gh-budget.js';
+export { meterGhPool } from './gh-budget-pool.js';
+export type { GhPoolReading } from './gh-budget-pool.js';
 
 /** The job schedule declaration (wave 5e). mgmt-api's in-process staleness watcher feature-detects this — an installed copy from before 2026-10-31 will not have it. */
 export { JOB_REGISTRY, cadencePeriodMs, parseDurationMs } from './lib/job-registry.js';

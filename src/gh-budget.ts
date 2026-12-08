@@ -61,7 +61,7 @@
  * overnight, 1,100-1,900/h by day, and the whole of the 10-25 blackout. Two
  * things now narrow it, and neither guesses:
  *
- *   - `meterGhPool(caller, fn)`. mgmt-api wraps each cron dispatch in it. It
+ *   - `meterGhPool(caller, fn)` (in `gh-budget-pool.ts`). mgmt-api wraps each cron dispatch in it. It
  *     reads `GET /rate_limit` (which GitHub does not charge) before and after,
  *     and books the rise minus this process's own charged calls in between.
  *     Crons overlap, and a cron is charged with whatever else ran beside it, so
@@ -324,14 +324,6 @@ export function getGhBudgetSnapshot(nowMs = Date.now()): FleetGithubBudget[] {
 		restarts: w.restarts,
 	}));
 }
-
-/**
- * The shared-pool metering (`readGhPool`/`meterGhPool`), moved to
- * `gh-budget-pool.ts` (wave 5r lane C, pure move) to bring this file under
- * the 800-line ceiling. Re-exported so every existing importer — `index.ts`
- * among them — compiles unchanged.
- */
-export { meterGhPool, type GhPoolReading } from './gh-budget-pool.js';
 
 /** The top spenders across every open window, for a line that has no room for more. */
 export function ghBudgetSummary(): string {
