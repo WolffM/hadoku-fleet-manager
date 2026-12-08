@@ -110,10 +110,17 @@ const MINTERS = [
 	},
 ];
 
-function mint(m, home, url) {
+function mint(m, home, url, extra = {}) {
 	return execFileSync('bash', ['-c', nodeScriptText(m.script), m.script], {
 		encoding: 'utf8',
-		env: { PATH: process.env.PATH, HOME: home, RESET: '1', RUNNER_TARBALL_URL: url, ...m.env },
+		env: {
+			PATH: process.env.PATH,
+			HOME: home,
+			RESET: '1',
+			RUNNER_TARBALL_URL: url,
+			...m.env,
+			...extra,
+		},
 	});
 }
 const version = (dir) =>
@@ -168,6 +175,36 @@ for (const m of MINTERS) {
 		assert.equal(version(payloadOf(home)), '2.336.0');
 		assert.match(out, new RegExp(m.ready), out);
 	});
+
+	// HOST_PACE (fleet-manager#68) is written by slot_pace_env, which both
+	// minters call. Each minter held its own copy until fleet-manager#234, and
+	// only the JIT one had a test, so this runs both.
+	test(`${m.name}: HOST_PACE/HOST_PACE_CLASS are written once, the newest mint wins, and a malformed pace writes nothing`, () => {
+		const home = node('2.338.1');
+		const url = release('2.338.1');
+		const pace = () =>
+			readFileSync(join(m.slot(home), '.env'), 'utf8')
+				.split('\n')
+				.filter((l) => l.startsWith('HOST_PACE'));
+		const paced = (HOST_PACE, HOST_PACE_CLASS) => {
+			const out = mint(m, home, url, { HOST_PACE, HOST_PACE_CLASS });
+			assert.match(out, new RegExp(m.ready), out);
+		};
+
+		assert.match(mint(m, home, url), new RegExp(m.ready));
+		assert.deepEqual(pace(), [], 'a mint that carried no pace writes none');
+
+		paced('1.42', 'slow');
+		assert.deepEqual(pace(), ['HOST_PACE=1.42', 'HOST_PACE_CLASS=slow']);
+		paced('1.12', 'normal');
+		assert.deepEqual(pace(), ['HOST_PACE=1.12', 'HOST_PACE_CLASS=normal']);
+
+		// Neither is a value the dispatcher could have sent: the previous pace
+		// stays and nothing is appended.
+		paced('1;x', 'normal');
+		paced('2.00', 'fast');
+		assert.deepEqual(pace(), ['HOST_PACE=1.12', 'HOST_PACE_CLASS=normal']);
+	});
 }
 
 test('a slot still linked to the OLD payload keeps working: removing the old tree only unlinks names', () => {
@@ -194,4 +231,21 @@ test('the payload functions are defined once, in runner-payload.sh', () => {
 		(f) => f.endsWith('.sh') && defines.test(readFileSync(join(SCRIPTS, f), 'utf8'))
 	);
 	assert.deepEqual(holders, ['runner-payload.sh']);
+});
+
+test("a slot's .env writers are defined once, in runner-payload.sh, and both minters call them", () => {
+	// The HOST_PACE writer was 19 identical lines in each minter until
+	// fleet-manager#234. A script that defines its own slot_*_env, or spells a
+	// HOST_PACE assignment again, is a second writer of the same .env lines.
+	const writes = /^slot_[a-z]+_env\(\) \{|\bHOST_PACE(_CLASS)?=/m;
+	const holders = readdirSync(SCRIPTS).filter(
+		(f) => f.endsWith('.sh') && writes.test(readFileSync(join(SCRIPTS, f), 'utf8'))
+	);
+	assert.deepEqual(holders, ['runner-payload.sh']);
+	for (const minter of MINTERS) {
+		const text = readFileSync(join(SCRIPTS, minter.script), 'utf8');
+		for (const call of ['slot_cargo_env "$DIR"', 'slot_pace_env "$DIR"']) {
+			assert.ok(text.includes(`\n${call}`), `${minter.script} calls ${call}`);
+		}
+	}
 });

@@ -183,3 +183,25 @@ slot_cargo_env() { # $1 = the slot directory, whose .env gets the two lines
 	mv "$1/.env.tmp" "$1/.env"
 	printf 'CARGO_HOME=%s\nCARGO_INSTALL_ROOT=%s\n' "$sce_home" "$HOME/.cargo" >>"$1/.env"
 }
+
+# THE NODE'S PACE (fleet-manager#68). The node's measured speed, from the
+# dispatcher's speed model at mint time: `factorOf`, 1.0 typical, higher
+# slower, and the tier (normal|slow|unknown). A job reads them from its env to
+# scale a fixed time budget, by max(1, HOST_PACE). Written only when the mint
+# carried one, and only in a form the dispatcher could have sent; anything else
+# leaves the slot's .env as it was rather than handing a job a string.
+#
+# Both minters carried their own copy of this until 2026-12-08
+# (fleet-manager#234), and only the JIT one was ever run by a test.
+slot_pace_env() { # $1 = the slot directory, whose .env gets the two lines
+	[ -n "${HOST_PACE:-}" ] || return 0
+	[[ "$HOST_PACE" =~ ^[0-9]{1,2}\.[0-9]{2}$ ]] || return 0
+	case "${HOST_PACE_CLASS:-}" in
+	normal | slow | unknown) ;;
+	*) return 0 ;;
+	esac
+	touch "$1/.env"
+	grep -v -e '^HOST_PACE=' -e '^HOST_PACE_CLASS=' "$1/.env" >"$1/.env.tmp" 2>/dev/null || : >"$1/.env.tmp"
+	mv "$1/.env.tmp" "$1/.env"
+	printf 'HOST_PACE=%s\nHOST_PACE_CLASS=%s\n' "$HOST_PACE" "$HOST_PACE_CLASS" >>"$1/.env"
+}
