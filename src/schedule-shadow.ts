@@ -79,7 +79,7 @@ export function readProfiles(text: string): { profiles: ShadowProfile[]; unclock
 	if (!Array.isArray(doc.profiles)) throw new Error('profiles.json has no profiles array');
 	const profiles: ShadowProfile[] = [];
 	const unclocked: string[] = [];
-	for (const p of doc.profiles as Array<Record<string, unknown>>) {
+	for (const p of doc.profiles as Record<string, unknown>[]) {
 		const name = String(p.name);
 		const schedule = (p.schedule ?? {}) as Record<string, unknown>;
 		if (typeof schedule.cron !== 'string') {
@@ -89,7 +89,7 @@ export function readProfiles(text: string): { profiles: ShadowProfile[]; unclock
 		const tz = typeof schedule.timezone === 'string' ? schedule.timezone : 'Etc/UTC';
 		// A zone the runtime does not know throws here, at read time.
 		new Intl.DateTimeFormat('en-US', { timeZone: tz });
-		const jobs = ((p.jobs ?? []) as Array<Record<string, unknown>>).map((j) => {
+		const jobs = ((p.jobs ?? []) as Record<string, unknown>[]).map((j) => {
 			const url = (j.http as { url?: unknown } | undefined)?.url;
 			return typeof url === 'string'
 				? decodeURIComponent(url.slice(url.lastIndexOf('/') + 1))
