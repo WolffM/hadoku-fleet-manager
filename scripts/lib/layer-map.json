@@ -2670,6 +2670,13 @@
     "why": "Wave shrink-1 lane D, pure move: doctorFindings' reboot/runner-units/failed-units/pm2-claims/bootcamp-pointer judgement. Same bucket as doctor-findings.mjs itself."
   },
   {
+    "glob": "scripts/lib/queue-health-fixtures.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "fleet-manager#214: the rig for the suites that run the whole checker against a fake gh (roster, scratch state dir, the sweep), shared by queue-health-clock.test.mjs and queue-health-pending.test.mjs. Same bucket as egress-slices-fixtures.mjs; the gate it spawns, scripts/check-queue-health.mjs, is observation."
+  },
+  {
     "glob": "scripts/lib/egress-slices-fixtures.mjs",
     "layer": "domain",
     "domain": "observation",

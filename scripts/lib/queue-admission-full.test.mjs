@@ -15,6 +15,7 @@ import { refusalFor } from '../../dist/runners/placement-refusal.js';
 import { summariseQueue, queueFindings } from './queue-health.mjs';
 import {
 	SERVING_WINDOW_MS,
+	SLOT_GRACE_MS,
 	SNAPSHOT_FRESH_MS,
 	admissionFullJudgement,
 	admissionFullVerdicts,
@@ -250,4 +251,98 @@ test('each run not called full says which condition failed, on which job (#214)'
 	const both = admissionFullJudgement([held(23), minted(40)], jobs(), NOW);
 	assert.equal(both.why.has(RUN), false);
 	assert.deepEqual(both.full, admissionFullVerdicts([held(23), minted(40)], jobs(), NOW));
+});
+
+// --- reopened 2026-12-08: the gap between two jobs, and a slot just given ---
+
+// claw-8 on 2026-12-07: one job at a time on its CI line, so it refuses every
+// other job for memory while it runs one, and reads busy 0 between jobs.
+const CI_LINE =
+	"memory: CI line: claw-8's CI slice throttles at 6699MB (memory.high), which holds 1 job(s) at 4096MB each, and 1 run here";
+const withClaw8 = (reason) =>
+	REFUSED.map((r) => (r.node === 'claw-8' ? { node: 'claw-8', reason } : r));
+const claw8Busy = (busy) => CAPACITY.map((f) => (f.node === 'claw-8' ? fig('claw-8', busy, 2) : f));
+
+test('a node between two jobs is still serving: one idle figure is not "ran nothing in 5 min"', () => {
+	// 23:10:15Z: refused at 23:06:56 with claw-8 running 1; the newest figures,
+	// 23:10:12, caught claw-8 in the 50 s between that job and the next.
+	const refused = held(199, { refused: withClaw8(CI_LINE) });
+	const gap = { ...minted(3), capacity: claw8Busy(0) };
+	assert.ok(admissionFullVerdicts([refused, gap], jobs(), NOW).has(RUN));
+	// Idle for the whole window, it is the fault the rule keeps: nothing fresh ran there.
+	const old = SNAPSHOT_FRESH_MS / 1000 + 60;
+	const idle = { ...minted(3), capacity: claw8Busy(0) };
+	assert.match(
+		admissionFullJudgement([held(old, { refused: withClaw8(CI_LINE) }), idle], jobs(), NOW).why.get(
+			RUN
+		),
+		/: claw-8 refused it for load but ran nothing and took no mint in 5 min$/
+	);
+});
+
+test('a memory refusal written in that gap carries busy 0 in its own row, and is load all the same', () => {
+	// filetransfer `check` at 23:10:12Z: claw-8 busy 0, heavyJobs 1, "1 run here".
+	const ran = { ...minted(200), capacity: claw8Busy(1) };
+	const inGap = held(3, { refused: withClaw8(CI_LINE), capacity: claw8Busy(0) });
+	assert.ok(admissionFullVerdicts([ran, inGap, minted(40)], jobs(), NOW).has(RUN));
+	// With no job on the node anywhere in the window it stays open: tmpfs debris, a stale mark.
+	const never = { ...minted(200), capacity: claw8Busy(0) };
+	assert.match(
+		admissionFullJudgement([never, inGap], jobs(), NOW).why.get(RUN),
+		/: claw-8 refused it for neither load nor fit \(memory: CI line/
+	);
+	assert.equal(classifyRefusal(CI_LINE, fig('claw-8', 0, 2)), 'open');
+	assert.equal(classifyRefusal(CI_LINE, fig('claw-8', 0, 2), true), 'load');
+	assert.equal(classifyRefusal('at capacity: 2/2 in flight', fig('n', 1, 2), true), 'open');
+});
+
+const slot = (sec, kind, over = {}) => ({
+	at: at(sec),
+	kind,
+	runId: Number(RUN),
+	jobId: JOB,
+	jobName: 'update',
+	winner: kind === 'in-flight' ? null : 'claw-9',
+	outcome: kind === 'placed' ? 'minted' : null,
+	refused: [],
+	capacity: CAPACITY,
+	...over,
+});
+
+test('a slot just given stands for the refusal before it: reserved, minted, awaited', () => {
+	// 22:50Z: refused 12-16 min, `reserved` 14 s before the sweep.
+	assert.ok(
+		admissionFullVerdicts([held(900), slot(14, 'reserved'), minted(40)], jobs(), NOW).has(RUN)
+	);
+	const minting = [held(900), slot(40, 'reserved'), slot(25, 'placed'), slot(5, 'in-flight')];
+	assert.ok(admissionFullVerdicts([...minting, minted(60)], jobs(), NOW).has(RUN));
+});
+
+test('past the grace the slot is a mint nothing took: the run is back in the p95 (#174)', () => {
+	const why = (records) => admissionFullJudgement(records, jobs(), NOW).why.get(RUN);
+	const late = SLOT_GRACE_MS / 1000 + 30;
+	assert.match(
+		why([held(900), slot(late, 'placed'), slot(late - 20, 'in-flight'), minted(40)]),
+		/^update \(\d+\): latest row `in-flight` at /
+	);
+	// scraper `report`, 23:02-23:42Z: minted five times, each runner taken by
+	// another job. A fresh mint does not restart the grace; only a refusal does.
+	const stolen = [held(900), slot(600, 'placed'), slot(580, 'in-flight'), slot(20, 'placed')];
+	assert.match(why([...stolen, minted(40)]), /latest row `placed` at /);
+	const again = [...stolen, held(15), slot(5, 'reserved')];
+	assert.ok(admissionFullVerdicts([...again, minted(40)], jobs(), NOW).has(RUN), 'refused afresh');
+});
+
+test('a slot with no refusal before it, or a failed mint, stands for nothing', () => {
+	const why = (records) => admissionFullJudgement(records, jobs(), NOW).why.get(RUN);
+	assert.match(why([slot(10, 'placed'), minted(40)]), /latest row `placed` at /);
+	assert.match(why([slot(10, 'reserved'), minted(40)]), /latest row `reserved` at /);
+	const failed = slot(10, 'placed', { outcome: 'mint-failed' });
+	assert.match(why([held(900), failed, minted(40)]), /latest row `placed` at /);
+	// A row of any other kind between the refusal and the slot breaks the run of rows.
+	const gap = slot(30, 'listing-gap');
+	assert.match(
+		why([held(900), gap, slot(10, 'reserved'), minted(40)]),
+		/latest row `reserved` at /
+	);
 });

@@ -22,21 +22,38 @@
  *     not carry, a repo exclusion, a placement floor, a drain, a slow-node
  *     hold), and at least one is LOAD — the isSaturated shape, with the
  *     dispatcher's walk in place of a registration listing;
- *   - each LOAD node is still serving: running a job in the newest figures
- *     the log holds, or minted onto, both within {@link SNAPSHOT_FRESH_MS}. The
+ *   - each LOAD node is still serving: it ran a job in SOME figure the log
+ *     holds, or was minted onto, both within {@link SNAPSHOT_FRESH_MS}. The
  *     refusal itself can be half an hour old (the probe backoff does not
  *     re-record while the node set looks unchanged), so it is not taken on
- *     trust after the node went idle. "Minted onto" because a full node is
- *     refilled within a tick: claw-8 read busy 0/2 at 20:00:18 and 20:01:09 on
- *     2026-12-04 and took a job in the same second both times;
+ *     trust after the node went idle. A WINDOW, NOT THE NEWEST FIGURE: a node
+ *     reads busy 0 between one job ending and the next starting, and the
+ *     newest figure alone called that instant "ran nothing in 5 min". On
+ *     2026-12-07 claw-8 (one job at a time on its CI line) was never idle
+ *     longer than 52 s between 22:00 and 02:00Z; the 23:10:15 sweep landed in
+ *     its 23:10:12-23:11:02 gap and 15 runs refused on a full fleet stayed in
+ *     the p95. A `memory` refusal written in such a gap carries busy 0 in its
+ *     own row for the same reason, so it is judged by the window too;
  *   - the dispatcher MINTED for some other run within {@link SERVING_WINDOW_MS}:
  *     the pool is turning over.
  *
+ * A SLOT JUST GIVEN STANDS FOR THE WAIT BEFORE IT ({@link SLOT_GRACE_MS}). A
+ * job refused for a quarter of an hour gets a `reserved` row the tick a slot
+ * frees, a `placed` one the tick after, and `in-flight` rows until its runner
+ * is up and takes it. A sweep that lands then finds a latest row that is not
+ * a refusal. On 2026-12-07 that was three failures (22:50, 22:51, 01:40Z:
+ * jobs refused 12-16 min, slot picked 14-35 s before the sweep). Such a job
+ * is judged by the refusal before the slot, while the unbroken run of slot
+ * rows since that refusal is younger than the grace. Past it the job is
+ * strict again: a mint nothing took (fleet-manager#174) keeps writing
+ * `in-flight` and re-minting, and that run of rows only gets older. A
+ * `mint-failed` row, or any other kind, clears the refusal at once.
+ *
  * Anything else stays unsaturated: a refusal for a reason not named here
- * (unhealthy, space, memory on an idle node), a job the dispatcher never
- * looked at or has a mint in flight for, a dispatcher that placed nothing, or
- * a log that could not be read. Those are where an outage hides, and they
- * still fail at the 300 s floor.
+ * (unhealthy, space, memory on a node idle for the whole window), a job the
+ * dispatcher never looked at or has a mint in flight for past the grace, a
+ * dispatcher that placed nothing, or a log that could not be read. Those are
+ * where an outage hides, and they still fail at the 300 s floor.
  *
  * NOT A WAY OUT OF THE GATE, same as isSaturated: this only moves a run out
  * of the percentile while it is under the stuck ceiling. Past it, the run is
@@ -59,8 +76,23 @@ export { SERVING_WINDOW_MS };
  */
 export const SNAPSHOT_FRESH_MS = 5 * 60 * 1000;
 
+/**
+ * How long a slot the dispatcher just gave a job stands for the refusals
+ * before it. Measured on the decision log, first slot row to the job's last
+ * row (it left the queue): of 2,960 minted jobs on 2026-12-07/08, 90.8% were
+ * gone in 30 s, 95.4% in 60 s, 97.1% in 90 s (12-05/06: 96.9% of 2,888). The
+ * rest is the tail this gate exists to see: p99 210 s, the longest 34 min.
+ */
+export const SLOT_GRACE_MS = 90 * 1000;
+
 /** The kinds that say "the dispatcher looked and no node would take it". */
 const REFUSED_KINDS = new Set(['unplaceable', 'held']);
+
+/** A slot picked (`reserved`), minted onto (`placed` + `minted`), or that mint awaited (`in-flight`). */
+const isSlotRow = (r) =>
+	r.kind === 'reserved' ||
+	r.kind === 'in-flight' ||
+	(r.kind === 'placed' && r.outcome === 'minted');
 
 /**
  * Refusals that say this node cannot take this job at all, however idle it
@@ -83,17 +115,21 @@ const ELSEWHERE = [
  *
  * @param {string} reason
  * @param {{busy: number, max: number} | undefined} fig
+ * @param {boolean} [served] the node ran a job, or was minted onto, inside
+ *   SNAPSHOT_FRESH_MS: what makes a `memory` refusal load when its own row
+ *   caught the node between two jobs
  * @returns {'load' | 'elsewhere' | 'open'} `open`: nothing here says the node
  *   is full or unfit, so the job could be waiting on a fault.
  */
-export function classifyRefusal(reason, fig) {
+export function classifyRefusal(reason, fig, served = false) {
 	const r = String(reason ?? '');
 	if (ELSEWHERE.some((p) => r.startsWith(p))) return 'elsewhere';
 	const busy = Number(fig?.busy);
 	const max = Number(fig?.max);
 	if (!Number.isFinite(busy)) return 'open';
 	if (r.startsWith('at capacity:')) return busy > 0 && busy >= max ? 'load' : 'open';
-	if (r.startsWith('memory:') || r.startsWith('heavy hold:')) return busy > 0 ? 'load' : 'open';
+	if (r.startsWith('memory:') || r.startsWith('heavy hold:'))
+		return busy > 0 || served ? 'load' : 'open';
 	return 'open';
 }
 
@@ -129,9 +165,13 @@ const jobLabel = (row, id) => (row?.jobName ? `${row.jobName} (${id})` : `job ${
 export function admissionFullJudgement(records, jobsByRun, nowMs = Date.now()) {
 	const wantedJobs = new Set();
 	for (const ids of jobsByRun.values()) for (const id of ids) wantedJobs.add(String(id));
-	const latestByJob = new Map();
-	/** node → its newest figures, from rows inside SNAPSHOT_FRESH_MS. */
-	const current = new Map();
+	/**
+	 * job → its newest row, the refusal that row may stand on, and when the
+	 * unbroken run of slot rows since that refusal began (SLOT_GRACE_MS).
+	 */
+	const byJob = new Map();
+	/** Nodes that ran a job in some figure inside SNAPSHOT_FRESH_MS. */
+	const ranFresh = new Set();
 	/** Runs minted for within SERVING_WINDOW_MS. */
 	const minted = new Set();
 	/** Nodes minted onto within SNAPSHOT_FRESH_MS. */
@@ -139,14 +179,27 @@ export function admissionFullJudgement(records, jobsByRun, nowMs = Date.now()) {
 	for (const r of records) {
 		const t = Date.parse(r.at);
 		const job = r.jobId == null ? undefined : String(r.jobId);
-		if (job !== undefined && wantedJobs.has(job)) latestByJob.set(job, r);
+		if (job !== undefined && wantedJobs.has(job)) {
+			const h = byJob.get(job) ?? { latest: r, refusal: null, slotSince: null };
+			h.latest = r;
+			if (REFUSED_KINDS.has(r.kind) && r.refused?.length) {
+				h.refusal = r;
+				h.slotSince = null;
+			} else if (isSlotRow(r)) {
+				h.slotSince ??= t;
+			} else {
+				h.refusal = null;
+				h.slotSince = null;
+			}
+			byJob.set(job, h);
+		}
 		const fresh = nowMs - t <= SNAPSHOT_FRESH_MS;
-		if (fresh) for (const f of r.capacity ?? []) current.set(f.node, f);
+		if (fresh) for (const f of r.capacity ?? []) if (Number(f.busy) > 0) ranFresh.add(f.node);
 		if (r.kind !== 'placed' || r.outcome !== 'minted' || nowMs - t > SERVING_WINDOW_MS) continue;
 		if (r.runId != null) minted.add(String(r.runId));
 		if (fresh && r.winner) mintedOnto.add(r.winner);
 	}
-	const serving = (node) => Number(current.get(node)?.busy) > 0 || mintedOnto.has(node);
+	const serving = (node) => ranFresh.has(node) || mintedOnto.has(node);
 	const full = new Map();
 	const why = new Map();
 	const servingMin = Math.round(SERVING_WINDOW_MS / 60_000);
@@ -161,12 +214,15 @@ export function admissionFullJudgement(records, jobsByRun, nowMs = Date.now()) {
 		let newest = null;
 		let miss = null;
 		for (const id of jobIds) {
-			const row = latestByJob.get(String(id));
-			const job = jobLabel(row, id);
-			if (!row) {
+			const h = byJob.get(String(id));
+			const job = jobLabel(h?.latest, id);
+			if (!h) {
 				miss = `${job}: no dispatcher row`;
 				break;
 			}
+			// A slot given inside the grace stands for the refusal before it.
+			const slotted = h.refusal && h.slotSince !== null && nowMs - h.slotSince <= SLOT_GRACE_MS;
+			const row = slotted ? h.refusal : h.latest;
 			if (!REFUSED_KINDS.has(row.kind) || !row.refused?.length) {
 				miss = `${job}: latest row \`${row.kind}\` at ${row.at}`;
 				break;
@@ -174,7 +230,7 @@ export function admissionFullJudgement(records, jobsByRun, nowMs = Date.now()) {
 			const figs = new Map((row.capacity ?? []).map((f) => [f.node, f]));
 			let load = 0;
 			for (const { node, reason } of row.refused) {
-				const verdict = classifyRefusal(reason, figs.get(node));
+				const verdict = classifyRefusal(reason, figs.get(node), serving(node));
 				if (verdict === 'open') {
 					miss = `${job}: ${node} refused it for neither load nor fit (${String(reason).slice(0, 60)})`;
 					break;

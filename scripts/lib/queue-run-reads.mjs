@@ -74,6 +74,8 @@ export async function readUnfiltered(repo, timeoutMs) {
 /**
  * One run's jobs, reduced to what the verdict reads: the total, the queued
  * jobs, how many are running or done, and the in-progress ones' runners.
+ * `seen` is how many jobs this one page holds: below `total`, the counts say
+ * nothing about the jobs left out, and "no job is queued" is not known.
  */
 export async function readRunJobs(repo, id, timeoutMs) {
 	return JSON.parse(
@@ -81,7 +83,7 @@ export async function readRunJobs(repo, id, timeoutMs) {
 			[
 				`repos/${repo}/actions/runs/${id}/jobs?per_page=100`,
 				'-q',
-				'{total: .total_count, ' +
+				'{total: .total_count, seen: (.jobs | length), ' +
 					'queued: [.jobs[] | select(.status == "queued") | {id, name, labels, created_at}], ' +
 					'running: ([.jobs[] | select(.status == "in_progress" or .status == "completed")] | length), ' +
 					'inProgress: [.jobs[] | select(.status == "in_progress") | ' +

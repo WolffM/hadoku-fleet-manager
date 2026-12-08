@@ -449,32 +449,79 @@ export function summariseQueue(
  *   - zero jobs: `held`. Waiting on its own group, not on the fleet. Reported, never a finding.
  *   - `groupHeld`: every queued job is held by a JOB-level concurrency group
  *     (see {@link groupHeldJobs}). Also `held`, with `why` saying so.
+ *   - `noneQueued`: the jobs read answered, the run has jobs, and none is
+ *     `queued` or past it. A job waiting for a runner is `queued`; one held by
+ *     its job-level group reads `pending` (hadoku_site job 137323873295,
+ *     2026-11-22, `job-queued-log.ts`), and `needs:` or an approval reads
+ *     `waiting`. No runner can take any of those, which is the dispatcher's
+ *     own split (`runnableJobs`). Also `held`. On 2026-12-07/08 hadoku_site's
+ *     `Update Packages` runs 47932787234 and 47949844382 paged as "jobs
+ *     waiting for a runner" for six sweeps; GitHub delivered each `update`
+ *     job's `queued` event 796 s and 1,230 s after creating it, and each
+ *     started within a second of that (fleet-manager#214).
  *   - a job started: the run status lags its jobs, as for queued runs. Dropped.
- *   - jobs queued, or jobs UNREADABLE: `invisible`, a finding past `failSeconds`,
- *     measured from the first queued job like summariseQueue. An unread run is
- *     counted here because the strict direction is the only safe one for a gate.
+ *   - jobs queued for a runner that are CAPACITY, under `stuckMs`: every
+ *     matching registration busy (`saturated`), the dispatcher refused them on
+ *     a full fleet (`admissionFull`), or a dated drain holds every node that
+ *     could take them (`drainHeld`). The checker sets these exactly as it does
+ *     for a queued run. Reported as `saturated` / `drainHeld`, not a finding:
+ *     the `pending` listing had no such exemption, so cardtable run
+ *     47936935546 (5 jobs `unplaceable` on a full fleet, 22:56-23:42Z) and
+ *     scraper run 47951682268 failed 11 sweeps and carried both @here pages
+ *     of 2026-12-07/08 (#214). Past `stuckMs` the exemption ends, as it does
+ *     for a queued run: the run is `invisible` again and says why.
+ *   - jobs queued otherwise, or jobs UNREADABLE: `invisible`, a finding past
+ *     `failSeconds`, measured from the first queued job like summariseQueue,
+ *     with `why` naming what kept it from being called capacity. An unread run
+ *     is counted here because the strict direction is the only safe one for a
+ *     gate.
  *
  * No zombie band, unlike queued runs: a pending run can be cancelled, so a run
  * here is always something an operator can clear (cancel, then re-run).
  *
- * `runs`: `[{repo, id, createdAt, jobless, started, queuedSince, groupHeld}]`, with the jobs
- * fields set only for runs whose jobs were read.
+ * `runs`: `[{repo, id, createdAt, jobless, started, queuedSince, groupHeld,
+ * noneQueued, saturated, admissionFull, drainHeld, notFullWhy, jobsUnread}]`,
+ * with the jobs fields set only for runs whose jobs were read. `stuckMs`
+ * defaults to 0: a caller that does not state the ceiling exempts nothing.
  */
-export function summarisePending(runs, { nowMs = Date.now(), failSeconds = FAIL_SECONDS } = {}) {
+export function summarisePending(
+	runs,
+	{ nowMs = Date.now(), failSeconds = FAIL_SECONDS, stuckMs = 0 } = {}
+) {
 	const held = [];
 	const invisible = [];
+	const saturated = [];
+	const drainHeld = [];
 	for (const r of runs) {
 		const since = Number.isFinite(Date.parse(r.queuedSince)) ? r.queuedSince : r.createdAt;
 		const ageSec = Math.max(0, Math.round((nowMs - Date.parse(since)) / 1000));
 		if (!Number.isFinite(ageSec) || ageSec <= failSeconds) continue;
-		if (r.jobless === true) held.push({ repo: r.repo, id: r.id, ageSec });
-		else if (r.groupHeld === true)
-			held.push({ repo: r.repo, id: r.id, ageSec, why: 'job concurrency group' });
-		else if (r.started !== true) invisible.push({ repo: r.repo, id: r.id, ageSec });
+		const base = { repo: r.repo, id: r.id, ageSec };
+		const underCeiling = ageSec * 1000 <= stuckMs;
+		if (r.jobless === true) held.push(base);
+		else if (r.groupHeld === true) held.push({ ...base, why: 'job concurrency group' });
+		else if (r.started === true) continue;
+		else if (r.noneQueued === true) held.push({ ...base, why: 'no job queued for a runner' });
+		else if (r.drainHeld) drainHeld.push({ ...base, drainHeld: r.drainHeld });
+		else if (underCeiling && r.saturated === true) saturated.push({ ...base, listed: 'pending' });
+		else if (underCeiling && r.admissionFull) {
+			const { busyNodes, refusals } = r.admissionFull;
+			saturated.push({ ...base, via: 'dispatcher', busyNodes, refusals, listed: 'pending' });
+		} else {
+			const why = r.jobsUnread
+				? `its jobs could not be read: ${r.jobsUnread}`
+				: r.saturated === true || r.admissionFull
+					? 'capacity, but past the stuck ceiling'
+					: r.notFullWhy;
+			invisible.push(why ? { ...base, why } : base);
+		}
 	}
-	held.sort((a, b) => b.ageSec - a.ageSec);
-	invisible.sort((a, b) => b.ageSec - a.ageSec);
-	return { held, invisible };
+	const byAge = (a, b) => b.ageSec - a.ageSec;
+	held.sort(byAge);
+	invisible.sort(byAge);
+	saturated.sort(byAge);
+	drainHeld.sort(byAge);
+	return { held, invisible, saturated, drainHeld };
 }
 
 /**
@@ -584,7 +631,7 @@ export function queueFindings(summary, unreadable = [], failSeconds = FAIL_SECON
 				`cancel, then \`gh run rerun\`: ` +
 				invisible
 					.slice(0, 5)
-					.map((s) => `${s.repo} run ${s.id} ${s.ageSec}s`)
+					.map((s) => `${s.repo} run ${s.id} ${s.ageSec}s` + (s.why ? ` (${s.why})` : ''))
 					.join(', ')
 		);
 	}

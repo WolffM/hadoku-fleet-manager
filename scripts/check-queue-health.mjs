@@ -163,6 +163,7 @@ async function readJobsOnce(repo, id) {
 	for (const h of held) heldJobs.set(h.id, { repo, run: id, heldSec: h.heldSec });
 	return {
 		jobless: Number.isFinite(n) ? n === 0 : undefined,
+		whole: n > 0 && Number(doc.seen) === n,
 		queuedJobs: queued,
 		started: queued !== undefined && queued.length === 0 && Number(doc.running) > 0,
 		queuedSince: firstQueued,
@@ -429,6 +430,13 @@ markUnplaceable(
 // in its live runs. One runs listing plus one jobs read per live run, cached
 // for the sweep; reached only for a pending run past the floor with queued
 // jobs that have no delivery. Unreadable is `undefined`: not held.
+//
+// LIVE IS NOT ONLY `in_progress` (#214). A holder whose own job is waiting for
+// a runner is a `queued` run: hadoku_site `Update Packages` run 47949753789's
+// `update` waited 00:01:57-00:18:58Z on 2026-12-08 for a full fleet, holding
+// the run behind it. Whether that run's job then read `pending` or `queued`
+// was not observed, so both are handled: `noneQueued` in the loop below takes the first,
+// and here the workflow's newest runs are listed and every live one is read.
 const holders = new Map();
 const groupHeldLog = [];
 function readHoldersOnce(repo, workflowId, branch) {
@@ -436,9 +444,9 @@ function readHoldersOnce(repo, workflowId, branch) {
 		'gh',
 		[
 			'api',
-			`repos/${repo}/actions/workflows/${workflowId}/runs?branch=${encodeURIComponent(branch)}&status=in_progress&per_page=20`,
+			`repos/${repo}/actions/workflows/${workflowId}/runs?branch=${encodeURIComponent(branch)}&per_page=30`,
 			'-q',
-			'.workflow_runs[].id',
+			'.workflow_runs[] | select(.status != "completed") | .id',
 		],
 		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_TIMEOUT_MS }
 	)
@@ -492,20 +500,36 @@ for (const r of pendingRuns) {
 		r.jobless = jobs.jobless;
 		r.started = jobs.started;
 		r.queuedSince = jobs.queuedSince;
+		r.jobsUnread = jobs.unreadWhy;
 		const queued = jobs.queuedJobs ?? [];
-		if (!queued.length || !r.workflowId || !r.branch || r.branch === 'null') continue;
-		const groupHeld = groupHeldJobs(queued, {
-			present: queuedLog.present,
-			queuedAt: queuedLog.queuedAt,
-			holderOf: (name) => holderLive(r, name),
-		});
-		if (!groupHeld.size) continue;
-		for (const id of groupHeld) groupHeldLog.push({ repo: r.repo, run: r.id, job: id });
-		const rest = queued.filter((j) => !groupHeld.has(j.id));
-		if (!rest.length) r.groupHeld = true;
-		else r.queuedSince = queuedSinceOf(rest, queuedLog.queuedAt).since ?? r.queuedSince;
+		// Jobs exist, the read answered, and none is `queued`: see summarisePending.
+		r.noneQueued = jobs.whole === true && Array.isArray(jobs.queuedJobs) && !queued.length;
+		if (!queued.length) continue;
+		let rest = queued;
+		if (r.workflowId && r.branch && r.branch !== 'null') {
+			const groupHeld = groupHeldJobs(queued, {
+				present: queuedLog.present,
+				queuedAt: queuedLog.queuedAt,
+				holderOf: (name) => holderLive(r, name),
+			});
+			for (const id of groupHeld) groupHeldLog.push({ repo: r.repo, run: r.id, job: id });
+			rest = queued.filter((j) => !groupHeld.has(j.id));
+			if (!rest.length) r.groupHeld = true;
+			else if (groupHeld.size)
+				r.queuedSince = queuedSinceOf(rest, queuedLog.queuedAt).since ?? r.queuedSince;
+		}
+		if (!rest.length) continue;
+		// The jobs left ARE waiting for a runner, so the run is judged like a
+		// queued one (#214): the same three ways of saying "capacity".
+		r.queuedJobs = rest;
+		r.saturated = isSaturated(rest, repoRunners(r.repo), { isBackstop });
+		r.drainHeld = drainHold.holdOf(r.repo, rest);
 	}
 }
+markAdmissionFull(
+	pendingRuns.filter((r) => r.queuedJobs && !r.saturated && !r.drainHeld),
+	{ stateDir: stateDir(), log, nowMs: sweptAt }
+);
 
 // THE UNFILTERED READ, LAST (see the header). A repo it cannot read is logged,
 // never `unreadable`: while `unlisted` is advisory, its own read failing must
@@ -548,7 +572,12 @@ const now = sweptAt;
 const q = summariseQueue(runs, { stuckMs: MAX_QUEUED_MS, nowMs: now });
 const { waiting, stuck, stranded, zombie, unscheduled, saturated, started, busyPool } = q;
 const { drainHeld, unplaceable } = q;
-const { held, invisible } = summarisePending(pendingRuns, { nowMs: now });
+// A pending run with jobs waiting for a runner that are capacity joins the
+// queued runs' lists (#214): `saturated` and `drainHeld` say both.
+const pending = summarisePending(pendingRuns, { nowMs: now, stuckMs: MAX_QUEUED_MS });
+const { held, invisible } = pending;
+saturated.push(...pending.saturated);
+drainHeld.push(...pending.drainHeld);
 // The unfiltered listing was read after `sweptAt`, so its runs are aged on
 // their own clock: after that read, which no run it returned can postdate.
 const unlisted = summariseUnlisted(
@@ -655,7 +684,11 @@ if (saturated.length) {
 			`not a stall; out of the p95, and busyPool past the stuck ceiling unless a claw is wedged)`
 	);
 	for (const s of saturated.slice(0, 5))
-		log(`    ${s.repo}  ${s.ageSec}s` + (s.via ? `  dispatcher: ${s.refusals}` : ''));
+		log(
+			`    ${s.repo}  ${s.ageSec}s` +
+				(s.listed ? `  (listed ${s.listed})` : '') +
+				(s.via ? `  dispatcher: ${s.refusals}` : '')
+		);
 }
 
 if (invisible.length) {
@@ -663,7 +696,8 @@ if (invisible.length) {
 		`  invisible=${invisible.length} (listed pending with jobs waiting for a runner past ` +
 			"the dispatcher's pending pass, so minting did not help these)"
 	);
-	for (const s of invisible.slice(0, 5)) log(`    ${s.repo}  run ${s.id}  ${s.ageSec}s`);
+	for (const s of invisible.slice(0, 5))
+		log(`    ${s.repo}  run ${s.id}  ${s.ageSec}s${s.why ? `  (${s.why})` : ''}`);
 }
 if (unlisted.length) {
 	log(
@@ -675,8 +709,8 @@ if (unlisted.length) {
 }
 if (held.length) {
 	log(
-		`  held=${held.length} (pending with no jobs — waiting on their own concurrency group, ` +
-			'not on the fleet; not counted)'
+		`  held=${held.length} (pending with no job a runner could take — waiting on a concurrency ` +
+			'group, `needs:` or an approval, not on the fleet; not counted)'
 	);
 	for (const s of held.slice(0, 5))
 		log(`    ${s.repo}  ${s.ageSec}s${s.why ? `  (${s.why})` : ''}`);

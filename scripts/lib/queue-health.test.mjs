@@ -498,7 +498,7 @@ test('#6: a pending run under the floor costs nothing and says nothing', () => {
 		[{ repo: 'WolffM/x', id: '1', createdAt: '2026-10-24T19:15:00Z', jobless: false }],
 		{ nowMs: SWEEP }
 	);
-	assert.deepEqual(p, { held: [], invisible: [] });
+	assert.deepEqual(p, { held: [], invisible: [], saturated: [], drainHeld: [] });
 });
 
 test('#6: a pending run whose job has started is not waiting', () => {
@@ -514,7 +514,7 @@ test('#6: a pending run whose job has started is not waiting', () => {
 		],
 		{ nowMs: SWEEP }
 	);
-	assert.deepEqual(p, { held: [], invisible: [] });
+	assert.deepEqual(p, { held: [], invisible: [], saturated: [], drainHeld: [] });
 });
 
 test('#6: a pending run whose jobs could not be read is INVISIBLE — the strict direction', () => {
@@ -524,6 +524,58 @@ test('#6: a pending run whose jobs could not be read is INVISIBLE — the strict
 	});
 	assert.equal(p.invisible.length, 1);
 	assert.equal(p.held.length, 0);
+});
+
+test("#214: a pending run with jobs waiting for a runner gets the queued run's exemptions, under the ceiling", () => {
+	const base = {
+		repo: 'WolffM/x',
+		createdAt: '2026-10-24T19:00:00Z',
+		jobless: false,
+		started: false,
+	};
+	const full = { busyNodes: ['n'], refusals: 'n: at capacity: 2/2 in flight' };
+	const runs = [
+		{ ...base, id: '1', admissionFull: full },
+		{ ...base, id: '2', saturated: true },
+		{ ...base, id: '3', noneQueued: true },
+		{ ...base, id: '4', notFullWhy: 'check (9): latest row `in-flight` at T' },
+		{ ...base, id: '5', jobsUnread: 'timed out', notFullWhy: 'ignored' },
+	];
+	const p = summarisePending(runs, { nowMs: SWEEP, stuckMs: 3600 * 1000 });
+	assert.deepEqual(
+		p.saturated.map((s) => [s.id, s.via, s.listed]),
+		[
+			['1', 'dispatcher', 'pending'],
+			['2', undefined, 'pending'],
+		]
+	);
+	assert.deepEqual(p.held, [
+		{ repo: 'WolffM/x', id: '3', ageSec: 1050, why: 'no job queued for a runner' },
+	]);
+	assert.deepEqual(
+		p.invisible.map((s) => [s.id, s.why]),
+		[
+			['4', 'check (9): latest row `in-flight` at T'],
+			['5', 'its jobs could not be read: timed out'],
+		]
+	);
+	// The finding carries the reason, as the p95 finding does.
+	const findings = queueFindings({ p95: 0, invisible: p.invisible });
+	assert.match(findings[0], /WolffM\/x run 4 1050s \(check \(9\): latest row `in-flight` at T\)/);
+
+	// A caller that states no ceiling exempts nothing, and past it nothing is exempt.
+	assert.equal(summarisePending(runs, { nowMs: SWEEP }).saturated.length, 0);
+	const past = summarisePending(runs, { nowMs: SWEEP, stuckMs: 1000 * 1000 });
+	assert.equal(past.saturated.length, 0);
+	assert.deepEqual(
+		past.invisible.filter((s) => s.id === '1' || s.id === '2').map((s) => s.why),
+		['capacity, but past the stuck ceiling', 'capacity, but past the stuck ceiling']
+	);
+	// `noneQueued` never outranks a job that started, and a jobless run is still plain `held`.
+	const started = summarisePending([{ ...base, id: '6', noneQueued: true, started: true }], {
+		nowMs: SWEEP,
+	});
+	assert.deepEqual(started.held, []);
 });
 
 // Wave gates1 (2026-11-08), item 2. The PRIMARY run/pending listing path

@@ -18,22 +18,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { chmodSync, existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { tempDir } from './test-tmpdir.mjs';
+import { BUILT, NODE, REPO, stateWithDecisions, sweep } from './queue-health-fixtures.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRIPT = join(ROOT, 'scripts', 'check-queue-health.mjs');
-const BUILT = join(ROOT, 'dist', 'runners', 'decision-log-storage.js');
-
-const REPO = 'WolffM/fixture-queue-repo';
 const RUN = 4_700_000_001;
 const JOB = 146_000_000_001;
-/** Not a fleet node: a fixture named like a real one goes red only on that node. */
-const NODE = 'fixture-node-a';
 
 /**
  * A `gh` that answers the five reads the checker makes, in the shapes its `-q`
@@ -77,13 +69,10 @@ if (url.includes('status=queued')) {
 
 /** The dispatcher refused the job `rowKind` on a full node, and minted another run onto it. */
 function stateWith(rowKind) {
-	const state = tempDir('fleet-qh-state-');
-	const dir = join(state, 'dispatch-decisions');
-	mkdirSync(dir, { recursive: true });
 	const now = Date.now();
 	const at = (agoSec) => new Date(now - agoSec * 1000).toISOString();
 	const capacity = [{ node: NODE, busy: 2, max: 2 }];
-	const rows = [
+	return stateWithDecisions([
 		{
 			v: 1,
 			at: at(60),
@@ -110,38 +99,7 @@ function stateWith(rowKind) {
 				rowKind === 'unplaceable' ? [{ node: NODE, reason: 'at capacity: 2/2 in flight' }] : [],
 			capacity,
 		},
-	];
-	const day = new Date(now).toISOString().slice(0, 10);
-	writeFileSync(join(dir, `${day}.jsonl`), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-	return state;
-}
-
-function manifestsFor() {
-	const dir = tempDir('fleet-qh-manifests-');
-	cpSync(join(ROOT, 'manifests'), dir, { recursive: true });
-	writeFileSync(join(dir, 'fleet-runner-coverage.json'), JSON.stringify({ repos: [REPO] }));
-	return dir;
-}
-
-function sweep(gh, state) {
-	let out;
-	try {
-		out = execFileSync(process.execPath, [SCRIPT, '--json'], {
-			encoding: 'utf8',
-			stdio: ['ignore', 'pipe', 'pipe'],
-			env: {
-				...process.env,
-				PATH: `${gh}:${process.env.PATH}`,
-				FLEET_MANIFEST_DIR: manifestsFor(),
-				HADOKU_STATE_DIR: state,
-				FLEET_USAGE_DIR: 'off',
-			},
-			timeout: 60_000,
-		});
-	} catch (err) {
-		out = err.stdout;
-	}
-	return JSON.parse(out);
+	]);
 }
 
 test('a run that crosses the floor while the sweep reads is aged as of the look (#214)', (t) => {
