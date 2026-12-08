@@ -140,13 +140,24 @@ the `user@` oomd rule are the root half (`pm2-protection/install.sh`,
 `install-oomd-hardening.sh`). Production outranks all of it from
 `system.slice` (its own floor, weights and `MemoryMax`, below).
 
-| tier | cgroup (under `user@1000.service`) | holds                     | CPU/IO weight | memory                                 | other                                       |
-| ---- | ---------------------------------- | ------------------------- | ------------- | -------------------------------------- | ------------------------------------------- |
-| 1    | `session.slice`                    | kwin, plasma, pipewire    | 1000          | Min 1G, Low 2G                         |                                             |
-| 2    | `app.slice`                        | Firefox, Discord, Konsole | 500           | Min 7G, Low 8G, **no caps**            |                                             |
-| 3    | `invoke.slice`                     | InvokeAI                  | 200           | Low 16G; the scope's own High/Max/Swap | oomd `omit`                                 |
-| 4    | `ci.slice`                         | minted CI jobs            | 25            | `ci-runner.slice` High 12G / Max 16G   | oomd kill 50%, io 60/150 MB/s               |
-| 5    | `agents.slice`                     | every Claude session      | 20            | High 28G, Max 36G, Swap 16G            | 10 cores, oomd kill 60%/30s, io 60/150 MB/s |
+| tier | cgroup (under `user@1000.service`) | holds                     | CPU/IO weight             | memory                                 | other                                       |
+| ---- | ---------------------------------- | ------------------------- | ------------------------- | -------------------------------------- | ------------------------------------------- |
+| 1    | `session.slice`                    | kwin, plasma, pipewire    | 1000                      | Min 1G, Low 2G                         |                                             |
+| 2    | `app.slice`                        | Firefox, Discord, Konsole | 500 (Firefox 1000 within) | Min 7G, Low 8G, **no caps**            |                                             |
+| 3    | `invoke.slice`                     | InvokeAI                  | 200                       | Low 16G; the scope's own High/Max/Swap | oomd `omit`                                 |
+| 4    | `ci.slice`                         | minted CI jobs            | 25                        | `ci-runner.slice` High 12G / Max 16G   | oomd kill 50%, io 60/150 MB/s               |
+| 5    | `agents.slice`                     | every Claude session      | 20                        | High 28G, Max 36G, Swap 16G            | 10 cores, oomd kill 60%/30s, io 60/150 MB/s |
+
+**Firefox inside `app.slice`.** `app-firefox@.service.d/priority.conf` gives
+every Firefox KDE launches (`app-firefox@<id>.service`) `CPUWeight=1000`, ten
+times the other apps there. The installer also sets it on the running
+instance, since a reload does not re-weight a live cgroup. Measured on
+2026-12-08 at load 60 on 12 threads: Firefox's video stuttered while its cgroup
+sat about 30% CPU-stalled (`cpu.pressure` some), yet it already got the
+~0.9 cores it asked for. `app.slice`'s 500 had beaten CI and agents on share;
+what remained was wake-up latency. The weight helps it win a CPU on wake-up.
+It does not lift the stall from software h264 decode (no NVIDIA VA-API driver
+on hokon), which only hardware decode removes.
 
 **Why the agents moved out of `app.slice`.** Every limit meant for them hit
 the desktop too, because Firefox and invoke shared their slice. On

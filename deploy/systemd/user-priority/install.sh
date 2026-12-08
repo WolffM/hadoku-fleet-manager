@@ -8,6 +8,7 @@
 #
 #   session.slice  kwin, plasma, pipewire       CPU/IO 1000  Min 1G  Low 2G
 #   app.slice      Firefox, Discord, Konsole    CPU/IO 500   Min 7G  Low 8G, no caps
+#     Firefox      app-firefox@<id>.service     CPU 1000 within app.slice
 #   invoke.slice   InvokeAI                     CPU/IO 200   Low 16G, oomd omit
 #   ci.slice       minted CI jobs               CPU/IO 25    oomd kill, io cap
 #   agents.slice   every Claude session         CPU/IO 20    10 cores, High 28G / Max 36G,
@@ -42,6 +43,7 @@ DRY=0
 FILES=(
 	session.slice.d/priority.conf
 	app.slice.d/desktop.conf
+	app-firefox@.service.d/priority.conf
 	invoke.slice
 	agents.slice
 	tmux-spawn-.scope.d/placement.conf
@@ -92,10 +94,16 @@ stray_claude() {
 	return 0
 }
 
+# Running Firefox instances: KDE starts each as a transient app-firefox@<id>.service.
+firefox_units() {
+	systemctl --user list-units --plain --no-legend --state=active 'app-firefox@*.service' | awk '{print $1}'
+}
+
 if [ "$DRY" = 1 ]; then
 	echo "would move into agents.slice: $(stray_scopes | wc -l) tmux scopes, $(stray_claude | wc -l) claude sessions"
 	systemctl --user show session.slice app.slice invoke.slice agents.slice \
 		-p Id,CPUWeight,MemoryMin,MemoryLow,MemoryHigh,MemoryMax,IOReadBandwidthMax,IOWriteBandwidthMax
+	for u in $(firefox_units); do echo "firefox $u $(systemctl --user show "$u" -p CPUWeight)"; done
 	exit 0
 fi
 
@@ -137,6 +145,10 @@ while read -r dev _; do
 	[ -n "$dev" ] && echo "$dev rbps=max wbps=max riops=max wiops=max" >"$B/app.slice/io.max"
 done <"$B/app.slice/io.max"
 runtime invoke.slice invoke.slice
+mapfile -t ff_props < <(sed -n '/^\[Service\]/,/^\[/{/^[A-Z][A-Za-z]*=/p}' "$SRC/app-firefox@.service.d/priority.conf")
+for u in $(firefox_units); do
+	systemctl --user set-property --runtime "$u" "${ff_props[@]}"
+done
 runtime ci.slice ci.slice.d/priority.conf ci.slice.d/io-cap.conf
 # ManagedOOMPreference is a cgroup xattr written when the unit is realized; a
 # reload does not rewrite it on a live cgroup. invoke's scope gets it from
@@ -186,6 +198,11 @@ for s in session app invoke agents; do
 	echo "$s.slice  cpu.weight=$(cat "$B/$s.slice/cpu.weight") memory.min=$(cat "$B/$s.slice/memory.min") memory.low=$(cat "$B/$s.slice/memory.low") memory.high=$(cat "$B/$s.slice/memory.high") memory.max=$(cat "$B/$s.slice/memory.max") io.max=$(cat "$B/$s.slice/io.max" | tr '\n' ' ')"
 done
 echo "ci.slice      cpu.weight=$(cat "$B/ci.slice/cpu.weight" 2>/dev/null || echo 'n/a (inactive)') io.max=$(cat "$B/ci.slice/io.max" 2>/dev/null || echo 'n/a')"
+for u in $(firefox_units); do
+	w=$(cat "$B/app.slice/$u/cpu.weight" 2>/dev/null || echo missing)
+	echo "$u  cpu.weight=$w"
+	[ "$w" = "${ff_props[0]#CPUWeight=}" ] || { echo "FAIL: $u cpu.weight is $w" >&2; rc=1; }
+done
 echo "dev-usage.timer $(systemctl --user is-active dev-usage.timer)"
 [ "$(cat "$B/app.slice/memory.high")" = max ] || { echo "FAIL: app.slice still has memory.high" >&2; rc=1; }
 [ -z "$(cat "$B/app.slice/io.max")" ] || { echo "FAIL: app.slice still has io.max" >&2; rc=1; }
