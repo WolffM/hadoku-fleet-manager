@@ -26,7 +26,7 @@ import { isMain } from './lib/is-main.mjs';
 import { execFileSync } from 'node:child_process';
 import { readStdinWhole } from './lib/stdin.mjs';
 
-export const PUBLIC_ROOT = '50a64a9ef82510cecce27f53e0e80acbada97a16';
+const PUBLIC_ROOT = '50a64a9ef82510cecce27f53e0e80acbada97a16';
 
 const ZERO = /^0+$/;
 

@@ -72,7 +72,7 @@ const lines = (text) => {
  * The node's facts before anything runs: the root disks and their io.cost
  * state, each tier-1 cgroup's io.weight, Garage's metadata filesystem, fio.
  */
-export const PREFLIGHT_SH = String.raw`set -u
+const PREFLIGHT_SH = String.raw`set -u
 src=$(findmnt -no SOURCE / | head -n1 | sed 's/\[.*//')
 echo "disks $(lsblk -snro MAJ:MIN,TYPE "$src" | awk '$2=="disk"{printf "%s ", $1}')"
 echo "qos $(tr '\n' ';' < /sys/fs/cgroup/io.cost.qos)"
@@ -169,7 +169,7 @@ export function ioCostVerbSh(verb, ioCostText = readFileSync(join(HERE, 'io-cost
 }
 
 /** The CI burst's command: fio for `seconds`, its JSON result to `out`. */
-export const burstCommand = (seconds, out) =>
+const burstCommand = (seconds, out) =>
 	[
 		'd=$HOME/.cache/io-ab-burst; mkdir -p "$d";',
 		`fio --name=ci-burst --directory="$d" --rw=write --bs=1M --size=2G --numjobs=2`,
@@ -182,7 +182,7 @@ export const burstCommand = (seconds, out) =>
  * One window's measurement, in ONE ssh so its clock is the node's: tier 1's
  * io.pressure, the probe in garage.slice for `seconds`, tier 1's again.
  */
-export function windowSh(seconds) {
+function windowSh(seconds) {
 	const snap = (tag) =>
 		TIER1_CGROUPS.map(
 			(c) =>

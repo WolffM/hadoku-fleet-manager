@@ -56,7 +56,7 @@ const CG = '/sys/fs/cgroup';
 const HELPER = '/usr/local/sbin/fleet-io-cost';
 const DEFAULT_WEIGHT = 100;
 /** What `fleet-io-cost slices-on` sets; must match SLICE_WEIGHTS in io-cost.sh. */
-export const SLICE_WEIGHTS = { 'system.slice': 1000, 'user.slice': 100 };
+const SLICE_WEIGHTS = { 'system.slice': 1000, 'user.slice': 100 };
 /** The probe file's size: 4096 distinct 4k blocks to read at random. */
 const PROBE_FILE_MB = 16;
 /** Absolute noise allowance on top of `--band`. */
@@ -97,7 +97,7 @@ export function percentile(xs, p) {
  * another user). They are skipped, never classified, and the result names
  * them so a skipped production or agent cgroup is visible.
  */
-export const unreadable = new Set();
+const unreadable = new Set();
 
 /** A cgroup's io.weight text, or null if absent or unreadable (recorded). */
 const readWeight = (p) => {

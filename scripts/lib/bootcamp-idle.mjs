@@ -19,7 +19,7 @@ import { createLiveDeps } from './refresh-cycle-live.mjs';
  * Two at a time lets the second node's quiet window count while the first is
  * still waiting, and still takes at most two claws out of service.
  */
-export const IDLE_HOLD_CONCURRENCY = 2;
+const IDLE_HOLD_CONCURRENCY = 2;
 
 /**
  * PASS 2 — `--write` RE-TAKES every idle-only measurement PASS 1 took beside a

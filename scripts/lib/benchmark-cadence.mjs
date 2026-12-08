@@ -399,7 +399,7 @@ export async function runCadence({ candidates, deps, measure, log = () => {}, st
  * of this — spawning a real signal in `node --test` is exactly the kind of
  * thing the manager's note anticipated as "awkward".
  */
-export function emergencyUndrainSync(node) {
+function emergencyUndrainSync(node) {
 	execFileSync(
 		process.execPath,
 		[join(dirname(dirname(fileURLToPath(import.meta.url))), 'drain-node.mjs'), node, '--undo'],

@@ -33,7 +33,7 @@
 export const SECURITY_LABEL = 'Debian-Security';
 
 /** Where the two files live; `APT_CONF_D` on the node is the test seam. */
-export const APT_CONF_D = '/etc/apt/apt.conf.d';
+const APT_CONF_D = '/etc/apt/apt.conf.d';
 
 /** The periodic switches, verbatim from node-bootstrap step 10. */
 export const AUTO_UPGRADES_CONF =
@@ -42,7 +42,7 @@ export const AUTO_UPGRADES_CONF =
 	'APT::Periodic::AutocleanInterval "7";\n';
 
 /** Both have to be enabled: one refreshes the lists, the other installs from them. */
-export const APT_TIMERS = ['apt-daily.timer', 'apt-daily-upgrade.timer'];
+const APT_TIMERS = ['apt-daily.timer', 'apt-daily-upgrade.timer'];
 
 const isProse = (k) => k.startsWith('$');
 
