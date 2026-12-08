@@ -7,7 +7,20 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { logger, stateDir } from './host.js';
-import { cutoffIso, type ProbeOrigin } from './job-history-store.js';
+import { cutoffIso } from './job-history-retention.js';
+
+/**
+ * How a manufactured sample was produced. See `JobRecord.probe` (`job-history-store.ts`).
+ *
+ * `shadow` — a synthetic, non-blocking dispatch onto a chosen node, run in the
+ * quiet window against the shadow budget. Unconditional, so a rate may be
+ * computed over it.
+ *
+ * `forced-rerun` — Control A: a re-dispatch of a job that ALREADY failed in the
+ * runner or seam zone, with the failing node excluded. Conditioned on failure;
+ * never a denominator.
+ */
+export type ProbeOrigin = 'shadow' | 'forced-rerun';
 
 /**
  * Where the harness declares the runs it manufactured.

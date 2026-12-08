@@ -135,6 +135,11 @@
     "why": "Wave shrink-1 lane C: the probe ledger split out of job-history-store.ts (pure move) to bring that file under the 600-line target. Same layer as the file it split from."
   },
   {
+    "glob": "src/job-history-retention.ts",
+    "layer": "state",
+    "why": "fleet-manager#228: job-history's retention window (RETENTION_DAYS, cutoffIso) as a leaf, so the probe ledger can cut by it without importing job-history-store.ts, which imports the ledger. Same layer as the store it split from."
+  },
+  {
     "glob": "src/job-rollup-store.ts",
     "layer": "state"
   },

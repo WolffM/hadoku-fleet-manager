@@ -63,12 +63,14 @@ import { logger } from './host.js';
 import { stateDir } from './host.js';
 import { writeFileAtomic } from './lib/atomic-json.js';
 
-/**
- * THE RETENTION RULE. Records are kept by AGE, and this is the only rule that
- * decides what the window holds. The panel is about trend, so it wants days,
- * not job count.
- */
-export const RETENTION_DAYS = 14;
+import { __resetProbeLedgerForTesting, type ProbeOrigin } from './job-history-probe-ledger.js';
+import { cutoffIso, RETENTION_DAYS } from './job-history-retention.js';
+
+/** The retention rule lives in the leaf `job-history-retention.ts` (#228); re-exported for its readers. */
+export { RETENTION_DAYS };
+/** Defined beside the ledger that records it (#228); re-exported for the readers of `JobRecord.probe`. */
+export type { ProbeOrigin };
+
 /**
  * A SAFETY BUDGET, not the retention rule — it exists so a runaway ingest
  * cannot grow the file and the heap without bound. It must never be the thing
@@ -252,19 +254,6 @@ export interface JobRecord {
 }
 
 /**
- * How a manufactured sample was produced. See {@link JobRecord.probe}.
- *
- * `shadow` — a synthetic, non-blocking dispatch onto a chosen node, run in the
- * quiet window against the shadow budget. Unconditional, so a rate may be
- * computed over it.
- *
- * `forced-rerun` — Control A: a re-dispatch of a job that ALREADY failed in the
- * runner or seam zone, with the failing node excluded. Conditioned on failure;
- * never a denominator.
- */
-export type ProbeOrigin = 'shadow' | 'forced-rerun';
-
-/**
  * THE WINDOW, IN START ORDER. Private: it changes only through this module's functions —
  * `appendRecords`, `patchRecord`, the trims and the load — and every one of
  * them bumps {@link historyVersion}. Readers get it through `jobRecords()`,
@@ -384,19 +373,6 @@ export function __resetJobHistoryForTesting(): void {
 /** Tests shrink the budget instead of writing 200,000 fixture rows. */
 export function __setRecordBudgetForTesting(n: number): void {
 	recordBudget = n;
-}
-
-/**
- * The probe ledger — the forced-placement harness's half of the contract —
- * split to `job-history-probe-ledger.ts` (wave shrink-1 lane C, pure move) to
- * bring this file under the 600-line target. Re-exported here so every
- * existing importer of `job-history-store.js` compiles unchanged.
- */
-
-import { __resetProbeLedgerForTesting } from './job-history-probe-ledger.js';
-
-export function cutoffIso(now = Date.now()): string {
-	return new Date(now - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
 /**
