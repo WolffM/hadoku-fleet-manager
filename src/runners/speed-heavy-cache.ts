@@ -7,6 +7,7 @@ import { buildSpeedModel, type SpeedModel } from './speed-tier.js';
 import { buildHeavyModel, type HeavyModel } from './heavy-model.js';
 import { describeKindFailure, failingKinds } from './kind-failures.js';
 import { describeHeavyHold, heavyHoldShadow } from './baseline-placement.js';
+import { describeTrials, judgeTrials } from './label-trial.js';
 import { readNodeBaselines } from '../node-baselines-read.js';
 import { subCadence, __resetSubCadenceKeyForTesting } from '../lib/every.js';
 
@@ -154,6 +155,13 @@ export function getSpeedModel(nowMs: number, nodeNames: readonly string[]): Spee
 	logger.info(
 		`[kind-failures] shadow: ${failing.length ? failing.map(describeKindFailure).join('; ') : 'no node fails a kind beyond its rate elsewhere'}`
 	);
+	// SHADOW (step 3's trial, src/runners/label-trial.ts): each claw's P50 and
+	// P80 per job kind against the other claws'. Logged, acted on by nothing.
+	const trials = judgeTrials(records, {
+		nowMs,
+		nodeOf: (r) => historyRowOf(r, nodeNames).node,
+	});
+	logger.info(`[label-trial] shadow: ${describeTrials(trials)}`);
 	// SHADOW (#129): what placement would do with each node's learned range and
 	// weak points (src/runners/baseline-placement.ts). Logged, acted on by
 	// nothing; an unreadable store is said, never read as "nothing to hold".

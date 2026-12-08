@@ -109,6 +109,16 @@ new job can never be stranded by its siblings' floors.
 A node **earns** a capability (a routing label) by having a probe actually
 execute it, not by a manifest entry alone.
 
+**A trial by pace, in shadow.** A claw is also judged on each job kind it
+runs, against the other claws: its P50 and its P80 must each be within 1.5x
+of theirs, or within a minute for a short job, over at least five runs in
+the last 14 days. A kind fewer than two other claws ran has no baseline.
+Each speed-model rebuild logs the claws that fail a kind (`[label-trial]`),
+and nothing acts on the verdict yet. A node that gets faster passes again
+from its new runs alone, because the window moves. On 2026-12-08 the
+throttled claw failed 20 of its 51 kinds, and every other claw failed one to
+five.
+
 Every node also carries one **toolchain floor**: the packages both node
 profiles declare, which imaging installs, plus the tools
 `fleet converge-toolchain` checks and `--write` repairs, which the nightly
