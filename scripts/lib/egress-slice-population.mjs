@@ -10,8 +10,8 @@
  *
  * Unless the emptiness is a DECISION. An entry may carry
  * `idle: { since: 'YYYY-MM-DD', why }`: declared, kept, and empty on purpose
- * (gameservers.slice from 2026-11-16, its servers stopped and kept for a later
- * move). An idle entry that is empty is reported, never failed. The record
+ * (gameservers.slice from 2026-11-16 to 2026-12-08, its servers stopped and kept
+ * for a later move). An idle entry that is empty is reported, never failed. The record
  * covers emptiness and nothing else: the day a process appears in an idle
  * cgroup it is a finding, because something moved in under a classification
  * nobody re-decided, and a missing cgroup is still missing.
@@ -19,7 +19,8 @@
  * Or unless the slice is OCCUPIED ON DEMAND. An entry may carry
  * `onDemand: { why }`: a slice whose members are started and stopped by a
  * person, not by the fleet (vpnbypass.slice holds the operator's desktop
- * Discord and Battle.net, and is empty whenever neither is open; hadoku_site#616).
+ * Discord and Battle.net, and is empty whenever neither is open; hadoku_site#616.
+ * gameservers.slice holds a game server whenever one is wanted; fleet-manager#251).
  * Empty and populated are both its normal states, so emptiness is reported and
  * a process in it is not a finding. The cgroup itself must still exist: the
  * routing rule is keyed on its path, and a missing path is the one thing this

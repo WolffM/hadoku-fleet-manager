@@ -104,26 +104,32 @@ void test('an onDemand record without a reason, or beside idle, is malformed and
 	}
 });
 
-void test('the live taxonomy: vpnbypass.slice is the only on-demand entry, and it is well formed', () => {
+const GAMES = '/gameservers.slice';
+const VPNBYPASS = '/user.slice/user-1000.slice/user@1000.service/vpnbypass.slice';
+
+void test('the live taxonomy: vpnbypass.slice and gameservers.slice are the on-demand entries, both well formed', () => {
 	const demand = spec.directEgress.filter((d) => d.onDemand !== undefined).map((d) => d.cgroup);
-	assert.deepEqual(demand, ['/user.slice/user-1000.slice/user@1000.service/vpnbypass.slice']);
+	assert.deepEqual(demand, [VPNBYPASS, GAMES]);
 	const empty = new Map(spec.directEgress.map((d) => [d.cgroup, 0]));
 	const r = slicePopulationFindings(spec, empty);
 	assert.deepEqual(
 		r.onDemand.map((i) => i.cgroup),
 		demand
 	);
-	assert.ok(!statuses(r).some((s) => s.includes('vpnbypass')));
+	assert.ok(!statuses(r).some((s) => s.includes('vpnbypass') || s.includes('gameservers')));
 });
 
-void test('the live taxonomy: gameservers.slice is the only idle entry, and it is well formed', () => {
-	const idle = spec.directEgress.filter((d) => d.idle !== undefined).map((d) => d.cgroup);
-	assert.deepEqual(idle, ['/gameservers.slice']);
-	const empty = new Map(spec.directEgress.map((d) => [d.cgroup, 0]));
-	const r = slicePopulationFindings(spec, empty);
+void test('the live taxonomy: a running game server is not a finding, and nothing is recorded idle (#251)', () => {
+	// 2026-12-07 13:00Z: Enshrouded's 15 processes under the idle record of 11-16.
+	const live = new Map(spec.directEgress.map((d) => [d.cgroup, d.cgroup === GAMES ? 15 : 1]));
+	const r = slicePopulationFindings(spec, live);
+	assert.deepEqual(statuses(r), []);
 	assert.deepEqual(
-		r.idle.map((i) => i.cgroup),
-		['/gameservers.slice']
+		spec.directEgress.filter((d) => d.idle !== undefined),
+		[]
 	);
-	assert.ok(!statuses(r).some((s) => s.includes('gameservers')));
+	// The slice path is still required with nobody in it: the routing rule is keyed on it.
+	const gone = new Map(live);
+	gone.delete(GAMES);
+	assert.deepEqual(statuses(slicePopulationFindings(spec, gone)), [`missing-slice ${GAMES}`]);
 });
