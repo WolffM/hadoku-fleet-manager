@@ -511,6 +511,7 @@ export async function runDispatchPass(
 					memoryMaxMb: input.memoryMaxMbFor(action.repo, action.node),
 					sliceName: input.sliceNameFor?.(action.node) ?? null,
 					hostPace: input.hostPaceFor?.(action.node) ?? null,
+					sharedCargoHome: input.sharedCargoHomeFor?.(action.node) ?? false,
 					ttlSeconds: input.ttlSeconds,
 				},
 				token,

@@ -1,5 +1,6 @@
 import { ciUnitProperties } from './ci-unit-properties.js';
 import { JIT_UNIT_MAX_SEC } from './ephemeral-slice.js';
+import { slotNsScript } from './slot-ns.js';
 
 const UNIT_LABELS_PREFIX = 'jit labels=';
 /** A label the description can carry and `list-units`' whitespace split gives back intact. */
@@ -84,6 +85,13 @@ export function buildSpawnPlan(o: {
 	 * {@link jitUnitDescription}. Absent leaves systemd-run's default.
 	 */
 	labels?: readonly string[];
+	/**
+	 * Start the listener inside the slot's mount namespace, where its own cargo
+	 * home is at the shared path (`slot-ns.ts`). Pass it ONLY when this slot's
+	 * provision has just reported the shared path live: its `.env` and this
+	 * command must agree.
+	 */
+	sharedCargoHome?: boolean;
 }): SpawnPlan {
 	// THE JITCONFIG DOES NOT GO IN THE COMMAND LINE.
 	//
@@ -110,6 +118,19 @@ export function buildSpawnPlan(o: {
 	// a backstop is always safe; narrowing it below GitHub's ceiling is #22.
 	const runtimeMaxSec = Math.max(o.ttlSeconds, JIT_UNIT_MAX_SEC);
 	const description = o.labels ? jitUnitDescription(o.labels) : null;
+	// `exec` so the listener replaces the shell and systemd supervises the
+	// runner itself rather than a wrapper it would have to signal through.
+	// Read it, DELETE it, then exec. The file exists for milliseconds rather
+	// than for the life of the job: the credential is single-use and the
+	// runner is ephemeral, but a token sitting in a file after the job that
+	// used it is finished is a credential nobody is watching. Observed
+	// after the first successful canary — the slot still held its
+	// .jitconfig once the runner had unregistered itself.
+	//
+	// `rm` before `exec` is deliberate: exec replaces this shell, so
+	// anything after it never runs. If the exec fails the mint has failed
+	// anyway, and the next mint's RESET=1 rebuilds the slot from scratch.
+	const listen = `ACTIONS_RUNNER_INPUT_JITCONFIG=$(cat ${cfgPath}); export ACTIONS_RUNNER_INPUT_JITCONFIG; rm -f ${cfgPath}; exec ${o.slot}/bin/Runner.Listener run`;
 	return {
 		unit: o.unit,
 		configPath: cfgPath,
@@ -124,19 +145,10 @@ export function buildSpawnPlan(o: {
 			...ciUnitProperties(o),
 			'/bin/sh',
 			'-c',
-			// `exec` so the listener replaces the shell and systemd supervises the
-			// runner itself rather than a wrapper it would have to signal through.
-			// Read it, DELETE it, then exec. The file exists for milliseconds rather
-			// than for the life of the job: the credential is single-use and the
-			// runner is ephemeral, but a token sitting in a file after the job that
-			// used it is finished is a credential nobody is watching. Observed
-			// after the first successful canary — the slot still held its
-			// .jitconfig once the runner had unregistered itself.
-			//
-			// `rm` before `exec` is deliberate: exec replaces this shell, so
-			// anything after it never runs. If the exec fails the mint has failed
-			// anyway, and the next mint's RESET=1 rebuilds the slot from scratch.
-			`ACTIONS_RUNNER_INPUT_JITCONFIG=$(cat ${cfgPath}); export ACTIONS_RUNNER_INPUT_JITCONFIG; rm -f ${cfgPath}; exec ${o.slot}/bin/Runner.Listener run`,
+			// The same script either way; with the namespace it runs after the
+			// helper's drop back to the CI user. A slot the helper would not
+			// accept cannot have been provisioned for it, so it runs plain.
+			(o.sharedCargoHome ? slotNsScript(o.slot, listen) : null) ?? listen,
 		],
 	};
 }
@@ -170,7 +182,12 @@ export function buildWarmSpawnPlan(o: {
 	memoryMaxMb: number;
 	/** As {@link buildSpawnPlan}'s — defaulted, never trusted to the caller. */
 	sliceName?: string | null;
+	/** As {@link buildSpawnPlan}'s: only after this slot's provision reported the shared path live. */
+	sharedCargoHome?: boolean;
 }): SpawnPlan {
+	const ns = o.sharedCargoHome
+		? slotNsScript(o.slot, `exec ${o.slot}/bin/Runner.Listener run`)
+		: null;
 	return {
 		unit: o.unit,
 		argv: [
@@ -179,8 +196,7 @@ export function buildWarmSpawnPlan(o: {
 			`--unit=${o.unit}`,
 			'--collect',
 			...ciUnitProperties(o),
-			`${o.slot}/bin/Runner.Listener`,
-			'run',
+			...(ns ? ['/bin/sh', '-c', ns] : [`${o.slot}/bin/Runner.Listener`, 'run']),
 		],
 	};
 }

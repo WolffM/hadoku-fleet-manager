@@ -86,6 +86,19 @@ export interface ManifestNode extends RegistryNode {
 	/** cgroup containment. `unitMaxMb` is the per-unit HARD CAP (MemoryMax). */
 	slice?: { unitMaxMb?: number };
 	/**
+	 * Give every runner slot on this node ONE `CARGO_HOME` path
+	 * (fleet-manager#206), so a cargo target cache built in one slot is reusable
+	 * in any other, on any node that also sets this. Each slot keeps a cargo
+	 * directory of its own (#200); a root-owned helper binds it on the shared
+	 * path inside the unit's mount namespace (`runners/slot-ns.ts`).
+	 *
+	 * `true` is a REQUEST. It needs the grant `deploy/slot-ns/install.sh` puts
+	 * on the node, and every mint checks by running the helper: a node without
+	 * it keeps its per-slot paths and the controller logs why. Turning it on is
+	 * the second of two keys, so a rollout is one node at a time.
+	 */
+	sharedCargoHome?: boolean;
+	/**
 	 * Measured p95 of a JIT job's peak memory on this node, in MB.
 	 *
 	 * ADMISSION'S ESTIMATE, which is not the same thing as the hard cap and was

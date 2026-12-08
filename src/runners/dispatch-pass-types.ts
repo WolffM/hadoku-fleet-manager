@@ -37,6 +37,8 @@ export interface DispatchPassInput {
 	sliceNameFor?: (node: string) => string | null | undefined;
 	/** The node's measured speed, written into the minted slot's `.env` as HOST_PACE (fleet-manager#68). */
 	hostPaceFor?: (node: string) => HostPace | null;
+	/** The node's manifest `sharedCargoHome`: ask its provision for one `CARGO_HOME` path across slots (`slot-ns.ts`). */
+	sharedCargoHomeFor?: (node: string) => boolean;
 	ttlSeconds: number;
 	/** Repos to sweep for orphaned JIT registrations. */
 	repos?: string[];

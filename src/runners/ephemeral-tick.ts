@@ -331,6 +331,7 @@ export async function dispatchEphemeral(
 			// the backstop declares one today; every claw resolves to the default.
 			sliceNameFor: (node) => input.nodes[node]?.slice?.name,
 			hostPaceFor: (node) => hostPaceOf(speedModel, node),
+			sharedCargoHomeFor: (node) => input.nodes[node]?.sharedCargoHome === true,
 			homeDirFor: (node) => nodeHome(input.nodes[node], 'ci'),
 			// NOT an orphan timeout. It was 3600 until 2026-09-14 and read as one,
 			// and systemd stopped the unit at the hour whether it held an idle

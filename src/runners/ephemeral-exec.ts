@@ -26,6 +26,7 @@ import { warmRunnerName } from '../lib/jit-naming.js';
 import { warmSlotDir } from './ephemeral.js';
 import { buildWarmSpawnPlan } from './ephemeral-mint.js';
 import { nodeScriptCommand } from './node-script.js';
+import { slotNsAssignment } from './slot-ns.js';
 import { hostPaceAssignments, type HostPace } from './speed-tier.js';
 import {
 	mintLabels,
@@ -33,6 +34,7 @@ import {
 	deleteRunnerAndStopUnit,
 	shellQuote,
 	shellSingleQuote,
+	sharedCargoHomeLive,
 } from './ephemeral-exec-jit.js';
 
 // The one door the prove-job family (lifecycle) and reconcile-runner-identity
@@ -104,6 +106,8 @@ export interface WarmMintRequest {
 	tarballUrl?: string | null;
 	/** See `MintRequest.hostPace`. A warm listener's pace is the one measured when it was minted. */
 	hostPace?: HostPace | null;
+	/** See `MintRequest.sharedCargoHome`. */
+	sharedCargoHome?: boolean;
 }
 
 /**
@@ -155,7 +159,8 @@ export async function mintWarmListener(
 			`RESET=1 URL='${shellSingleQuote(url)}' REPO='${shellSingleQuote(req.repo)}' ` +
 				`REG_TOKEN='${shellSingleQuote(regToken)}' NAME='${shellSingleQuote(req.runnerName)}' ` +
 				`LABELS='${shellSingleQuote(warmLabels(req.labels).join(','))}'${tarball}` +
-				hostPaceAssignments(req.hostPace)
+				hostPaceAssignments(req.hostPace) +
+				slotNsAssignment(req.sharedCargoHome)
 		);
 	} catch (err) {
 		return { ok: false, reason: `could not read warm-provision.sh: ${(err as Error).message}` };
@@ -172,6 +177,7 @@ export async function mintWarmListener(
 		unit: req.runnerName,
 		slot: dir,
 		memoryMaxMb: req.memoryMaxMb,
+		sharedCargoHome: sharedCargoHomeLive(req.node, req.sharedCargoHome, prov),
 	});
 	const spawned = await sh(req.node, plan.argv.map(shellQuote).join(' '));
 	if (spawned === null) {

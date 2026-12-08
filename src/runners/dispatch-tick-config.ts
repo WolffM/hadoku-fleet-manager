@@ -117,6 +117,8 @@ export interface DispatchTickInput {
 	sliceNameFor?: (node: string) => string | null | undefined;
 	/** See `DispatchPassInput.hostPaceFor`. */
 	hostPaceFor?: (node: string) => HostPace | null;
+	/** See `DispatchPassInput.sharedCargoHomeFor`. */
+	sharedCargoHomeFor?: (node: string) => boolean;
 	/** See `DispatchPassInput.homeDirFor`. */
 	homeDirFor: (node: string) => string;
 	ttlSeconds: number;

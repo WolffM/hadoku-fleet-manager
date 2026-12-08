@@ -15,6 +15,7 @@ import { slotDir } from './ephemeral.js';
 import { buildSpawnPlan, labelsFromUnitDescription } from './ephemeral-mint.js';
 import { nodeScriptCommand } from './node-script.js';
 import { type GhLike, type ShellLike } from '../lib/fleet-vocabulary.js';
+import { slotNsAssignment, slotNsProvisioned, slotNsRefusal } from './slot-ns.js';
 import { hostPaceAssignments, type HostPace } from './speed-tier.js';
 
 export interface MintRequest {
@@ -42,6 +43,12 @@ export interface MintRequest {
 	tarballUrl?: string | null;
 	/** The node's measured speed, written to the slot's `.env` (fleet-manager#68). Absent: none written. */
 	hostPace?: HostPace | null;
+	/**
+	 * The node's `sharedCargoHome` (fleet-manager#206): ask the provision step
+	 * for one `CARGO_HOME` path across slots. A request, not a fact: the unit
+	 * goes through the namespace helper only when that step reports it ran.
+	 */
+	sharedCargoHome?: boolean;
 }
 
 export interface MintOutcome {
@@ -150,7 +157,8 @@ export async function mintEphemeralRunner(
 	try {
 		provision = nodeScriptCommand(
 			'jit-provision.sh',
-			`SLOT=${req.slotIndex} RESET=1${tarball}${hostPaceAssignments(req.hostPace)}`
+			`SLOT=${req.slotIndex} RESET=1${tarball}${hostPaceAssignments(req.hostPace)}` +
+				slotNsAssignment(req.sharedCargoHome)
 		);
 	} catch (err) {
 		return { ok: false, reason: `could not read jit-provision.sh: ${(err as Error).message}` };
@@ -159,6 +167,7 @@ export async function mintEphemeralRunner(
 	if (!prov || !prov.includes('SLOT-READY')) {
 		return { ok: false, reason: `slot ${req.slotIndex}: ${prov?.trim() || 'unreachable'}` };
 	}
+	const sharedCargoHome = sharedCargoHomeLive(req.node, req.sharedCargoHome, prov);
 
 	// 2. Mint.
 	const res = await gh.write(
@@ -204,6 +213,7 @@ export async function mintEphemeralRunner(
 		sliceName: req.sliceName,
 		ttlSeconds: req.ttlSeconds,
 		labels: mintLabels(req.labels),
+		sharedCargoHome,
 	});
 	// Write the config FIRST, at 0600, then start the unit that reads it. Order
 	// matters for the same reason the throttle installs its hook before pointing
@@ -235,6 +245,26 @@ export async function mintEphemeralRunner(
 	}
 	logger.info(`[ephemeral] minted ${req.runnerName} on ${req.node} for ${req.repo}`);
 	return { ok: true, unit: plan.unit };
+}
+
+/**
+ * Did a provision that was asked for the shared cargo home deliver it? The
+ * slot's `.env` was written by that same step, so its answer is the only one
+ * the unit's command may follow. A node that was asked and could not is named
+ * in the log: its jobs run, with the per-slot path they had before.
+ */
+export function sharedCargoHomeLive(
+	node: string,
+	wanted: boolean | null | undefined,
+	provisionOutput: string
+): boolean {
+	if (!wanted) return false;
+	if (slotNsProvisioned(provisionOutput)) return true;
+	logger.warn(
+		`[ephemeral] ${node} is declared sharedCargoHome but its slot keeps its own CARGO_HOME path: ` +
+			slotNsRefusal(provisionOutput)
+	);
+	return false;
 }
 
 /**

@@ -44,6 +44,8 @@ export interface EphemeralTickInput {
 			maxConcurrent?: number;
 			minFreeMb?: number;
 			slice?: { unitMaxMb?: number; name?: string; maxMb?: number };
+			/** See `ManifestNode.sharedCargoHome`. */
+			sharedCargoHome?: boolean;
 			/**
 			 * `"on-demand"` on a backstop: mint for it, gated — see `mintsOnDemand`.
 			 * Read through that function, never directly.

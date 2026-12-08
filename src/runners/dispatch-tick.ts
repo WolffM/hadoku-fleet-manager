@@ -619,6 +619,7 @@ export async function runDispatchTick(
 			memoryMaxMbFor: input.memoryMaxMbFor,
 			sliceNameFor: input.sliceNameFor,
 			hostPaceFor: input.hostPaceFor,
+			sharedCargoHomeFor: input.sharedCargoHomeFor,
 			ttlSeconds: input.ttlSeconds,
 			skipReap: input.triggered,
 			// ONE clock for the tick. `reposDue` above already gates on this

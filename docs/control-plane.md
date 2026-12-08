@@ -228,6 +228,22 @@ node, which is exactly why a controller switch does not need to touch it.
   shared `~/.cargo` let one job's `Swatinem/rust-cache` post step delete the
   crate sources another slot was compiling. `cargo install` and the rustup
   proxies still use `~/.cargo`.
+- **One path for those homes, on a node that asks for it.** Cargo fingerprints a
+  registry crate by the absolute path of its source, so a home per slot meant a
+  target cache built in one slot recompiled every dependency in another
+  (fleet-manager#206). A node whose manifest entry sets `sharedCargoHome` gets
+  `CARGO_HOME=/opt/fleet-cargo-home` in every slot's `.env`, and its units
+  start through `/usr/local/sbin/fleet-slot-ns`: a root-owned helper, reached
+  through one sudoers line, that binds the slot's own `cargo` directory on that
+  path inside the unit's mount namespace and returns to the CI user
+  (`src/runners/slot-ns.ts`, `deploy/slot-ns/`). The directories stay separate;
+  the unit stays a `--user` unit with the same name, cgroup and pid. Two keys:
+  the operator installs the grant per node with `deploy/slot-ns/install.sh`
+  (its `--confirm` ends by running the helper and reading back what it gave),
+  and the manifest flag turns it on. Every provision runs the helper before it
+  writes the `.env`. A node that is declared but has no working grant keeps
+  its per-slot paths, and the controller logs that it is declared
+  `sharedCargoHome` but kept its own path, with the reason.
 - **The standing runner's environment.** `~/.hadoku/standing.env`
   (`scripts/deploy-ci-throttle.mjs:10`, `scripts/lib/standing-runner-env.sh:52`)
   is rendered and deployed onto each node by that node's own deploy pass — not

@@ -143,10 +143,43 @@ payload_link() { # $1 = an IDLE slot: give it bin/externals hardlinked to the cu
 # put that directory on PATH and expect tools there, and rustup's proxies
 # (reached through /usr/local/bin) never read CARGO_HOME to find a toolchain.
 # Written on every provision, so a slot minted before this picks it up.
+#
+# ONE PATH FOR ALL OF THEM (fleet-manager#206). Cargo fingerprints a registry
+# crate by the absolute path of its source, which is under CARGO_HOME, so a
+# home per slot meant a target cache built in slot0 recompiled every dependency
+# in slot1. With SLOT_NS=1 (the node's manifest `sharedCargoHome`) the slot's
+# .env names /opt/fleet-cargo-home instead, and the controller starts the unit
+# through the root-owned helper deploy/slot-ns/fleet-slot-ns, which binds this
+# slot's own directory on that path inside the unit's mount namespace. The
+# directories stay separate; only the path is shared.
+#
+# The .env line and the unit's command must agree, so both follow ONE fact:
+# the helper was RUN here, just now, and the path it gave was this slot's
+# directory. `SLOT-NS-OK` says so and the controller wraps the unit only on
+# that line. Asked for and not available prints `SLOT-NS-UNAVAILABLE <why>`
+# and the slot keeps its own path: the job runs, with a colder cache.
 slot_cargo_env() { # $1 = the slot directory, whose .env gets the two lines
 	mkdir -p "$1/cargo" || { echo "$FAILP could not create $1/cargo"; return 1; }
+	sce_home=$1/cargo
+	if [ "${SLOT_NS:-}" = 1 ]; then
+		sce_mount=/opt/fleet-cargo-home
+		# The helper names a slot by the last two parts of its path (jit/slot<N>,
+		# warm/listener) and looks for it under the caller's own state directory;
+		# `-ef` below is what proves it found THIS one. The two zeroes are the
+		# core limit for this probe alone.
+		sce_name=$(basename "$(dirname "$1")")/$(basename "$1")
+		# shellcheck disable=SC2016  # $1 and $2 are for the shell the helper starts
+		sce_got=$(sudo -n /usr/local/sbin/fleet-slot-ns "$sce_name" 0 0 -- /bin/sh -c \
+			'[ -w "$1" ] && [ "$1" -ef "$2" ] && echo SLOT-NS-PROBE-OK' sh "$sce_mount" "$1/cargo" 2>&1 | head -1)
+		if [ "$sce_got" = SLOT-NS-PROBE-OK ]; then
+			sce_home=$sce_mount
+			echo "SLOT-NS-OK $sce_mount"
+		else
+			echo "SLOT-NS-UNAVAILABLE ${sce_got:-the helper did not find this slot at the shared path}"
+		fi
+	fi
 	touch "$1/.env"
 	grep -v -e '^CARGO_HOME=' -e '^CARGO_INSTALL_ROOT=' "$1/.env" >"$1/.env.tmp" 2>/dev/null || : >"$1/.env.tmp"
 	mv "$1/.env.tmp" "$1/.env"
-	printf 'CARGO_HOME=%s\nCARGO_INSTALL_ROOT=%s\n' "$1/cargo" "$HOME/.cargo" >>"$1/.env"
+	printf 'CARGO_HOME=%s\nCARGO_INSTALL_ROOT=%s\n' "$sce_home" "$HOME/.cargo" >>"$1/.env"
 }

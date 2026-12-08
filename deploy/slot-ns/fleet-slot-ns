@@ -1,0 +1,100 @@
+#!/bin/sh
+# fleet-slot-ns — run a command as the CALLING user, in a mount namespace
+# where one fixed path is that user's own runner slot's cargo directory.
+#
+#   sudo -n /usr/local/sbin/fleet-slot-ns <slot> <core-soft> <core-hard> -- <command> [args...]
+#
+#   <slot>        jit/slot<N> or warm/listener, under the caller's ~/.hadoku
+#   <core-*>      the caller's own core-size limit before sudo (a number of
+#                 bytes, or "unlimited"); see CORE LIMIT below
+#
+# WHY IT EXISTS (fleet-manager#206). Cargo fingerprints a registry crate by the
+# absolute path of its source, which is under CARGO_HOME. Each slot has a cargo
+# home of its own (#200: one job's rust-cache cleanup must not delete what a
+# job in another slot is compiling), so each slot had a different CARGO_HOME
+# path, and a target cache built in slot0 recompiled every dependency in slot1.
+# Here every slot's own directory is bound on ONE path, inside a namespace only
+# that job sees. The directories stay separate; the path is the same.
+#
+# WHY IT NEEDS ROOT, AND WHY NOT A SYSTEMD OPTION. `BindPaths=` in a `--user`
+# unit turns on a user namespace in which every root-owned file reads as owned
+# by `nobody`, and ssh then refuses its own config (measured on claw-8,
+# 2026-12-07). Only root can bind without one. This script is the whole grant:
+# the installer beside it writes one sudoers line that lets the CI user run
+# THIS file and nothing else.
+#
+# WHAT A CALLER CAN GET FROM IT. Its own process, as itself, with its own
+# directory visible at one more path. Every input is checked against a fixed
+# shape, the mount point is a constant, and the command runs only after the
+# drop back to the caller's uid, gid and groups. Nothing the caller passes is
+# run, sourced or expanded as root: the caller's environment never reaches
+# this script (sudo resets it), and the command line is handed to setpriv
+# untouched. If the caller swaps its cargo directory for a link to somewhere
+# else between the check and the mount, it sees that place at the fixed path
+# with the permissions it already had there.
+#
+# CORE LIMIT. sudo sets RLIMIT_CORE to 0/0 on itself and the command inherits
+# that; a job step calling `ulimit -c unlimited` would then fail where it
+# passes today. Only root can raise a hard limit back, so the caller says what
+# it had and this script restores it. The values are a number or "unlimited".
+#
+# EVERY STEP IS AN exec. With the installer's sudoers defaults (no PAM session,
+# no pty) sudo execs this script, which execs unshare, the shell, prlimit,
+# setpriv and the command in turn. One pid from the unit's start to the
+# runner, with the unit's own stdin and stdout: systemd supervises the runner
+# itself, and nothing root-owned stays behind for it to signal.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+# The ONE path. It is hashed into every cargo fingerprint and cache key built
+# through it, on every node, so changing it invalidates all of them at once.
+MOUNT_POINT=/opt/fleet-cargo-home
+
+die() {
+	echo "fleet-slot-ns: $*" >&2
+	exit 64
+}
+
+[ "$(id -u)" = 0 ] || die "must run as root, through sudo"
+uid=${SUDO_UID-}
+gid=${SUDO_GID-}
+case "$uid" in '' | *[!0-9]*) die "no SUDO_UID: run it through sudo" ;; esac
+case "$gid" in '' | *[!0-9]*) die "no SUDO_GID: run it through sudo" ;; esac
+[ "$uid" != 0 ] || die "called by root: there is no user to return to"
+
+[ $# -ge 5 ] || die "usage: fleet-slot-ns <slot> <core-soft> <core-hard> -- <command> [args...]"
+slot=$1
+soft=$2
+hard=$3
+[ "$4" = -- ] || die "usage: fleet-slot-ns <slot> <core-soft> <core-hard> -- <command> [args...]"
+shift 4
+
+case "$slot" in
+jit/slot[0-9] | jit/slot[0-9][0-9] | warm/listener) ;;
+*) die "not a slot: $slot" ;;
+esac
+for v in "$soft" "$hard"; do
+	case "$v" in
+	unlimited) ;;
+	'' | *[!0-9]*) die "not a core limit: $v" ;;
+	esac
+done
+
+home=$(getent passwd "$uid" | cut -d: -f6)
+case "$home" in /*) ;; *) die "uid $uid has no home directory" ;; esac
+src=$home/.hadoku/$slot/cargo
+{ [ -d "$src" ] && [ ! -L "$src" ]; } || die "$src is not a directory"
+[ "$(stat -c %u "$src")" = "$uid" ] || die "$src does not belong to uid $uid"
+{ [ -d "$MOUNT_POINT" ] && [ ! -L "$MOUNT_POINT" ] && [ "$(stat -c %u "$MOUNT_POINT")" = 0 ]; } ||
+	die "$MOUNT_POINT is missing or not root's: run the installer"
+
+# `slave`, as systemd gives a unit with BindPaths=: mounts made on the host
+# later still appear in here, and the bind below never appears out there.
+# nosuid,nodev: whatever ends up bound, it carries no setuid or device file.
+exec unshare --mount --propagation slave -- /bin/sh -c '
+	src=$1 dst=$2 uid=$3 gid=$4 core=$5
+	shift 5
+	mount --bind -o nosuid,nodev "$src" "$dst" || exit 65
+	exec prlimit --core="$core" -- setpriv --reuid "$uid" --regid "$gid" --init-groups -- "$@"
+' fleet-slot-ns "$src" "$MOUNT_POINT" "$uid" "$gid" "$soft:$hard" "$@"

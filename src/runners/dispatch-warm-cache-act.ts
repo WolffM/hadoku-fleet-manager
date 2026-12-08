@@ -125,6 +125,7 @@ export async function actOnWarmNode(args: {
 					memoryMaxMb,
 					tarballUrl: await tarballUrl(),
 					hostPace: hostPaceFor?.(node) ?? null,
+					sharedCargoHome: input.nodes[node]?.sharedCargoHome === true,
 				},
 				token,
 				gh,
