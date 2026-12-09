@@ -139,6 +139,12 @@
  *                                          # a later run, most urgent first.
  *                                          # Unset: no deadline.
  *
+ * THE LABEL TRIAL (lib/bootcamp-trial.mjs, claw resource plan step 3): every
+ * run judges each claw's workload-gated labels on P50/P80 of their canary
+ * runs against the other claws'; `--prove` also hands a claw whose proof
+ * passed the canary runs it lacks (unrecorded as `$proof`) and records a
+ * judged verdict in `label-trials.json`. Shadow: never a finding, never routed on.
+ *
  * A TERMINATION SIGNAL STOPS THE RUN (lib/bootcamp-stop.mjs, #198): the
  * in-flight canary is signalled and waited out, every drain this run placed
  * is lifted, and it exits 143 having recorded nothing.
@@ -168,7 +174,7 @@ import {
 } from './lib/fleet-exec.mjs';
 import { capability, measuredIdleOnly } from '../dist/lib/capability-registry.js';
 import { probeableIds } from '../dist/lib/capability-labels.js';
-import { WORKLOAD_PROOF_DUE_DAYS } from '../dist/lib/workload-gate.js';
+import { WORKLOAD_PROOF_DUE_DAYS, workloadGatedCapabilities } from '../dist/lib/workload-gate.js';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { readProofs } from './lib/job-proof-record.mjs';
 import { deferralFor, deferralNote, readDrainDoc, readDrains } from './lib/expected-down.mjs';
@@ -207,6 +213,7 @@ import { runIdlePass2 } from './lib/bootcamp-idle.mjs';
 import { runPass3 } from './lib/bootcamp-judge.mjs';
 import { computeRevocationChanges } from './lib/bootcamp-revoke.mjs';
 import { deadlineOf, proveWorkloads, printProveResults } from './lib/bootcamp-canary.mjs';
+import { printLabelTrials, readLabelTrials, recordTrials } from './lib/bootcamp-trial.mjs';
 import { createRunStop } from './lib/bootcamp-stop.mjs';
 import { printReport } from './lib/bootcamp-report-print.mjs';
 import { describeBootcamp, judgeBootcamp } from './lib/bootcamp-baseline.mjs';
@@ -664,7 +671,15 @@ for (const j of baselines ?? []) {
 	if (!learned.ok) log(`\n· ${j.node}: baselines not recorded: ${learned.reason}`);
 }
 
+// The label trial (lib/bootcamp-trial.mjs): judged every run, handed out and recorded under --prove.
+ctx.trials = readLabelTrials(ctx, workloadGatedCapabilities());
 const proveResults = await proveWorkloads(ctx);
+if (PROVE && ctx.trials.ok)
+	ctx.trials.recordedNow = recordTrials(
+		ctx.trials.proof,
+		ctx.trials.records,
+		new Date().toISOString()
+	);
 
 printReport(ctx);
 
@@ -724,6 +739,7 @@ if (_reallyUnreachable.length) {
 const written = await writeManifestFacet(ctx);
 
 printProveResults(ctx, proveResults);
+printLabelTrials(ctx, ctx.trials);
 
 if (emitter.json)
 	emitter.emit({
@@ -751,6 +767,12 @@ if (emitter.json)
 		...(proofLedger.ok ? {} : { jobProofLedgerError: proofLedger.reason }),
 		...(benchLedgerError ? { benchmarkLedgerError: benchLedgerError } : {}),
 		...(PROVE ? { prove: proveResults } : {}),
+		labelTrials: {
+			proof: ctx.trials.proof.map(({ recorded: _r, ...t }) => t),
+			labels: ctx.trials.labels,
+			recorded: ctx.trials.recordedNow ?? [],
+			...(ctx.trials.ok ? {} : { error: ctx.trials.reason }),
+		},
 	});
 else if (!ctx.findings) log(`\n✓ every declared label is backed by a passing probe`);
 
