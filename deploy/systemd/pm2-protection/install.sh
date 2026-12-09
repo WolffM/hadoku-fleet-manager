@@ -42,10 +42,16 @@ cg() { # unit -> "min=… low=…" read from the kernel, not from systemd
 	echo "min=$(numfmt --to=iec <"/sys/fs/cgroup$p/memory.min") low=$(numfmt --to=iec <"/sys/fs/cgroup$p/memory.low")"
 }
 
+iec() { # cgroup memory file -> human size; `max` stays max
+	local v
+	v=$(cat "$1")
+	if [ "$v" = max ]; then echo max; else numfmt --to=iec "$v"; fi
+}
+
 split_now() { # the split as the kernel holds it
 	local s
-	echo "   unit    subtree_control=[$(cat $UNIT_CG/cgroup.subtree_control)] own procs=$(wc -l <$UNIT_CG/cgroup.procs) high=$(numfmt --to=iec <$UNIT_CG/memory.high) low=$(numfmt --to=iec <$UNIT_CG/memory.low) min=$(numfmt --to=iec <$UNIT_CG/memory.min) swap.max=$(numfmt --to=iec <$UNIT_CG/memory.swap.max)"
-	for s in main ppe; do
+	echo "   unit    subtree_control=[$(cat $UNIT_CG/cgroup.subtree_control)] own procs=$(wc -l <$UNIT_CG/cgroup.procs) high=$(iec $UNIT_CG/memory.high) low=$(iec $UNIT_CG/memory.low) min=$(iec $UNIT_CG/memory.min) swap.max=$(iec $UNIT_CG/memory.swap.max)"
+	for s in main tunnel ppe; do
 		[ -d "$UNIT_CG/$s" ] || { echo "   $s/   absent"; continue; }
 		echo "   $s/   procs=$(wc -l <$UNIT_CG/$s/cgroup.procs) min=$(cat $UNIT_CG/$s/memory.min 2>/dev/null || echo -) low=$(cat $UNIT_CG/$s/memory.low 2>/dev/null || echo -) high=$(cat $UNIT_CG/$s/memory.high 2>/dev/null || echo -) swap.max=$(cat $UNIT_CG/$s/memory.swap.max 2>/dev/null || echo -) current=$(numfmt --to=iec <$UNIT_CG/$s/memory.current 2>/dev/null || echo -)"
 	done
@@ -56,12 +62,12 @@ if [ "$MODE" = undo ]; then
 	# Controllers off first: a cgroup with memory delegated may not hold processes.
 	echo -memory >"$UNIT_CG/cgroup.subtree_control"
 	for _ in 1 2 3 4 5; do
-		for s in main ppe; do
+		for s in main tunnel ppe; do
 			[ -d "$UNIT_CG/$s" ] || continue
 			for pid in $(cat "$UNIT_CG/$s/cgroup.procs"); do echo "$pid" >"$UNIT_CG/cgroup.procs" 2>/dev/null || true; done
 			rmdir "$UNIT_CG/$s" 2>/dev/null || true
 		done
-		[ -d "$UNIT_CG/main" ] || [ -d "$UNIT_CG/ppe" ] || break
+		[ -d "$UNIT_CG/main" ] || [ -d "$UNIT_CG/tunnel" ] || [ -d "$UNIT_CG/ppe" ] || break
 		sleep 0.2
 	done
 	rm -f "$SPLIT_UNIT" "$SPLIT_BIN" "$ETC/pm2-hadoku.service.d/66-delegate.conf"
@@ -115,7 +121,7 @@ for row in "${PLAN[@]}"; do
 	done
 done
 
-echo "== pm2-split   (cardtable-ppe -> ppe/, everything else -> main/)"
+echo "== pm2-split   (cardtable-ppe -> ppe/, the tunnel -> tunnel/, everything else -> main/)"
 for pair in "pm2-split.sh|$SPLIT_BIN" "pm2-split.service|$SPLIT_UNIT"; do
 	IFS='|' read -r src dest <<<"$pair"
 	if cmp -s "$SRC/$src" "$dest"; then echo "   same   $dest"; elif [ "$DRY" = 1 ]; then echo "   would  install $dest"; else
@@ -125,9 +131,9 @@ echo "   now:"; split_now
 
 if [ "$DRY" = 1 ]; then
 	moves=$(bash "$SRC/pm2-split.sh" --dry-run)
-	echo "   would move $(grep -c -- '-> main' <<<"$moves" || true) process(es) -> main/ and $(grep -c -- '-> ppe' <<<"$moves" || true) -> ppe/:"
-	grep -- '-> ppe' <<<"$moves" | sed 's/^/     /' || true
-	echo "   then: subtree_control +memory; main/ min=max low=max high=max swap.max=${MAIN_SWAP:-0}; unit memory.high must read max; ppe/ min=0 low=0 high=${PPE_HIGH:-12G} swap.max=${PPE_SWAP:-1G}"
+	echo "   would move $(grep -c -- '-> main' <<<"$moves" || true) process(es) -> main/, $(grep -c -- '-> tunnel' <<<"$moves" || true) -> tunnel/ and $(grep -c -- '-> ppe' <<<"$moves" || true) -> ppe/:"
+	grep -- '-> ppe\|-> tunnel' <<<"$moves" | sed 's/^/     /' || true
+	echo "   then: subtree_control +memory; main/ min=<unit memory.min $(numfmt --to=iec <$UNIT_CG/memory.min) - ${TUNNEL_MIN:-256M}> low=max high=max swap.max=${MAIN_SWAP:-0}; tunnel/ min=${TUNNEL_MIN:-256M} low=max high=max swap.max=0; unit memory.high must read max; ppe/ min=0 low=0 high=${PPE_HIGH:-12G} swap.max=${PPE_SWAP:-1G}"
 	echo; echo "dry run: nothing changed"; exit 0
 fi
 

@@ -275,6 +275,18 @@ slept in `mem_cgroup_handle_over_high` for 5h44m: memory PSI full 99%, 77.5M
 `main/memory.swap.max=0` the only reclaim left was page cache, and it never
 caught up. Raising the number had moved the stall, not removed it.
 
+**Why reclaim never caught up (found 2026-12-09, fleet-manager#260).** The
+cache was not slow to reclaim. It was protected. `pm2-split` held
+`main/memory.min=max`. When the unit is the reclaim root, at its own
+`memory.high` or `memory.max`, the kernel protects each direct child by its
+raw `memory.min`, unscaled. So nothing in `main/` could be reclaimed, page
+cache included. A scratch copy of the layout reproduced both failures. Under a
+parent `memory.high`, the probe's first 10 ms iteration took 114-165 s. At the
+parent's `memory.max`, 5-8 OOM kills came with clean cache in hand. With a
+finite `main/` floor, both runs had 0 kills and p99 about 5 ms. `main/`'s
+floor is now the unit's `MemoryMin` less the tunnel's share (below). A
+`MemoryHigh` stays forbidden all the same.
+
 Prod is protected by its floor (`MemoryMin` 12G, `MemoryLow` 16G) and its
 `MemoryMax` (32G): a runaway is an OOM kill of one app, not a silent stall of
 all of them. Three things hold that:
@@ -379,16 +391,26 @@ cardtable-ppe's soaks exactly as much as prod. When the unit sat at its own
 prod's: prod's idle pool JVM had 1.67G in swap and 115MB resident while PPE's
 was fully resident. The unit is now split, and nothing restarts to do it:
 
-| cgroup                    | memory knobs                                                                                              | holds                                   |
-| ------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `pm2-hadoku.service`      | no `MemoryHigh` (see above); `Delegate=memory`, `DelegateSubgroup=main`                                   | no process of its own                   |
-| `pm2-hadoku.service/main` | `memory.min=max`, `memory.low=max`: it takes the whole floor first; `memory.swap.max=0`: prod never swaps | pm2, every app, cloudflared, mgmt-api   |
-| `pm2-hadoku.service/ppe`  | `memory.min=0`, `memory.low=0`, `memory.high=12G`, `memory.swap.max=1G`                                   | every process PM2 named `cardtable-ppe` |
+| cgroup                      | memory knobs                                                                                                                              | holds                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `pm2-hadoku.service`        | no `MemoryHigh` (see above); `Delegate=memory`, `DelegateSubgroup=main`                                                                   | no process of its own                         |
+| `pm2-hadoku.service/main`   | `memory.min` = the unit's `MemoryMin` less `tunnel/`'s, `memory.low=max`: it takes the floor first; `memory.swap.max=0`: prod never swaps | pm2, every app, mgmt-api                      |
+| `pm2-hadoku.service/tunnel` | `memory.min=256M`, `memory.low=max`, `memory.high=max`, `memory.swap.max=0`                                                               | PM2 app `tunnel`: its wrapper and cloudflared |
+| `pm2-hadoku.service/ppe`    | `memory.min=0`, `memory.low=0`, `memory.high=12G`, `memory.swap.max=1G`                                                                   | every process PM2 named `cardtable-ppe`       |
 
 `pm2-split.service` (root, `pm2-split.sh`) keeps it that way every second.
 It moves any process whose inherited `name=` environment is a PPE app into
-`ppe/`, delegates `memory`, and rewrites any knob the kernel reads
-differently. It reports in `/run/pm2-split/status.json` (`ok`, `problems`),
+`ppe/` and any named `tunnel` into `tunnel/`, delegates `memory`, and
+rewrites any knob the kernel reads differently. `main/`'s floor is never
+`max`. See "Why reclaim never caught up" above: `min=max` made `main/`'s
+cache unreclaimable at the unit's own limit. The tunnel gets a sibling so
+cloudflared keeps a hard floor of its own while `main/`'s cache above its
+floor is reclaimed. The sibling alone does not take it out of the unit's
+limit: with `main/` at `min=max`, the scratch probe was OOM-killed in
+`tunnel/` just as in `main/`. The finite floor is what saved it; the sibling
+cut its stall a little further (memory PSI 0.4 s against 1.1 s over 30 s).
+No tunnel process for 60 s is a problem in the status: the tunnel is down,
+or it was renamed out of `TUNNEL_APPS`. It reports in `/run/pm2-split/status.json` (`ok`, `problems`),
 and a PPE pid it cannot move is a problem, not a skip. A cgroup move does not
 move charges: pages charged before the split stay on the unit itself until
 their process restarts. The unit has no `MemoryHigh` (see above) and

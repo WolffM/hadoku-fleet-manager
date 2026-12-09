@@ -861,7 +861,7 @@ const slice = {
 	split:
 		childCgroupCount() === 0
 			? "NONE. The slice has no child cgroups, so memory.peak / cpu.stat / io.stat cannot be attributed per service BY THE CGROUP. Per-service figures in the rows come from /proc over each app's process subtree; the slice figures here are whole-slice totals and must not be summed with them."
-			: `${childCgroupCount()} child cgroup(s) exist (pm2-split: main/ for every app but cardtable-ppe, ppe/ for it). They split PPE from the rest, not per service, so the per-service figures in the rows still come from /proc.`,
+			: `${childCgroupCount()} child cgroup(s) exist (pm2-split: ppe/ for cardtable-ppe, tunnel/ for the tunnel, main/ for every other app). They split PPE and the tunnel from the rest, not per service, so the per-service figures in the rows still come from /proc.`,
 	subtreeCpuUsecSum: lifetimeCpuTotal,
 	sampleWindowMs: Math.round(wallMs),
 };
