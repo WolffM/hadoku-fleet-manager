@@ -119,6 +119,21 @@ from its new runs alone, because the window moves. On 2026-12-08 the
 throttled claw failed 20 of its 51 kinds, and every other claw failed one to
 five.
 
+**Bootcamp runs the trial.** History alone cannot try a claw on a label it
+does not carry, because no job needing that label is sent to it. Bootcamp
+already sends a node a label's real job, the workload canary, so a
+workload-gated label (jdk21, avx2) is judged on canary runs: the same P50 and
+P80 test, against the other claws' canaries. Under `fleet bootcamp --prove`,
+a claw whose canary has passed but which has fewer than five canary runs in
+the window gets the runs it lacks, back to back under one drain. The claw
+closest to five goes first, so each finishes inside one night. A trial run
+never writes the proof record, so one slow run cannot cost a claw its label.
+A judged verdict goes to `label-trials.json` and is tried again on the proof's
+cadence. Every bootcamp report has a label trials section: each claw's canary
+trials, and how many of each label's CI kinds pass, fail or are still on
+trial. All of it is shadow. Nothing routes on a trial verdict yet, and a trial
+outcome is never a finding.
+
 Every node also carries one **toolchain floor**: the packages both node
 profiles declare, which imaging installs, plus the tools
 `fleet converge-toolchain` checks and `--write` repairs, which the nightly

@@ -17,6 +17,7 @@ import {
 import { readProof } from '../../dist/lib/measured-proof.js';
 import { stateDir } from '../../dist/lib/fleet-paths.js';
 import { qualifiesForCanary } from './toolchain-floor.mjs';
+import { TRIAL_RUNS } from '../../dist/runners/label-trial.js';
 
 /** The ceiling on one `fleet prove-job` canary, its own timeout. */
 export const CANARY_TIMEOUT_MS = 45 * 60_000;
@@ -50,7 +51,68 @@ export function deadlineOf(raw) {
 }
 
 /**
- * `fleet bootcamp --prove`'s one node/capability attempt: drain, wait for
+ * One `fleet prove-job` run on a node this run has drained and waited out.
+ * `trial`: measured only, never `$proof` (lib/bootcamp-trial.mjs).
+ */
+async function proveOnce(ctx, name, id, trial) {
+	// STDOUT TO A FILE, NEVER A PIPE (F6, #33): `fleet prove-job`'s `evidence`
+	// and `findings` arrays are long enough that the old `execFileSync` pipe
+	// capture here measurably lost data on a large doc (reproduced: a plain
+	// 1,000,000-byte child write landed as 146,176 through a pipe, intact
+	// through a file). `spawnJsonToFile` also drops the throw/catch dance:
+	// `prove-job.mjs` exits non-zero for everything but a pass and ALWAYS
+	// prints its one JSON document first, and parseable stdout wins over the
+	// exit code regardless of how the child ended.
+	const run = await spawnJsonToFile(
+		process.execPath,
+		[
+			ctx.PROVE_JOB_SCRIPT,
+			'--node',
+			name,
+			'--capability',
+			id,
+			'--json',
+			'--under-own-drain',
+			// A trial run measures; it never writes `$proof` (lib/bootcamp-trial.mjs).
+			...(trial ? ['--no-record'] : []),
+		],
+		{
+			timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadline.ms - Date.now())),
+			onChild: (child) => ctx.stop.track(child),
+		}
+	);
+	const doc = run.doc;
+	if (doc === null) {
+		return {
+			node: name,
+			capability: id,
+			status: 'error',
+			reason: `fleet prove-job did not produce JSON: ${run.why}`,
+		};
+	}
+	// An inconclusive canary (it never ran on the node) recorded nothing and
+	// is NOT a fail — see `proofConclusive` in src/runners/prove-job.ts.
+	if (doc.proofInconclusive) {
+		return {
+			node: name,
+			capability: id,
+			status: 'inconclusive',
+			runId: doc.runId ?? null,
+			reason: doc.proofInconclusive,
+		};
+	}
+	const verdict = doc.proofRecord?.verdict ?? (doc.ok ? 'pass' : 'fail');
+	return {
+		node: name,
+		capability: id,
+		status: verdict,
+		runId: doc.runId ?? null,
+		why: doc.proofRecord?.why ?? doc.findings?.map((f) => f.message).join('; ') ?? null,
+	};
+}
+
+/**
+ * `fleet bootcamp --prove`'s node/capability attempt: drain, wait for
  * quiet, run the REAL canary through `fleet prove-job` (which records
  * `$proof` itself — see that script's own header), undrain on every path.
  *
@@ -60,8 +122,11 @@ export function deadlineOf(raw) {
  * mint/dispatch/teardown orchestration, the in-process host install it needs,
  * and the `$proof` write — reimplementing that here would be a second,
  * untested copy of all three.
+ *
+ * `runs` canaries in a row under that one drain (1 for a proof), stopping at
+ * the first that is not a pass. Always an array of outcomes.
  */
-async function runCanary(ctx, name, id) {
+async function runCanary(ctx, name, id, { trial = false, runs = 1 } = {}) {
 	const live = createLiveDeps();
 	let alreadyDrained;
 	try {
@@ -78,24 +143,28 @@ async function runCanary(ctx, name, id) {
 	// Busy is a reason to drain and wait, never to skip — see lib/proof-drain.mjs.
 	const plan = canaryPlan({ alreadyDrained, busy });
 	if (plan.action === 'skip') {
-		return { node: name, capability: id, status: 'skipped', reason: plan.reason };
+		return [{ node: name, capability: id, status: 'skipped', reason: plan.reason }];
 	}
 	let drained;
 	try {
 		drained = live.drain(name, {
 			kind: 'training',
-			reason: `${OWN_DRAIN_REASON_PREFIX} ${id} workload canary`,
+			reason: `${OWN_DRAIN_REASON_PREFIX} ${id} ${trial ? 'trial run' : 'workload canary'}`,
 		});
 	} catch (e) {
-		return { node: name, capability: id, status: 'deferred', reason: `drain failed: ${e.message}` };
+		return [
+			{ node: name, capability: id, status: 'deferred', reason: `drain failed: ${e.message}` },
+		];
 	}
 	if (drained?.ok === false) {
-		return {
-			node: name,
-			capability: id,
-			status: 'deferred',
-			reason: `drain refused: ${drained.reason}`,
-		};
+		return [
+			{
+				node: name,
+				capability: id,
+				status: 'deferred',
+				reason: `drain refused: ${drained.reason}`,
+			},
+		];
 	}
 	// A run stopped by a signal lifts this drain on its way out (#198).
 	const offStop = ctx.stop.onStop(() => live.undrain(name));
@@ -109,57 +178,34 @@ async function runCanary(ctx, name, id) {
 			timeoutMs: Math.min(DRAIN_TIMEOUT_MS, ctx.deadline.ms - Date.now() - PROOF_MIN_MS),
 		});
 		if (!wait.drained) {
-			return {
-				node: name,
-				capability: id,
-				status: 'deferred',
-				reason: `never went quiet: ${wait.reason ?? 'timed out'}`,
-			};
+			return [
+				{
+					node: name,
+					capability: id,
+					status: 'deferred',
+					reason: `never went quiet: ${wait.reason ?? 'timed out'}`,
+				},
+			];
 		}
-		// STDOUT TO A FILE, NEVER A PIPE (F6, #33): `fleet prove-job`'s `evidence`
-		// and `findings` arrays are long enough that the old `execFileSync` pipe
-		// capture here measurably lost data on a large doc (reproduced: a plain
-		// 1,000,000-byte child write landed as 146,176 through a pipe, intact
-		// through a file). `spawnJsonToFile` also drops the throw/catch dance:
-		// `prove-job.mjs` exits non-zero for everything but a pass and ALWAYS
-		// prints its one JSON document first, and parseable stdout wins over the
-		// exit code regardless of how the child ended.
-		const run = await spawnJsonToFile(
-			process.execPath,
-			[ctx.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'],
-			{
-				timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadline.ms - Date.now())),
-				onChild: (child) => ctx.stop.track(child),
+		// A trial's runs go back to back under this one drain: a claw takes the
+		// runs it lacks in one night, inside the history window that judges them
+		// (lib/bootcamp-trial.mjs), and waits out the drain once, not per run.
+		const outcomes = [];
+		for (let i = 0; i < runs; i++) {
+			if (i > 0 && ctx.deadline.ms - Date.now() < CANARY_MIN_MS) {
+				outcomes.push({
+					node: name,
+					capability: id,
+					status: 'postponed',
+					reason: `killed at ${ctx.deadline.killAt}; the next run carries on`,
+				});
+				break;
 			}
-		);
-		const doc = run.doc;
-		if (doc === null) {
-			return {
-				node: name,
-				capability: id,
-				status: 'error',
-				reason: `fleet prove-job did not produce JSON: ${run.why}`,
-			};
+			const o = await proveOnce(ctx, name, id, trial);
+			outcomes.push(o);
+			if (o.status !== 'pass') break;
 		}
-		// An inconclusive canary (it never ran on the node) recorded nothing and
-		// is NOT a fail — see `proofConclusive` in src/runners/prove-job.ts.
-		if (doc.proofInconclusive) {
-			return {
-				node: name,
-				capability: id,
-				status: 'inconclusive',
-				runId: doc.runId ?? null,
-				reason: doc.proofInconclusive,
-			};
-		}
-		const verdict = doc.proofRecord?.verdict ?? (doc.ok ? 'pass' : 'fail');
-		return {
-			node: name,
-			capability: id,
-			status: verdict,
-			runId: doc.runId ?? null,
-			why: doc.proofRecord?.why ?? doc.findings?.map((f) => f.message).join('; ') ?? null,
-		};
+		return outcomes;
 	} finally {
 		offStop();
 		try {
@@ -183,6 +229,8 @@ export async function proveWorkloads(ctx) {
 	const { nodes, report, DUE_DAYS } = ctx;
 	const outcomes = [];
 	const due = [];
+	/** Every pair past the repo and CPU filters, with its `$proof` as read: the trial's candidates. */
+	const eligible = new Map();
 	for (const [name, m] of nodes) {
 		const r = report[name];
 		if (!r) continue; // this run could not reach it at all
@@ -217,6 +265,7 @@ export async function proveWorkloads(ctx) {
 			// retried at once: claw-9's canary was skipped by the workflow on
 			// 2026-11-07, recorded `error`, and must not then wait 25 days.
 			const existing = readProof(name, id, { dir: stateDir() });
+			eligible.set(`${name}\u0000${id}`, existing);
 			const ageDays = existing ? (Date.now() - Date.parse(existing.at)) / 86_400_000 : NaN;
 			if (existing && (existing.verdict === 'pass' || existing.verdict === 'fail')) {
 				if (Number.isFinite(ageDays) && ageDays <= DUE_DAYS) {
@@ -258,9 +307,64 @@ export async function proveWorkloads(ctx) {
 			});
 			continue;
 		}
-		outcomes.push(await runCanary(ctx, name, id));
+		outcomes.push(...(await runCanary(ctx, name, id)));
 	}
+	outcomes.push(...(await runTrials(ctx, eligible, due, outcomes)));
 	return outcomes;
+}
+
+/**
+ * THE ACTIVE TRIAL (lib/bootcamp-trial.mjs): after every due proof, each
+ * claw still short of TRIAL_RUNS canary runs of a label is handed the runs it
+ * lacks, back to back under one drain, the pair nearest its five first, until
+ * the deadline. Depth first, never a round: the 2 h nightly fits about five
+ * canaries, and one run per pair per round would take some 25 nights to give
+ * each of the 26 pairs (2026-12-09) its five, past the 14-day window that
+ * judges them. Only a pair whose `$proof` passes (as read, or by this run's
+ * proof), and a pair stops at its first run that is not a pass: a trial counts
+ * successes, and a node failing its canary is not drained again tonight.
+ */
+async function runTrials(ctx, eligible, due, proofOutcomes) {
+	const out = [];
+	if (!ctx.trials?.ok) return out;
+	const queue = [];
+	for (const t of ctx.trials.proof) {
+		const k = `${t.node}\u0000${t.capability}`;
+		if (!eligible.has(k) || t.need <= 0) continue;
+		const proved = due.some((d) => d.name === t.node && d.id === t.capability)
+			? proofOutcomes.find((o) => o.node === t.node && o.capability === t.capability)
+			: null;
+		// This run's proof IS a canary run when it passed; one that did not ends the trial tonight.
+		if (proved && proved.status !== 'pass') continue;
+		if (!proved && eligible.get(k)?.verdict !== 'pass') continue;
+		const runs = t.runs + (proved ? 1 : 0);
+		if (runs < TRIAL_RUNS) queue.push({ node: t.node, id: t.capability, runs });
+	}
+	queue.sort((a, b) => b.runs - a.runs);
+	for (const q of queue) {
+		const run = (i) => `${q.runs + i + 1}/${TRIAL_RUNS}`;
+		const base = { node: q.node, capability: q.id, status: 'trial' };
+		if (ctx.deadline.ms - Date.now() < CANARY_MIN_MS) {
+			out.push({
+				...base,
+				run: run(0),
+				result: 'postponed',
+				reason: `killed at ${ctx.deadline.killAt}; the next run carries on`,
+			});
+			continue;
+		}
+		const got = await runCanary(ctx, q.node, q.id, { trial: true, runs: TRIAL_RUNS - q.runs });
+		got.forEach((o, i) =>
+			out.push({
+				...base,
+				run: run(i),
+				result: o.status,
+				runId: o.runId ?? null,
+				why: o.why ?? o.reason ?? null,
+			})
+		);
+	}
+	return out;
 }
 
 /** Prints `--prove`'s outcomes and counts a finding for each non-passing one. */
@@ -304,6 +408,9 @@ export function printProveResults(ctx, proveResults) {
 				`${p.capability}: ${p.reason} (no $proof written)`
 			);
 			log(`   INCONCLUSIVE: ${p.capability}@${p.node} — ${p.reason} (no $proof written)`);
+		} else if (p.status === 'trial') {
+			// Never a finding: the trial is shadow (lib/bootcamp-trial.mjs).
+			log(`   TRIAL ${p.run}: ${p.capability}@${p.node} — ${p.result}${p.why ? `: ${p.why}` : ''}`);
 		} else log(`   ${p.status}: ${p.capability}@${p.node} — ${p.reason ?? p.why ?? ''}`);
 	}
 }
