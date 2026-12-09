@@ -17,6 +17,7 @@ import {
 	existsSync,
 	readdirSync,
 	statSync,
+	utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -318,6 +319,21 @@ void test('SUMMARY reads runnerenvkeys=1 when all four lines are present and cor
 	assert.match(out, /runnerenv=1 runnerenvkeys=1/);
 });
 
+/**
+ * A payload jit-provision.sh accepts: $HOME/.hadoku/jit/payload with a listener
+ * that EXECUTES `--version`. Without one the script SLOT-FAILs before it
+ * reaches anything a test here asserts on.
+ */
+const FAKE_LISTENER =
+	'#!/usr/bin/env bash\nif [ "${1:-}" = "--version" ]; then echo "2.336.0"; exit 0; fi\nexit 0\n';
+function writeFakePayload(home) {
+	const payload = join(home, '.hadoku', 'jit', 'payload');
+	mkdirSync(join(payload, 'bin'), { recursive: true });
+	mkdirSync(join(payload, 'externals'), { recursive: true });
+	writeFileSync(join(payload, 'bin', 'Runner.Listener'), FAKE_LISTENER, { mode: 0o755 });
+	writeFileSync(join(payload, 'externals', 'node20'), 'x');
+}
+
 void test('jit-provision.sh merges TMPDIR/NODE_COMPILE_CACHE into a slot .env exactly once across two merges', () => {
 	const home = take(mkdtempSync(join(tmpdir(), 'runner-env-')));
 	mkdirSync(join(home, '.hadoku'), { recursive: true });
@@ -328,17 +344,8 @@ void test('jit-provision.sh merges TMPDIR/NODE_COMPILE_CACHE into a slot .env ex
 			`TMPDIR=${home}/runner-tmp\n` +
 			`NODE_COMPILE_CACHE=${home}/.cache/node-compile-cache\n`
 	);
-	// jit-provision.sh derives DIR itself as $HOME/.hadoku/jit/slot$SLOT, and
-	// bootstraps a slot from $HOME/.hadoku/jit/payload (a standing install's
-	// copy) — without a payload that actually EXECUTES `--version`, it
-	// SLOT-FAILs before ever reaching the env merge.
-	const FAKE_LISTENER =
-		'#!/usr/bin/env bash\nif [ "${1:-}" = "--version" ]; then echo "2.336.0"; exit 0; fi\nexit 0\n';
-	const payload = join(home, '.hadoku', 'jit', 'payload');
-	mkdirSync(join(payload, 'bin'), { recursive: true });
-	mkdirSync(join(payload, 'externals'), { recursive: true });
-	writeFileSync(join(payload, 'bin', 'Runner.Listener'), FAKE_LISTENER, { mode: 0o755 });
-	writeFileSync(join(payload, 'externals', 'node20'), 'x');
+	// jit-provision.sh derives DIR itself as $HOME/.hadoku/jit/slot$SLOT.
+	writeFakePayload(home);
 
 	const dir = join(home, '.hadoku', 'jit', 'slot1');
 	mkdirSync(join(dir, 'bin'), { recursive: true });
@@ -367,13 +374,7 @@ void test('#200: jit-provision.sh gives each slot its own CARGO_HOME, once, with
 	const home = take(mkdtempSync(join(tmpdir(), 'runner-env-')));
 	mkdirSync(join(home, '.hadoku'), { recursive: true });
 	writeFileSync(join(home, '.hadoku', 'runner.env'), `TMPDIR=${home}/runner-tmp\n`);
-	const FAKE_LISTENER =
-		'#!/usr/bin/env bash\nif [ "${1:-}" = "--version" ]; then echo "2.336.0"; exit 0; fi\nexit 0\n';
-	const payload = join(home, '.hadoku', 'jit', 'payload');
-	mkdirSync(join(payload, 'bin'), { recursive: true });
-	mkdirSync(join(payload, 'externals'), { recursive: true });
-	writeFileSync(join(payload, 'bin', 'Runner.Listener'), FAKE_LISTENER, { mode: 0o755 });
-	writeFileSync(join(payload, 'externals', 'node20'), 'x');
+	writeFakePayload(home);
 	const cargoOf = (slot) => {
 		const dir = join(home, '.hadoku', 'jit', `slot${slot}`);
 		return readFileSync(join(dir, '.env'), 'utf8')
@@ -393,6 +394,95 @@ void test('#200: jit-provision.sh gives each slot its own CARGO_HOME, once, with
 		assert.equal(existsSync(join(dir, 'cargo')), true);
 	}
 	assert.notDeepEqual(cargoOf(0)[0], cargoOf(1)[0], 'two slots never share a home');
+});
+
+/**
+ * A slot left as a finished JIT runner leaves it: its _diag holds the runner's
+ * two logs plus the step-log pages GitHub already has. `name` goes into the
+ * Runner log the way the real listener writes its agent name.
+ */
+function writeFinishedSlot(home, slot, name) {
+	// A real slot, linked from the payload: payload_link rebuilds a slot with no
+	// bin/Runner.Listener from scratch, _diag and all.
+	const dir = join(home, '.hadoku', 'jit', `slot${slot}`);
+	if (!existsSync(join(dir, 'bin'))) {
+		runHermetic(JIT_ARGV, home, { SLOT: String(slot), RESET: '1' });
+	}
+	const diag = join(dir, '_diag');
+	mkdirSync(join(diag, 'pages'), { recursive: true });
+	writeFileSync(join(diag, 'pages', 'step.log'), 'uploaded already');
+	writeFileSync(
+		join(diag, 'Runner_20261209-041411-utc.log'),
+		name ? `[2026-12-09 04:14:13Z INFO Runner] Agent name: '${name}'\n` : 'no name here\n'
+	);
+	writeFileSync(join(diag, 'Worker_20261209-041415-utc.log'), 'Cleaning up orphan processes\n');
+	return diag;
+}
+
+void test('jit-provision.sh RESET keeps the previous runner logs under jit/diag/<runner>, out of the slot', () => {
+	// 2026-12-09: claw-9's runner for cardtable forge-e2e (1) hung 25 min after
+	// its last step; the next mint into its slot deleted _diag, and with it the
+	// only record of why.
+	const home = take(mkdtempSync(join(tmpdir(), 'runner-env-')));
+	writeFakePayload(home);
+	const name = 'jit-claw-9-hadoku-cardtabl-j148023899211-r48221856610-1796789647';
+	const diag = writeFinishedSlot(home, 2, name);
+
+	const out = runHermetic(JIT_ARGV, home, { SLOT: '2', RESET: '1' });
+	assert.match(out, /^SLOT-READY /m, out);
+
+	const kept = join(home, '.hadoku', 'jit', 'diag', name);
+	assert.deepEqual(readdirSync(kept).sort(), [
+		'Runner_20261209-041411-utc.log',
+		'Worker_20261209-041415-utc.log',
+	]);
+	// Out of the slot: drain-progress.mjs reads the newest _diag/Worker_*.log as
+	// the slot's CURRENT job, so a kept log left there would impersonate it.
+	assert.equal(existsSync(diag), false, 'the slot starts the next mint with no _diag');
+
+	// A Runner log with no runner name is still kept, under the slot's name.
+	writeFinishedSlot(home, 2, null);
+	runHermetic(JIT_ARGV, home, { SLOT: '2', RESET: '1' });
+	const all = readdirSync(join(home, '.hadoku', 'jit', 'diag'));
+	assert.equal(all.length, 2, all.join(' '));
+	assert.ok(
+		all.some((d) => /^slot2-\d{8}-\d{6}$/.test(d)),
+		all.join(' ')
+	);
+});
+
+void test('jit-provision.sh RESET=0 leaves the slot _diag alone, and the kept logs are bounded by age and count', () => {
+	const home = take(mkdtempSync(join(tmpdir(), 'runner-env-')));
+	writeFakePayload(home);
+	const diag = writeFinishedSlot(home, 0, 'jit-claw-1-r-j1-r2-3');
+	runHermetic(JIT_ARGV, home, { SLOT: '0', RESET: '0' });
+	assert.equal(existsSync(join(diag, 'Worker_20261209-041415-utc.log')), true);
+
+	// AGE, with the count far below its cap: one archive 3 days old, one 47 h old.
+	const arc = join(home, '.hadoku', 'jit', 'diag');
+	const now = Date.now() / 1000;
+	const aged = (name, secs) => {
+		const d = join(arc, name);
+		mkdirSync(d, { recursive: true });
+		utimesSync(d, now - secs, now - secs);
+		return d;
+	};
+	const stale = aged('jit-claw-1-stale-j1-r1-1', 3 * 86400);
+	const recent = aged('jit-claw-1-recent-j1-r1-1', 47 * 3600);
+	writeFinishedSlot(home, 1, 'jit-claw-1-new-j8-r8-8');
+	runHermetic(JIT_ARGV, home, { SLOT: '1', RESET: '1' });
+	assert.equal(existsSync(stale), false, 'a runner archived over 48 h ago is gone');
+	assert.equal(existsSync(recent), true, 'one archived 47 h ago is kept');
+
+	// COUNT: fill to 300 fresh archives, each a minute older than the last.
+	rmSync(arc, { recursive: true, force: true });
+	for (let i = 0; i < 300; i++) aged(`jit-claw-1-old-j${i}-r1-1`, 60 * (i + 1));
+	writeFinishedSlot(home, 1, 'jit-claw-1-new-j9-r9-9');
+	runHermetic(JIT_ARGV, home, { SLOT: '1', RESET: '1' });
+	assert.equal(readdirSync(arc).length, 300, 'at most DIAG_KEEP_MAX runners are kept');
+	assert.equal(existsSync(join(arc, 'jit-claw-1-new-j9-r9-9')), true, 'the newest is kept');
+	assert.equal(existsSync(join(arc, 'jit-claw-1-old-j299-r1-1')), false, 'the oldest gives way');
+	assert.equal(existsSync(join(arc, 'jit-claw-1-old-j0-r1-1')), true);
 });
 
 void test('the installer WALKER merges TMPDIR/NODE_COMPILE_CACHE into a standing runner dir it finds by glob, keeping unrelated keys', () => {

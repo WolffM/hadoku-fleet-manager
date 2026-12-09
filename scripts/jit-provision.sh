@@ -91,9 +91,38 @@ payload_link "$DIR" || exit 0
 # .credentials is exactly what makes a runner authenticate as something it is
 # not (§12.9). _work is deliberately KEPT: the runner namespaces it per repo and
 # it is the warm checkout cache that makes a mint worth reusing a slot for.
+#
+# The previous mint's runner logs are KEPT, not deleted: its Runner_*.log and
+# Worker_*.log move to $ROOT/diag/<runner name>/. A slot is re-minted within
+# minutes on a busy node, so deleting them here destroyed the only record of
+# what a runner did. On 2026-12-09 claw-9's runner for cardtable 48225600603's
+# forge-e2e (1) ran every step, then sat 25 minutes without reporting and was
+# marked "lost communication"; its slot had been re-minted, so why it hung
+# could not be read. They move OUT of _diag because drain-progress.mjs takes
+# the newest _diag/Worker_*.log as the slot's CURRENT job. pages/ and blocks/
+# are step-log chunks GitHub already holds, so they are dropped (~1.2 MB of a
+# ~1.7 MB _diag). Kept DIAG_KEEP_MIN minutes, at most DIAG_KEEP_MAX runners:
+# one log measured 420-624 KB on four claws (12-09), so the cap bounds the
+# archive near 300 MB per node, against 38 GB free on the tightest of them.
+DIAG_KEEP_MIN=2880
+DIAG_KEEP_MAX=300
+diag_archive() {
+	local src="$DIR/_diag" arc="$ROOT/diag" name dest
+	[ -d "$src" ] || return 0
+	if ls "$src"/*.log >/dev/null 2>&1; then
+		name=$(grep -h -m1 -oE 'jit-[A-Za-z0-9_.-]+-j[0-9]+-r[0-9]+-[0-9]+' "$src"/Runner_*.log 2>/dev/null | head -1)
+		[ -n "$name" ] || name="slot$SLOT-$(date -u +%Y%m%d-%H%M%S)"
+		dest="$arc/$name"
+		[ -e "$dest" ] && dest="$dest.$$"
+		mkdir -p "$dest" && mv "$src"/*.log "$dest"/
+	fi
+	rm -rf "$src"
+	find "$arc" -mindepth 1 -maxdepth 1 -type d -mmin "+$DIAG_KEEP_MIN" -exec rm -rf {} + 2>/dev/null
+	ls -1dt "$arc"/*/ 2>/dev/null | tail -n "+$((DIAG_KEEP_MAX + 1))" | xargs -r rm -rf
+}
 if [ "$RESET" = 1 ]; then
 	rm -f "$DIR/.runner" "$DIR/.credentials" "$DIR/.credentials_rsaparams"
-	rm -rf "$DIR/_diag"
+	diag_archive
 fi
 
 # THE TOOL CACHE. Runner.Listener reads .env from its own root once at start, so
