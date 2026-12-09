@@ -46,11 +46,17 @@
  * The state file lives on tmpfs (XDG_RUNTIME_DIR), never the root disk: the
  * one write this loop makes must not block on the disk it is warning about.
  * Every write is async, for the same reason.
+ *
+ * A MEMORY ENTRY TRACES COMPACTIONS (hadoku_site#704, #807 there): an `enter`
+ * with a memory line starts a bounded root capture of which tasks start
+ * memory compactions, never awaited here. Bounds, output and readers:
+ * `compaction-trace.ts`.
  */
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { traceCompaction, wantsCompactionTrace } from './compaction-trace.js';
 import { logger, postDiscord } from './host.js';
 import { every, type EveryHandle } from './lib/every.js';
 
@@ -487,6 +493,7 @@ export async function hostPressureTick(nowMs: number = Date.now()): Promise<Pres
 	state = step.next;
 	if (step.event === 'enter') {
 		logger.warn(`[host-pressure] WARN ${step.reasons.join('; ')}`);
+		if (wantsCompactionTrace(step)) void traceCompaction(nowMs);
 	} else if (step.event === 'clear') {
 		logger.info(
 			`[host-pressure] cleared after ${PRESSURE_CLEAR_SAMPLES} calm samples (since ${since ?? '?'})`

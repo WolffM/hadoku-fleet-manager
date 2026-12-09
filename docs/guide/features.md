@@ -463,6 +463,21 @@ app to sleep at once for almost six hours. Its limit is now a hard one that
 kills a single runaway app instead, and the same 2-second read warns the
 moment any cap above production starts to bite.
 
+When that warning starts because memory is short, it also records which
+programs are making the kernel compact memory. Production on this host
+stalls while gigabytes are free, because nearly every attempt to assemble
+large blocks of memory fails, and the fix depends on whose requests start
+those attempts. The warning runs `scripts/compaction-trace.sh capture` as
+root, through a sudo grant for that one command and nothing else. It is a
+90-second, read-only trace of two kernel events. It runs one at a time and
+at most once an hour, and puts tracing back the way it found it however it
+exits. Each capture leaves a table in `/var/log/compaction-trace/` (per
+program: how many compactions it started, of what size, and its cgroup)
+and a quiet ledger row (`host-pressure-trace`) that names the file. The
+operator installs it once with `sudo bash scripts/compaction-trace.sh
+install`. Until then the warning says once that it is missing and does
+nothing more. It never changes a memory setting.
+
 **What it does not do.** It never guesses which node is best for a tenant
 that has not opted into automatic placement (`placement.auto: true`) — for
 everyone else it only reports what it would do. A singleton service never
