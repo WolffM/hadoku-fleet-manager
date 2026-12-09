@@ -223,7 +223,13 @@ sudoers_line() {
 
 status() {
 	if [ -x "$BIN" ]; then echo "installed: $BIN"; else echo "not installed: $BIN"; fi
-	if sudo -n -l "$BIN" capture >/dev/null 2>&1; then echo "grant: $BIN capture"; else echo "grant: none"; fi
+	# The NOPASSWD line itself: a password-only `ALL` rule also "allows" the
+	# command, but sudo -n from mgmt-api cannot use it.
+	if sudo -n -l 2>/dev/null | grep -qF "NOPASSWD: $BIN capture"; then
+		echo "grant: $BIN capture"
+	else
+		echo "grant: none (no NOPASSWD line for $BIN capture)"
+	fi
 	local last
 	last=$(ls -1 "$OUT"/*.tsv 2>/dev/null | sort | tail -n 1 || true)
 	echo "last capture: ${last:-none}"
