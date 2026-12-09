@@ -11,12 +11,12 @@
  *
  * THE NEW ONE is a REAL, loud Discord page (`@here`), gated on the node
  * having been offline for `OFFLINE_PAGE_MS` (2h) CONTINUOUSLY. It exists so
- * `scripts/lib/known-down.mjs` has something genuine to skip ssh-sweep gates
- * on: until this landed, the only per-node signal was the quiet ledger row
+ * `lib/known-down.ts` has something genuine to excuse a dead node on: until this landed, the only per-node signal was the quiet ledger row
  * above, which is a `logger.warn` nobody reads, not an alert — so "known
  * down" would have meant "declared down by a helper nobody can see act",
  * which is exactly the silencer AGENTS.md forbids. See
- * `scripts/lib/known-down.mjs`'s own header for the read side.
+ * `lib/known-down.ts`'s own header for the read side, including the bounded
+ * window in which a `since` not yet paged already counts (fleet-manager#256).
  *
  * WHY A SEPARATE, DISK-BACKED RECORD (`runner-down-page.json`) RATHER THAN A
  * KEY IN THE EXISTING ALERT LEDGER. `src/lib/alert-ledger.ts`'s
@@ -54,7 +54,7 @@
  * gates1 lane A2 review). `postDiscord` can resolve `{ posted: false }`
  * (sink refused it, no webhook configured) or reject outright — and writing
  * `lastPage` regardless, before the post even settles, would let
- * `known-down.mjs` skip a node that nobody was actually paged about: the
+ * `known-down` excuse a node that nobody was actually paged about: the
  * exact silent-page shape the settled rule forbids. So `postLoudPage` fires
  * the post, and only its OWN `.then` — on `result.posted === true` — writes
  * `lastPage` and saves. `postPending` (node names with a post in flight)
@@ -80,7 +80,8 @@ import { writeJsonAtomic } from './lib/atomic-json.js';
 import { nodeOf } from './runners/census.js';
 import { isDraining, readDrain, type DrainState } from './runners/drain.js';
 import { clearAlert, pagedAlerts } from './lib/alert-ledger.js';
-import { DAY_MS, hours, repageDue } from './lib/job-runner.js';
+import { hours, repageDue } from './lib/job-runner.js';
+import { OFFLINE_PAGE_MS, OFFLINE_REPAGE_MS } from './lib/known-down.js';
 import { TICK_INTERVAL_MS, OFFLINE_TICKS_BEFORE_ALERT } from './lib/runner-health-shared.js';
 import { selfHostname } from './lib/runner-health-shared.js';
 import type { GhRunner } from './lib/github-client.js';
@@ -113,11 +114,9 @@ const OFFLINE_REPEAT_BACKOFF_MS = [
 	24 * 60 * 60 * 1000,
 ];
 
-/** How long a node must be offline, CONTINUOUSLY, before the loud page fires. */
-export const OFFLINE_PAGE_MS = 2 * 60 * 60 * 1000;
-
-/** At most once per this long while the loud page's condition still holds. */
-export const OFFLINE_REPAGE_MS = DAY_MS;
+// OFFLINE_PAGE_MS (the loud page's 2 h) and OFFLINE_REPAGE_MS (its 24 h
+// re-page) are defined beside this record's reader, `lib/known-down.ts`, which
+// judges the record by the same clock.
 
 /** This module's own state file — one writer, never read through the generic alert ledger. */
 const DOWN_PAGE_FILE = 'runner-down-page.json';
@@ -181,8 +180,9 @@ const postPending = new Set<string>();
  * Fire the loud page, and record `lastPage` ONLY once `postDiscord` confirms
  * delivery (`posted: true`). A rejected post, or one that resolves
  * `posted: false`, leaves the node's record exactly as it was — still
- * `since`-only, so `known-down.mjs` keeps treating it as a live finding
- * rather than skipping it on a page nobody received (manager fix #1).
+ * `since`-only, so once `PAGE_DUE_MS` has passed `known-down` treats it as a
+ * live finding again rather than excusing it on a page nobody received
+ * (manager fix #1).
  */
 function postLoudPage(node: string, content: string): void {
 	if (postPending.has(node)) return; // one in flight for this node already

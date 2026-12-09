@@ -10,7 +10,7 @@
  */
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { __setHostForTesting } from '../host.js';
@@ -214,4 +214,56 @@ void test('job-runner.ts classify: ok/findings report succeeded, a first unavail
 		{ jobName: 'fleet:reboot-claws', jobState: 'skipped', verdict: 'unavailable' },
 		{ jobName: 'fleet:reboot-claws', jobState: 'failed', verdict: 'broke' },
 	]);
+});
+
+// fleet-manager#256: the reboot cycle paged `@here` at 01:41Z on 2026-12-09
+// for claw-3, dark since 00:35Z, an hour before runner-health's own page. A
+// claw runner-health already has is no longer this job's could-not-look.
+void test('an unreadable claw runner-health already pages is not a could-not-look', async () => {
+	const sink: string[] = [];
+	const infos: string[] = [];
+	__setHostForTesting({
+		...testHost,
+		logger: { info: (m) => infos.push(m), warn() {}, error() {} },
+		alerts: { post: async () => ({ posted: true, sinkRecorded: true }), recordQuietly() {} },
+		jobs: {
+			async recordJobResult(_jobName, jobState) {
+				sink.push(jobState);
+			},
+		},
+	});
+	const downPage = join(testStateDir, 'runner-down-page.json');
+	const now = Date.now();
+	writeFileSync(
+		downPage,
+		JSON.stringify({
+			'claw-3': {
+				since: new Date(now - 3 * HOUR).toISOString(),
+				lastPage: new Date(now - HOUR).toISOString(),
+			},
+		})
+	);
+	const dark = doc({
+		ok: false,
+		nodes: [
+			{ node: 'claw-3', status: 'unreadable' },
+			{ node: 'claw-1', status: 'current' },
+		],
+		findings: [{ node: 'claw-3', kind: 'unreadable', reason: 'No route to host' }],
+	});
+	try {
+		await clawRebootTick(runner(dark), now);
+		await clawRebootTick(runner(dark), now + 1);
+		assert.deepEqual(sink, ['succeeded', 'succeeded']);
+		assert.ok(
+			infos.some((l) =>
+				/^\[reboot\] claw-3 unreadable: skipped claw-3: down since .* paged by runner-health/.test(
+					l
+				)
+			),
+			infos.join('\n')
+		);
+	} finally {
+		rmSync(downPage, { force: true });
+	}
 });

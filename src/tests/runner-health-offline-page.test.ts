@@ -28,10 +28,9 @@ import { join } from 'node:path';
 import { stateDir } from '../host.js';
 import { flushWrites } from '../lib/atomic-json.js';
 import { writeDrain } from '../runners/drain.js';
+import { OFFLINE_PAGE_MS, OFFLINE_REPAGE_MS } from '../lib/known-down.js';
 import {
 	runOfflineNodeAlerts,
-	OFFLINE_PAGE_MS,
-	OFFLINE_REPAGE_MS,
 	__reloadDownPageForTesting,
 } from '../runner-health-label-floor-nodes.js';
 import { installRunnerHealthRig, installFetch, discordPosts } from './helpers/runner-health-rig.js';

@@ -172,6 +172,7 @@ import { WORKLOAD_PROOF_DUE_DAYS } from '../dist/lib/workload-gate.js';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { readProofs } from './lib/job-proof-record.mjs';
 import { deferralFor, deferralNote, readDrainDoc, readDrains } from './lib/expected-down.mjs';
+import { knownDownNodes, knownDownNote } from './lib/known-down.mjs';
 import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
 import {
 	HOSTING_PROBE_SCRIPT,
@@ -669,9 +670,12 @@ printReport(ctx);
 
 // UNREACHABLE IS A FINDING, NEVER A PASS, AND NEVER A DEMOTION.
 //
-// The one exception is a node a human deliberately powered off: `fleet drain
-// --kind maintenance` is a dated, written, human decision, and it expires. Those
-// are printed but not counted. Everything else here is unchanged — in
+// Two exceptions. A node a human deliberately powered off: `fleet drain
+// --kind maintenance` is a dated, written, human decision, and it expires. And
+// a node runner-health's offline alert already pages (lib/known-down.mjs): its
+// darkness is that page's, and a second one from here says nothing new
+// (fleet-manager#256). Both are printed but not counted. Everything else here
+// is unchanged — in
 // particular a deferred node's labels are left ALONE exactly as an unreachable
 // one's are, because "held out of service" is still not "it cannot do it".
 //
@@ -690,11 +694,16 @@ if (!proofLedger.ok) {
 }
 
 const _drains = readDrains();
+const _down = knownDownNodes();
 const _deferred = unreachable.filter((n) => deferralFor(n, _drains).deferred);
-const _reallyUnreachable = unreachable.filter((n) => !deferralFor(n, _drains).deferred);
+const _knownDown = unreachable.filter((n) => !_deferred.includes(n) && _down.has(n));
+const _reallyUnreachable = unreachable.filter(
+	(n) => !_deferred.includes(n) && !_knownDown.includes(n)
+);
 if (_deferred.length) {
 	for (const n of _deferred) log(`\n· ${deferralNote(n, deferralFor(n, _drains))} — not probed`);
 }
+for (const n of _knownDown) log(`\n· ${knownDownNote(_down.get(n))} — not probed`);
 if (_reallyUnreachable.length) {
 	log(`\n✗ could not probe: ${_reallyUnreachable.join(', ')}`);
 	for (const n of _reallyUnreachable) {
@@ -722,7 +731,8 @@ if (emitter.json)
 		// The shape the job-run store classifies (src/job-run-store.ts
 		// `classifyEmittedDoc`): `unreadable` is "could not look", `findings` the
 		// rest, each with its `reason`. `unreachable` stays for mgmt-api's route,
-		// and also lists nodes a human drained, which are neither.
+		// and also lists nodes a human drained or runner-health already pages
+		// (`knownDown`), which are neither.
 		findings: findingList,
 		warnings: warningList,
 		unreadable: _reallyUnreachable.map((node) => ({
@@ -731,6 +741,7 @@ if (emitter.json)
 		})),
 		report,
 		unreachable,
+		knownDown: _knownDown.map((n) => _down.get(n)),
 		tools: toolResults,
 		seeds: seedResultsByNode,
 		revocations: revocationChanges,

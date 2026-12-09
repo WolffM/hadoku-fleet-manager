@@ -10,7 +10,9 @@
  *   - `unconverged`: a slice the re-assert did not make guaranteed, or one it
  *     cannot repair. Once, then daily while it stays;
  *   - the verifier not reporting for its registry row's deferPageMs.
- * An unreachable node is logged, not paged: node-status pages it already.
+ * An unreachable node is logged. It reaches the job sink as `unavailable`
+ * unless runner-health's offline alert already pages it or has it on its page
+ * clock (`lib/known-down.ts`, fleet-manager#256): one dark claw, one page.
  *
  * HOURLY. Before it, a tenant's `.npmrc` going missing surfaced as its next
  * deploy failing with a 401 (#28). A deploy is the moment a home file is

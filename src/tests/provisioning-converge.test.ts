@@ -10,7 +10,7 @@
  */
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { __setHostForTesting } from '../host.js';
@@ -254,6 +254,49 @@ void test('a pass whose read of a node timed out records a failure that names th
 	const mine = rows.filter((x) => Date.parse(x.startedAt) === ran);
 	assert.equal(mine.length, 1);
 	assert.match(mine[0].why ?? '', /timed out waiting on claw-1 \(apt-security\)/);
+});
+
+// fleet-manager#256. claw-3 went dark 2026-12-09 00:35Z; this converger paged
+// `@here` at 01:11Z for it, 97 min before runner-health's own "needs hands"
+// page. A node runner-health already pages, or has on its 2 h page clock, is
+// named in the log and does not page from here. Any OTHER unreadable node
+// still does.
+void test('an unreadable node runner-health already has is not a could-not-look; any other still is', async () => {
+	const downPage = join(testStateDir, 'runner-down-page.json');
+	const ran = Date.now() + 10;
+	writeFileSync(
+		downPage,
+		JSON.stringify({ 'claw-3': { since: new Date(ran - 30 * 60_000).toISOString() } })
+	);
+	const dark = { node: 'claw-3', facet: 'throttle' as const, why: 'No route to host' };
+	try {
+		await convergeProvisioningTick(runner(doc()), ran - 1); // the streak starts from a pass that ran
+		results.length = 0;
+		await convergeProvisioningTick(runner(doc({ unreadable: [dark] })), ran);
+		await convergeProvisioningTick(runner(doc({ unreadable: [dark] })), ran + 1);
+		assert.deepEqual(
+			results.map((r) => r.state),
+			['succeeded', 'succeeded'],
+			'two passes in a row that read every node but the known-down one do not page'
+		);
+		assert.ok(
+			infos.some((l) => l.startsWith('[provisioning] claw-3 throttle: skipped claw-3: down since')),
+			infos.join('\n')
+		);
+		assert.deepEqual(posts, []);
+
+		results.length = 0;
+		const other = { node: 'claw-4', facet: 'throttle' as const, why: 'ssh timed out' };
+		await convergeProvisioningTick(runner(doc({ unreadable: [dark, other] })), ran + 2);
+		await convergeProvisioningTick(runner(doc({ unreadable: [dark, other] })), ran + 3);
+		assert.deepEqual(
+			results.map((r) => r.state),
+			['skipped', 'failed'],
+			'a node runner-health does not have pages from the second pass, as before'
+		);
+	} finally {
+		rmSync(downPage, { force: true });
+	}
 });
 
 void test('a pass that is not ok names every node it could not read, converge or wait on, and counts past four', async () => {

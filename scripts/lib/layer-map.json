@@ -154,6 +154,11 @@
     "why": "fleet-manager#71: each in-process job's consecutive could-not-look count, one file under stateDir with this module its only reader and writer. Called by job-runner.ts (automation) above it; same one-file-behind-one-module shape as job-run-store.ts beside it."
   },
   {
+    "glob": "src/lib/known-down.ts",
+    "layer": "state",
+    "why": "fleet-manager#256: the read side of runner-down-page.json, whose one writer is runner-health-label-floor-nodes.ts (observation), which also takes its page clock from here. Read by scheduled-converger.ts/claw-reboot.ts in process and re-exported to the ssh-sweep gates by scripts/lib/known-down.mjs. One-file-behind-one-module, like unavailable-streak.ts beside it."
+  },
+  {
     "glob": "src/day-file-list.ts",
     "layer": "state",
     "why": "Wave shrink-1 lane B: the day-file walk shared by job-run-store.ts and decision-log-storage.ts's readers (dedup fix). No src/*.ts catch-all exists, and both callers are state, so this needs its own entry."

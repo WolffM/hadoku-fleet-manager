@@ -86,6 +86,7 @@ import process from 'node:process';
 
 import { loadManifest, machineArg, runOn, selectMachines } from './fleet-exec.mjs';
 import { deferralFor, deferralNote, readDrains, readDrainDoc } from './expected-down.mjs';
+import { knownDownNodes, knownDownNote } from './known-down.mjs';
 import { createEmitter } from './emit.mjs';
 import { parseDoctor } from './doctor-parse.mjs';
 import { LOAD_SECONDS, doctorProbe, BACKSTOP_CADENCE_NO_LOAD_WHY } from './doctor-probe.mjs';
@@ -368,6 +369,13 @@ for (const [name, h] of Object.entries(health)) {
 // A `held` decision counts only while the drain file still carries the hold:
 // a human who lifted it has answered it, whatever the last pass wrote.
 const drains = readDrains();
+// A live probe of a node runner-health's offline alert already pages is not
+// this run's finding (fleet-manager#256). Never the record path (that is
+// "no usable record", not a dark node) and never a backstop, whose
+// `unreachable` stays blocking (see BACKSTOP_BLOCKING_CATEGORIES below).
+const down = FROM_RECORD ? new Map() : knownDownNodes();
+const knownDownOf = (name, h) =>
+	h.reachable === false && !BACKSTOPS.has(name) ? down.get(name) : undefined;
 const cycleDecisions = readCycleDecisions();
 for (const [name, h] of Object.entries(health)) {
 	const d = cycleDecisions[name];
@@ -515,6 +523,11 @@ for (const [name, h] of Object.entries(health).sort()) {
 			log(`\n· ${deferralNote(name, def)} — not probed`);
 			continue;
 		}
+		const known = knownDownOf(name, h);
+		if (known) {
+			log(`\n· ${knownDownNote(known)}`);
+			continue;
+		}
 	}
 	for (const fd of doctorFindings(h, { machine: manifest.machines?.[name] })) {
 		if (deferred.has(name) && fd.category === 'cpu-thermal' && fd.status === 'no-load-reading') {
@@ -592,7 +605,7 @@ const C = (v, unit = '') => (v === null || v === undefined ? '—' : `${v}${unit
 for (const [name, h] of Object.entries(health).sort()) {
 	if (h.reachable === false) {
 		const def = deferralFor(name, drains);
-		if (def.deferred) continue;
+		if (def.deferred || knownDownOf(name, h)) continue;
 		log(`\n══ ${name}  UNREACHABLE`);
 		log(`   ${h.why}`);
 		continue;
@@ -759,6 +772,9 @@ if (emitter.json) {
 		blocking: blocking.length,
 		advisory: advisory.length,
 		unreachable,
+		knownDown: Object.entries(health)
+			.map(([name, h]) => knownDownOf(name, h))
+			.filter(Boolean),
 		cadence: CADENCE,
 		// `disk` when `--disk` decided `ok`; `judged` is exactly that set.
 		scope: DISK ? 'disk' : 'all',

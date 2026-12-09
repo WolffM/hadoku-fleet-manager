@@ -13,7 +13,10 @@
  *   - the converger itself failing to report for `deferPageMs` pages;
  *   - whatever paged gets a recovery once it is read clean.
  * An UNREADABLE node is logged, not paged: "could not look" is never
- * "converged". It also feeds the job sink below.
+ * "converged". It also feeds the job sink below, as `unavailable`, EXCEPT a
+ * node runner-health's offline alert already pages or has on its page clock
+ * (`lib/known-down.ts`): that node is named in the log and does not page a
+ * second time from here (fleet-manager#256).
  *
  * STATE IS ON DISK. mgmt-api restarts many times a day, so the last run, the
  * deferral clocks and the open pages live in `<stateFile>` under stateDir. The
@@ -49,6 +52,7 @@ import {
 	type Verdict,
 } from './lib/job-runner.js';
 import { assertRegisteredClock } from './lib/job-registry.js';
+import { knownDownNodes, knownDownNote, type KnownDown } from './lib/known-down.js';
 
 /**
  * `ConvergeDoc`/`ConvergeRow` moved back here from `fleet-report-types.ts`
@@ -297,12 +301,13 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 	 * The job-sink verdict (job-runner.ts's classify step): `findings` for
 	 * anything a human or a repair still needs to act on, `unavailable` for
 	 * "read everything else fine, but could not look at this one", `ok`
-	 * otherwise. Orthogonal to the paging decision below, which keeps its own
-	 * timers unchanged.
+	 * otherwise. A node in `down` (known down: runner-health pages it) is not
+	 * this job's could-not-look. Orthogonal to the paging decision below, which
+	 * keeps its own timers unchanged.
 	 */
-	function classify(doc: ConvergeDoc<R>): Verdict {
+	function classify(doc: ConvergeDoc<R>, down: ReadonlyMap<string, KnownDown>): Verdict {
 		if (doc.unconverged.length > 0 || doc.deferred.length > 0) return 'findings';
-		if (doc.unreadable.length > 0) return 'unavailable';
+		if (doc.unreadable.some((u) => !down.has(u.node))) return 'unavailable';
 		return 'ok';
 	}
 
@@ -373,8 +378,11 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 			logger.warn(`${tag} ${r.node} ${r.facet} did NOT converge: ${r.why ?? ''}`);
 			await pager.page(k, cfg.words.unconverged(r));
 		}
+		const down = knownDownNodes({ dir: stateDir(), now });
 		for (const u of doc.unreadable) {
-			logger.warn(`${tag} ${u.node} ${u.facet} could not be read: ${u.why}`);
+			const known = down.get(u.node);
+			if (known) logger.info(`${tag} ${u.node} ${u.facet}: ${knownDownNote(known)}`);
+			else logger.warn(`${tag} ${u.node} ${u.facet} could not be read: ${u.why}`);
 		}
 
 		// Anything that had a clock or a page and is neither open nor unreadable
@@ -398,7 +406,7 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 			intervalMs: cfg.intervalMs,
 			jobName: cfg.job,
 			now,
-			verdict: classify(doc),
+			verdict: classify(doc, down),
 			durationMs: Date.now() - startedAt,
 			why: reportWhy(doc) || undefined,
 		});

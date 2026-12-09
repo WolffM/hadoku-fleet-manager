@@ -311,6 +311,18 @@ async function refresh() {
 		sudo: (_name, entry) => maySudo(entry),
 	});
 
+	// A node the cycle's own detect pass could not read gets no per-node pass
+	// below (seeds, superseded installs): it is already accounted for there
+	// (expected down, known down, or an `unreadable` finding), and a second
+	// ssh would page it a second time.
+	// On 12-09 that second ssh was ci:toolchain-refresh's ONLY finding, for a
+	// claw runner-health had paged nine hours before (fleet-manager#256).
+	const notRead = new Set(
+		report.nodes
+			.filter((n) => ['expected-down', 'known-down', 'unreadable'].includes(n.status))
+			.map((n) => n.node)
+	);
+
 	// THE TOOL-CACHE DRIFT `ci:fleet-toolchain` USED TO RE-READ AN HOUR LATER
 	// (wave gates2 lane F1a, item 1): hostedtoolcache python/node versions,
 	// `ensurepip`, and pnpm's store agreement. The REPAIRS-tool half of what
@@ -412,6 +424,7 @@ async function refresh() {
 		const seedDeps = defaultSeedDeps();
 		const seedResults = [];
 		for (const [name, entry] of machines) {
+			if (notRead.has(name)) continue;
 			for (const r of await seedNode(name, entry, manifest, seedDeps)) {
 				seedResults.push({ node: name, ...r });
 			}
@@ -433,6 +446,7 @@ async function refresh() {
 	// fleet has no sudo on it is the operator's, and an advisory.
 	report.superseded = [];
 	for (const [name, entry] of machines) {
+		if (notRead.has(name)) continue;
 		if (!maySudo(entry)) {
 			report.advisories.push(
 				rootAdvisory(

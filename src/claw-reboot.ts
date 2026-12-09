@@ -17,8 +17,10 @@
  *   - the cycle itself producing no report for FAIL_PAGE_MS.
  * A reboot that went well is posted once, as a note rather than a page: the
  * operator should be able to see which box restarted and onto what kernel.
- * An unreadable claw, a deferral and a drain that never went idle are logged:
- * reachability pages from runner-health, and the next pass retries.
+ * An unreadable claw, a deferral and a drain that never went idle are logged,
+ * and the next pass retries. An unreadable claw is `unavailable` to the job
+ * sink unless runner-health's offline alert already has it
+ * (`lib/known-down.ts`, fleet-manager#256).
  *
  * STATE IS ON DISK, twice. The cycle keeps the reboot in flight in
  * `claw-reboot.json` (the script's), so a pass killed mid-reboot is finished
@@ -52,6 +54,7 @@ import {
 	type Verdict,
 } from './lib/job-runner.js';
 import { assertRegisteredClock } from './lib/job-registry.js';
+import { knownDownNodes, knownDownNote, type KnownDown } from './lib/known-down.js';
 import { packageScriptPath, spawnScriptJson } from './scheduled-converger.js';
 
 /** Between passes. A pass with nothing to do is one ssh per claw. */
@@ -161,15 +164,17 @@ export interface RebootTickSummary {
  * `doc.findings`/`doc.nodes` the paging loop below reads — a second look at
  * the same report, never a second source of truth. `findings` for anything
  * that pages or holds a node; `unavailable` for a node this pass could not
- * read at all; `ok` otherwise (a deferral alone is "busy", not a problem).
+ * read at all, unless runner-health's offline alert already has that node
+ * (`down`, `lib/known-down.ts`); `ok` otherwise (a deferral alone is "busy",
+ * not a problem).
  */
-function classifyRebootDoc(doc: RebootDoc): Verdict {
+function classifyRebootDoc(doc: RebootDoc, down: ReadonlyMap<string, KnownDown>): Verdict {
 	const pagingFindings = doc.findings.filter((f) => f.node && PAGED_KINDS.has(f.kind));
 	const held = doc.nodes.some((n) => n.status === 'held');
 	if (pagingFindings.length > 0 || held) return 'findings';
 	const unreadable =
-		doc.nodes.some((n) => n.status === 'unreadable') ||
-		doc.findings.some((f) => f.kind === 'unreadable');
+		doc.nodes.some((n) => n.status === 'unreadable' && !down.has(n.node)) ||
+		doc.findings.some((f) => f.kind === 'unreadable' && !(f.node && down.has(f.node)));
 	return unreadable ? 'unavailable' : 'ok';
 }
 
@@ -222,6 +227,7 @@ export async function clawRebootTick(
 	state.failingSince = null;
 	await pager.recover(SELF_KEY, '✅ fleet reboot-claws is reporting again.');
 
+	const down = knownDownNodes({ dir: stateDir(), now });
 	for (const n of doc.nodes) {
 		if (n.status === 'rebooted') {
 			summary.rebooted++;
@@ -238,7 +244,10 @@ export async function clawRebootTick(
 		} else if (n.status === 'held') {
 			logger.warn(`[reboot] ${n.node} HELD after its reboot: ${n.why ?? ''}`);
 		} else if (n.status === 'deferred' || n.status === 'unreadable') {
-			logger.info(`[reboot] ${n.node} ${n.status}: ${n.why ?? n.reason ?? ''}`);
+			const known = n.status === 'unreadable' ? down.get(n.node) : undefined;
+			logger.info(
+				`[reboot] ${n.node} ${n.status}: ${known ? knownDownNote(known) : (n.why ?? n.reason ?? '')}`
+			);
 		}
 	}
 	// One line per pass naming every node, so "did the cycle look at claw-8, and
@@ -275,7 +284,7 @@ export async function clawRebootTick(
 		intervalMs: CLAW_REBOOT_MS,
 		jobName: JOB_NAME,
 		now,
-		verdict: classifyRebootDoc(doc),
+		verdict: classifyRebootDoc(doc, down),
 		durationMs: Date.now() - startedAt,
 	});
 	return summary;

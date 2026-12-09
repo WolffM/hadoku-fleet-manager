@@ -28,8 +28,9 @@
  *     never is at a pass for that long is not "busy", it is stuck;
  *   - the converger itself failing to produce a report for DEFER_PAGE_MS.
  * A recovery is posted for anything that paged. An UNREADABLE node is
- * logged, not paged: node reachability already pages from runner-health, and
- * the nightly gates still fail on it.
+ * logged; the job sink holds it as `unavailable` (paging from the second pass
+ * in a row) unless runner-health's offline alert already has it
+ * (`lib/known-down.ts`, fleet-manager#256).
  *
  * STATE IS ON DISK. mgmt-api restarts many times a day (28 in one morning,
  * 2026-09), so a module-level timer that started fresh at every boot could
