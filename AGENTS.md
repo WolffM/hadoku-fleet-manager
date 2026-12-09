@@ -90,7 +90,13 @@ major bump.
    rebuilds them on a fresh `origin/main` without touching the checkout,
    shows what lands, and pushes as the App: the `ppe-main` ruleset's only
    bypass actor. A conflict stops it with nothing pushed. Afterwards
-   `ppe-sync` merges `main` back into `ppe` and `publish.yml` publishes.
+   `ppe-sync` merges `main` back into `ppe`. `publish.yml` publishes only on
+   ci.yml's verdict for the commit, and a hotfix has none: its push run waits
+   30 minutes and goes red, and the fix ships with the next promotion. To ship
+   it at once, the operator also dispatches publish (a dispatch does not wait):
+
+       gh workflow run publish.yml -R WolffM/hadoku-fleet-manager
+
    Source: hadoku_site `scripts/admin/hotfix-push.mjs`.
 
 **Every commit message also carries `Trigger:` and `Evidence:` trailers**,

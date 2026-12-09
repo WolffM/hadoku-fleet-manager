@@ -1,11 +1,29 @@
 name: Publish @wolffm/fleet-manager
 
-# Publishes every push to main that changed what ships. Under ppe promotion
-# (2026-11-01) a push to main is a promotion — a batch of ppe commits that
-# already went green — or a bot's. The version is not in any commit: the
-# Version step below (hadoku-actions' next-version) sets it to one patch above
-# the registry's newest, in this workspace only. "The number is irrelevant,
+# Publishes what CI passed and `main` carries. Under ppe promotion
+# (2026-11-01) a push to main is a promotion: the promoter fast-forwards main
+# to a ppe commit whose `check` already went green, so the commit arriving
+# here IS the one ci.yml ran on (scripts/ppe/promote.mjs: a fast-forward is
+# the only promotion there is). The version is not in any commit: the Version
+# step below (hadoku-actions' next-version) sets it to one patch above the
+# registry's newest, in this workspace only. "The number is irrelevant,
 # newest wins."
+#
+# ON CI'S VERDICT, NEVER ON THE PUSH ALONE (fleet CI standard,
+# `publish-from-ci`; hadoku_site docs/operations/CI_STANDARD.md, "Publish").
+# CI runs on `ppe` pushes, never on main, so a `workflow_run` of it would fire
+# for ppe commits that are not on main yet. Instead the `ci` job below asks
+# GitHub for ci.yml's push run on this exact sha (hadoku-actions
+# wait-for-ci). For a promotion that run finished before the promoter moved
+# main, so the answer is immediate. Red: `publish` is skipped, green.
+# No run at all: the wait FAILS at its deadline, red, never a pass.
+#
+# AN OPERATOR HOTFIX (hotfix-push, straight to main) has no ci.yml run: its
+# push run waits out the deadline and goes red, and the hotfix ships with the
+# next promotion, once ppe-sync has merged it into ppe and CI has passed the
+# merge there. To ship it now, dispatch this workflow: a dispatch goes without
+# waiting, and the concurrency group sits on the publish job, not the
+# workflow, so the dispatch is not queued behind the doomed wait.
 #
 # NO `paths:` FILTER, deliberately. It used to allow only `package.json` and
 # `src/**`, but `files` ships `dist`, `scripts` AND `deploy`, and three of the
@@ -20,19 +38,48 @@ on:
     branches: [main]
   workflow_dispatch:
 
-concurrency:
-  group: publish-fleet-manager
-  cancel-in-progress: false
-
 permissions:
   contents: read
   packages: write
-  # Read this workflow's own run history: the gate's range widens to the last
-  # commit a publish run SUCCEEDED on (see the gate step).
-  actions: read
 
 jobs:
+  # Has ci.yml passed this commit? `go` is 'true' only when its push run on
+  # github.sha succeeded, or on a dispatch. The deadline is above ci.yml's own
+  # 25-minute timeout, and this job's is above the deadline.
+  ci:
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    timeout-minutes: 35
+    permissions:
+      actions: read
+    outputs:
+      go: ${{ steps.wait.outputs.go }}
+    steps:
+      - name: Mark the start, so the reported duration is real
+        run: echo "JOB_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
+
+      - id: wait
+        uses: WolffM/hadoku-actions/wait-for-ci@v1
+        with:
+          workflows: ci.yml
+          timeout-minutes: '30'
+
+      - name: Report the outcome so a silent failure can't hide
+        if: always()
+        uses: WolffM/hadoku-actions/report-job@v1
+        with:
+          job-name: fleet-manager:publish-ci
+          service-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
+          started-at: ${{ env.JOB_STARTED_AT }}
+          timeout-minutes: 35
+
   publish:
+    needs: ci
+    if: needs.ci.outputs.go == 'true'
+    # One publish at a time, never cancelled. On this job rather than the
+    # workflow so a waiting `ci` job holds nothing up (see the hotfix note).
+    concurrency:
+      group: publish-fleet-manager
+      cancel-in-progress: false
     runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     # A HANG guard. This job runs the whole `check` gate, the same suite ci.yml
     # gives 25 minutes, and then builds and publishes on top of it. At 15 it
@@ -41,12 +88,13 @@ jobs:
     steps:
       # FULL history, not `fetch-depth: 2`.
       #
-      # The gate below diffs against `github.event.before` (or an older
-      # last-success commit), and a push carrying
-      # more than one commit puts that commit outside a depth-2 clone. On
-      # 2026-08-31 a 3-commit push produced `fatal: bad object efc404f` and the
-      # gate reported "nothing changed" — silently skipping the publish for
-      # three version bumps (0.20.8, .9, .10) while reporting success.
+      # The range below diffs from the registry newest's gitHead, which can sit
+      # many commits back (a gate skip, a no-go, a failed run all leave it
+      # where it was). On 2026-08-31 a 3-commit push and a depth-2 clone
+      # produced `fatal: bad object efc404f` and the gate reported "nothing
+      # changed", silently skipping three version bumps while reporting
+      # success. (publish-range also sets publish_all for a base it cannot
+      # find, but a full clone keeps that for real rewrites.)
       - name: Mark the start, so the reported duration is real
         run: echo "JOB_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
 
@@ -60,70 +108,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Did this push touch anything that SHIPS? `files` is dist + scripts +
-      # deploy, and three exports point into scripts/lib. A docs-only push
-      # publishes nothing; a change to a shipped module must publish.
-      - name: Did the published surface change?
-        id: surface
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # pipefail, because the `| tr` below otherwise MASKS a failing git.
-          # That is precisely how this gate failed open: git wrote its error to
-          # stderr, `tr` exited 0, CHANGED came back empty, and "I could not
-          # look" rendered as "nothing is wrong" — the one thing CLAUDE.md says
-          # must never happen.
-          set -o pipefail
-          BASE="${{ github.event.before }}"
-          # An UNRESOLVABLE base is treated as "assume yes", never as "nothing
-          # changed". Assuming yes costs one `check` run and one publish of an
-          # unchanged package. Assuming no silently skips shipping — which is
-          # the bug this replaces.
-          if [ -z "$BASE" ] \
-            || [ "$BASE" = "0000000000000000000000000000000000000000" ] \
-            || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
-            CHANGED="src/forced"          # first push, dispatch, or base not in the clone
-          else
-            # The push is not always everything unshipped. The concurrency
-            # group keeps ONE run waiting: a third push while one runs cancels
-            # the waiting one, and nobody ever diffs that push's range. A run
-            # that FAILS (red `check`, registry 409) strands its range the same
-            # way. Either way a shipped change could miss its publish with every
-            # later run green. So reach back to the last commit a run of this
-            # workflow SUCCEEDED on, when that is older than the push base.
-            # Queued behind the group, no other run is in flight, so that commit
-            # is exactly what was last decided. An unreadable history keeps the
-            # push base and says so (fleet-manager#56; the shape is hadoku_site's
-            # templates/ui-app/.github/workflows/publish.yml).
-            LAST=$(node -e '
-              const file = process.env.GITHUB_WORKFLOW_REF.split("@")[0].split("/").pop();
-              const url = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}` +
-                `/actions/workflows/${file}/runs?status=success&per_page=1` +
-                `&branch=${encodeURIComponent(process.env.GITHUB_REF_NAME)}`;
-              fetch(url, { headers: { authorization: `Bearer ${process.env.GH_TOKEN}`,
-                                      accept: "application/vnd.github+json" } })
-                .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-                .then(j => console.log(j.workflow_runs[0]?.head_sha ?? ""))
-                .catch(e => { console.error(e.message); process.exit(1); });
-            ') || { echo "::warning::could not read the last successful publish run; diffing from the push base only"; LAST=""; }
-            if [ -n "$LAST" ] && git cat-file -e "${LAST}^{commit}" 2>/dev/null \
-              && [ "$(git rev-parse "$LAST")" != "$(git rev-parse "$BASE")" ] \
-              && git merge-base --is-ancestor "$LAST" "$BASE"; then
-              echo "last successful publish run was on ${LAST}, before the push base: widening the range to it"
-              BASE="$LAST"
-            fi
-            echo "diffing ${BASE}..${{ github.sha }}"
-            CHANGED=$(git diff --name-only "$BASE" "${{ github.sha }}" -- \
-              package.json src scripts deploy | tr '\n' ' ')
-          fi
-          if [ -z "$CHANGED" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::nothing under package.json/src/scripts/deploy changed — no publish needed."
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "changed: $CHANGED"
-          fi
-
       # Node, corepack pnpm, ONE pnpm store pinned for the whole job, and the
       # registry token read from the vault (fleet-manager#67). The store pin is
       # the point: next-version below rewrites package.json, and a later
@@ -133,12 +117,60 @@ jobs:
       # anywhere: hadoku_site is told through mgmt-api with the service key
       # (below). The service key is the only secret this public repo holds,
       # and mgmt-api rotates it daily.
+      # Unconditional: the range below reads the registry with its token.
       - uses: WolffM/hadoku-actions/setup-pnpm@v1
         id: pnpm
-        if: steps.surface.outputs.changed == 'true'
         with:
           node-version: '24'
           vault-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
+
+      # WHAT IS UNSHIPPED: from the last commit that actually shipped (the
+      # registry newest's gitHead, which npm publish records) to this one.
+      # It replaces a diff from `github.event.before`, widened to the last
+      # commit a run of this workflow SUCCEEDED on (fleet-manager#56). That
+      # widening read a green run as "shipped", which stopped being true once
+      # a no-go from `ci` and a publish-gate skip both end green with nothing
+      # published: the next run would have diffed past them and stranded
+      # their change. A gitHead that is missing or not in this history, a
+      # package never published, and a dispatch all set publish_all, and
+      # everything goes to the gate (hadoku-actions publish-range).
+      - name: The unshipped range
+        id: range
+        uses: WolffM/hadoku-actions/publish-range@v1
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
+
+      # Did the range touch anything that SHIPS? `files` is dist + scripts +
+      # deploy, and three exports point into scripts/lib. A docs-only range
+      # publishes nothing; a change to a shipped module must publish.
+      - name: Did the published surface change?
+        id: surface
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          SHA: ${{ steps.range.outputs.sha }}
+          ALL: ${{ steps.range.outputs.publish_all }}
+          WHY: ${{ steps.range.outputs.reason }}
+        run: |
+          # pipefail, because the `| tr` below otherwise MASKS a failing git.
+          # That is precisely how this gate once failed open: git wrote its
+          # error to stderr, `tr` exited 0, CHANGED came back empty, and "I
+          # could not look" rendered as "nothing is wrong".
+          set -o pipefail
+          echo "range: $WHY"
+          if [ "$ALL" = "true" ]; then
+            CHANGED="(publish_all)"
+          else
+            echo "diffing ${BASE}..${SHA}"
+            CHANGED=$(git diff --name-only "$BASE" "$SHA" -- \
+              package.json src scripts deploy | tr '\n' ' ')
+          fi
+          if [ -z "$CHANGED" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::nothing under package.json/src/scripts/deploy changed since the last shipped commit: no publish needed."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "changed: $CHANGED"
+          fi
 
       - name: Install
         if: steps.surface.outputs.changed == 'true'
@@ -160,13 +192,13 @@ jobs:
       # to it. The cost is one extra `check` per SHIPPING push — docs-only pushes
       # stop at the gate above and pay nothing.
       #
-      # NOT `workflow_run`, deliberately. That would couple publish to CI's
-      # conclusion across workflows, and it fails open in exactly the ways that
-      # matter here: it reads workflow definitions from the default branch rather
-      # than the pushed SHA, it needs its own head_sha checkout dance to publish
-      # the commit that was actually verified, and a CI run that never starts
-      # produces no completion event at all — which is silence, not a refusal.
-      # Verifying in-process keeps "published" and "verified" the same event.
+      # KEPT beside the `ci` job's verdict, which says ci.yml passed this sha
+      # on whatever claw ran it. This run is the build that ships, on the claw
+      # that publishes it, and `check` is also what builds dist; the
+      # consumer-imports step below needs it. A `workflow_run` of CI was never
+      # the answer here: CI runs on ppe, and a CI run that never starts
+      # produces no completion event at all, which is silence, not a refusal.
+      # The `ci` job fails at its deadline instead.
       - name: Verify (the `check` gate, same as CI)
         id: verify
         if: steps.surface.outputs.changed == 'true'
@@ -242,17 +274,23 @@ jobs:
       # dependency bump that changes nothing shipped then sets off no site
       # update, deploy or fan-out. A dispatch always ships.
       #
-      # REPORT MODE: `ships` is always 'true' and the would-be verdict is a
-      # notice. Only the publish steps (and the npmjs leg) read `ships`; the
-      # registry check, the dispatch and the redeploy must not (check:repo-policy
-      # enforces it), because after a skip package.json holds the newest
-      # version and everything after the publish runs exactly as on a re-run.
+      # ENFORCED since 2026-12-09: an equivalent tarball sets `ships` to
+      # 'false' and package.json back to the registry's newest, so the Publish
+      # step is skipped, green, and the registry's newest is unchanged. The
+      # evidence for enforcing (canary runs on craft and events from 12-08,
+      # then the converted children) is hadoku_site
+      # docs/planning/publish-gate-2026-11-25.md, "Step 6 result". Only the
+      # publish step reads `ships`; the registry check and the dispatch must
+      # not (check:repo-policy enforces it), because after a skip package.json
+      # holds the newest version and everything after the publish runs exactly
+      # as on a re-run: hadoku_site finds nothing newer and commits nothing.
       - name: Gate the publish
         id: gate
         if: steps.surface.outputs.changed == 'true'
         uses: WolffM/hadoku-actions/publish-gate@v1
         with:
           packer: npm
+          mode: enforce
         env:
           NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
 
@@ -279,7 +317,7 @@ jobs:
         uses: WolffM/hadoku-actions/repo-action@v1
         with:
           verb: notify
-          body: '{"event_type":"packages_updated","client_payload":{"packages":["@wolffm/fleet-manager"],"sha":"${{ github.sha }}"}}'
+          body: '{"event_type":"packages_updated","client_payload":{"packages":["@wolffm/fleet-manager"],"sha":"${{ steps.range.outputs.sha }}"}}'
           service-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
 
       # A red run is seen by nobody unless it says so itself: nothing polls

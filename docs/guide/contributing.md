@@ -112,7 +112,12 @@ dependency or stretch of dead code it finds; the operator triages them, and
 nothing fixes them automatically. The scan runs only on a runner that has
 earned both `avx2` and `trunk-linters`.
 
-Publishing to GitHub Packages happens on every version bump. The platform's
+A push to `main` publishes to GitHub Packages once two things hold: CI's
+run on that same commit passed (the publish workflow waits for its verdict
+and skips, green, on a red one), and something shipped changed since the
+last commit that actually published. A tarball equivalent to the registry's
+newest is not published again. A manual dispatch publishes without waiting.
+The platform's
 own management service installs the new version on its own deploy cycle —
 a push here does not, by itself, restart anything that is running it.
 The published package carries a one-line README that links back here: the
