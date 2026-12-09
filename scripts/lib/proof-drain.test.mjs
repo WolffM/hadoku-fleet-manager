@@ -52,7 +52,11 @@ test('bootcamp passes --under-own-drain and drains with the reason prove-job acc
 	// flags and run-scoped state into `runCanary` through `ctx`.
 	const src = readFileSync(new URL('./bootcamp-canary.mjs', import.meta.url), 'utf8');
 	assert.match(src, /PROVE_JOB_SCRIPT,[^\]]*'--under-own-drain'/);
-	assert.match(src, /reason: `\$\{OWN_DRAIN_REASON_PREFIX\} \$\{id\} workload canary`/);
+	// A trial run (lib/bootcamp-trial.mjs) drains under the same prefix, which is what prove-job checks.
+	assert.match(
+		src,
+		/reason: `\$\{OWN_DRAIN_REASON_PREFIX\} \$\{id\} \$\{trial \? 'trial run' : 'workload canary'\}`/
+	);
 	assert.match(src, /canaryPlan\(\{ alreadyDrained, busy \}\)/);
 });
 
