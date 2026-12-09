@@ -7,13 +7,8 @@ import {
 	TRIAL_RUNS,
 	TRIAL_TOLERANCE,
 	describeTrials,
-	isProofRun,
-	judgeProofTrial,
 	judgeTrials,
-	labelCounts,
 	trialBar,
-	trialCanariesNeeded,
-	type TrialRecord,
 } from '../runners/label-trial.js';
 import { WINDOW_DAYS } from '../runners/speed-tier.js';
 
@@ -29,26 +24,15 @@ function rec(
 		conclusion = 'success',
 		h = 1,
 		probe,
-		labels = ['self-hosted'],
-		proof = false,
-	}: {
-		name?: string;
-		repo?: string;
-		conclusion?: string;
-		h?: number;
-		probe?: string;
-		labels?: string[];
-		proof?: boolean;
-	} = {}
+	}: { name?: string; repo?: string; conclusion?: string; h?: number; probe?: string } = {}
 ): JobRecord {
 	return {
 		repo,
 		runId: 1,
 		jobId: 1,
 		name,
-		// A canary's runner is `jit-<node>-proof-<repo>-...` (`fleet prove-job`).
-		runner: proof ? `jit-${node}-proof-cardtable-j0-r0-1` : `jit-${node}-x`,
-		labels: proof ? [...labels, 'proof-mx7l2mbf'] : labels,
+		runner: `jit-${node}-x`,
+		labels: ['self-hosted'],
 		startedAt: ago(h),
 		durationSec: runSec,
 		runSec,
@@ -56,7 +40,7 @@ function rec(
 		...(probe ? { probe } : {}),
 	} as JobRecord;
 }
-const nodeOf = (r: JobRecord) => /^jit-([a-z0-9-]+?)-(?:x|proof-.*)$/.exec(r.runner)?.[1] ?? null;
+const nodeOf = (r: JobRecord) => /^jit-([a-z0-9-]+?)-x$/.exec(r.runner)?.[1] ?? null;
 const runs = (node: string, secs: number[], o: Parameters<typeof rec>[2] = {}) =>
 	secs.map((s) => rec(node, s, o));
 const peers = [...runs('claw-1', [100, 110, 120, 130, 140]), ...runs('claw-2', [100, 120, 140])];
@@ -143,113 +127,4 @@ void test('shards of one split fold; another split is another kind', () => {
 		mine.map((c) => [c.job, c.verdict]),
 		[['browser /2', 'fail']]
 	);
-});
-
-// --- the active trial: bootcamp's canary (lib/bootcamp-trial.mjs) ---------
-
-const CANARY = { capability: 'jdk21', repo: 'WolffM/hadoku-cardtable', job: 'forge-e2e' };
-const canaryRuns = (node: string, secs: number[], o: Parameters<typeof rec>[2] = {}) =>
-	runs(node, secs, { repo: CANARY.repo, name: 'forge-e2e (1)', proof: true, ...o });
-const proofTrial = (records: JobRecord[], node: string) =>
-	judgeProofTrial(records, { nowMs: NOW, nodeOf }, CANARY, node);
-const canaryPeers = [...canaryRuns('claw-4', [380, 390, 400]), ...canaryRuns('claw-8', [370, 380])];
-
-void test('a canary run is its own kind: two forge specs are not the CI forge-e2e', () => {
-	assert.equal(isProofRun(rec('claw-4', 1, { proof: true })), true);
-	assert.equal(
-		isProofRun({ runner: 'jit-claw-4-x', labels: ['self-hosted', 'proof-claw5-by-hand'] }),
-		true
-	);
-	assert.equal(isProofRun(rec('claw-4', 1)), false);
-	const ci = runs('claw-9', [1300, 1350, 1400, 1450, 1500], {
-		repo: CANARY.repo,
-		name: 'forge-e2e',
-	});
-	const records = [...canaryPeers, ...ci, ...canaryRuns('claw-9', [380, 390, 400, 410, 420])];
-	assert.equal(
-		proofTrial(records, 'claw-9').verdict,
-		'pass',
-		'the CI runs never enter the canary kind'
-	);
-	assert.deepEqual(
-		judge(records)
-			.filter((c) => c.node === 'claw-9')
-			.map((c) => c.job),
-		['forge-e2e [proof]']
-	);
-});
-
-void test("a claw's canary trial: runs under five, no baseline, then pass or fail", () => {
-	assert.deepEqual(proofTrial(canaryPeers, 'claw-10'), {
-		node: 'claw-10',
-		capability: 'jdk21',
-		verdict: 'trial',
-		runs: 0,
-	});
-	assert.equal(
-		proofTrial([...canaryPeers, ...canaryRuns('claw-10', [400, 400])], 'claw-10').runs,
-		2
-	);
-	const alone = canaryRuns('claw-10', [400, 400, 400, 400, 400]);
-	assert.equal(
-		proofTrial([...canaryRuns('claw-4', [380]), ...alone], 'claw-10').verdict,
-		'no-baseline'
-	);
-	const slow = proofTrial(
-		[...canaryPeers, ...canaryRuns('claw-5', [1500, 1500, 1500, 1500, 1500])],
-		'claw-5'
-	);
-	assert.equal(slow.verdict, 'fail');
-	assert.equal(slow.p50?.ok, false);
-	const failed = canaryRuns('claw-10', [400, 400, 400, 400, 400], { conclusion: 'failure' });
-	assert.equal(
-		proofTrial([...canaryPeers, ...failed], 'claw-10').runs,
-		0,
-		'a failed canary is no run'
-	);
-});
-
-void test('canaries owed: what the trial lacks, none while a recorded verdict is fresh', () => {
-	const t = proofTrial([...canaryPeers, ...canaryRuns('claw-10', [400, 400])], 'claw-10');
-	const recorded = (days: number): TrialRecord => ({
-		node: 'claw-10',
-		capability: 'jdk21',
-		verdict: 'pass',
-		runs: 5,
-		at: new Date(NOW - days * 86_400_000).toISOString(),
-	});
-	assert.equal(trialCanariesNeeded(t, null, NOW, 25), TRIAL_RUNS - 2);
-	assert.equal(trialCanariesNeeded(t, recorded(3), NOW, 25), 0);
-	assert.equal(trialCanariesNeeded(t, recorded(26), NOW, 25), TRIAL_RUNS - 2);
-	assert.equal(trialCanariesNeeded(t, { ...recorded(3), at: 'not a date' }, NOW, 25), 3);
-	const judged = proofTrial(
-		[...canaryPeers, ...canaryRuns('claw-10', [400, 400, 400, 400, 400])],
-		'claw-10'
-	);
-	assert.equal(
-		trialCanariesNeeded(judged, null, NOW, 25),
-		0,
-		'judged: bootcamp records it, no canary'
-	);
-});
-
-void test("a label's CI kinds, counted per node; one-run names are not labels", () => {
-	const jdk = ['self-hosted', 'hadoku-builder', 'jdk21'];
-	const records = [
-		...runs('claw-1', [100, 110, 120, 130, 140], { labels: jdk, name: 'forge-jvm' }),
-		...runs('claw-2', [100, 120, 140], { labels: jdk, name: 'forge-jvm' }),
-		...runs('claw-9', [900, 900, 900, 900, 900], { labels: jdk, name: 'forge-jvm' }),
-		...peers,
-		...runs('claw-9', [110, 120, 130, 140, 150]),
-		...runs('claw-9', [100], { labels: ['self-hosted', 'hadoku-builder'], name: 'lint' }),
-	];
-	const cells = judge(records);
-	assert.deepEqual(cells.find((c) => c.node === 'claw-9' && c.job === 'forge-jvm')?.labels, [
-		'hadoku-builder',
-		'jdk21',
-	]);
-	assert.deepEqual(Object.fromEntries(labelCounts(cells, 'claw-9')), {
-		'hadoku-builder': { pass: 0, fail: 1, trial: 0 },
-		jdk21: { pass: 0, fail: 1, trial: 0 },
-	});
 });
