@@ -103,14 +103,25 @@ test('node-bootstrap and `fleet apt-security --confirm` write the same bytes fro
 	}
 });
 
-const probe = ({ exit = 0, origins, selected, candidates = '30', timer = 'enabled', tail } = {}) =>
+const probe = ({
+	exit = 0,
+	origins,
+	selected,
+	candidates = '30',
+	pkgs,
+	refused,
+	timer = 'enabled',
+	tail,
+} = {}) =>
 	[
 		'BEGIN apt-security',
 		`DRYRUN-EXIT ${exit}`,
 		origins !== undefined ? `ORIGINS ${origins}` : null,
 		selected !== undefined ? `SELECTED ${selected}` : null,
 		...(tail ?? []).map((t) => `DRYRUN-TAIL ${t}`),
+		...(refused ?? []).map((r) => `REFUSED ${r}`),
 		`CANDIDATES ${candidates}`,
+		pkgs !== undefined ? `CANDIDATE-PKGS ${pkgs}` : null,
 		'PERIODIC 1 1',
 		`TIMER apt-daily.timer ${timer}`,
 		'TIMER apt-daily-upgrade.timer enabled',
@@ -160,6 +171,59 @@ test('a pinned pattern that still selects nothing while updates are pending is d
 		),
 		[]
 	);
+});
+
+// fleet-manager#258, claw-1 on 2026-12-10: libc6-dev 2.41-12+deb13u6 Breaks
+// libdpkg-perl (<< 1.22.22), and 1.22.22 is only in the stable point release,
+// so unattended-upgrades refused the whole glibc set. containerd was selected,
+// and "selected is non-empty" read the node as converged.
+const PINNED = 'origin=Debian,codename=trixie-security,label=Debian-Security';
+const GLIBC = 'libc6-dev libc-dev-bin libc6 libc-bin libc-l10n locales';
+
+test('#258: one selected update does not cover six refused ones; the refusal is named', () => {
+	const p = parseProbe(
+		probe({
+			origins: PINNED,
+			selected: 'containerd',
+			candidates: '7',
+			pkgs: `${GLIBC} containerd `,
+			refused: ['pkg build-essential is marked to be deleted'],
+		})
+	);
+	assert.deepEqual(p.candidatePkgs, [...GLIBC.split(' '), 'containerd']);
+	const drift = judgeProbe(p);
+	assert.equal(drift.length, 1, drift.join('\n'));
+	assert.match(
+		drift[0],
+		/^6 of 7 pending security update\(s\) are not selected by the dry run: libc6-dev, libc-dev-bin, libc6, libc-bin, libc-l10n, locales; unattended-upgrades refused them \(pkg build-essential is marked to be deleted\)/
+	);
+});
+
+test('#258: the same node with containerd installed is still drift, as "selects none"', () => {
+	const p = parseProbe(probe({ origins: PINNED, candidates: '6', pkgs: GLIBC }));
+	assert.match(
+		judgeProbe(p)[0],
+		/^6 security update\(s\) are pending and the dry run selects none of them: libc6-dev/
+	);
+});
+
+test('#258: every candidate selected by name is converged; an answer without names keeps the count rule', () => {
+	assert.deepEqual(
+		judgeProbe(
+			parseProbe(
+				probe({
+					origins: PINNED,
+					selected: 'containerd libc6',
+					candidates: '2',
+					pkgs: 'libc6 containerd',
+				})
+			)
+		),
+		[]
+	);
+	const legacy = parseProbe(probe({ origins: PINNED, selected: 'containerd', candidates: '7' }));
+	assert.equal(legacy.candidatePkgs, null);
+	assert.deepEqual(judgeProbe(legacy), []);
 });
 
 test('a disabled timer or periodic switch is drift, named', () => {

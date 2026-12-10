@@ -126,8 +126,10 @@ echo "DRYRUN-EXIT $rc"
 printf '%s\\n' "$out" | grep -m1 'Allowed origins are:' | sed 's/^.*Allowed origins are:[[:space:]]*/ORIGINS /'
 printf '%s\\n' "$out" | grep -m1 'Packages that will be upgraded:' | sed 's/^.*Packages that will be upgraded:[[:space:]]*/SELECTED /'
 [ "$rc" = 0 ] || printf '%s\\n' "$out" | tail -n 2 | sed 's/^/DRYRUN-TAIL /'
+printf '%s\\n' "$out" | sed -n 's/^sanity check failed for: .* : //p' | sort -u | head -n 3 | sed 's/^/REFUSED /'
 if sim=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>&1); then
 	echo "CANDIDATES $(printf '%s\\n' "$sim" | grep '^Inst ' | grep -c '${SECURITY_LABEL}')"
+	echo "CANDIDATE-PKGS $(printf '%s\\n' "$sim" | grep '^Inst ' | grep '${SECURITY_LABEL}' | awk '{print $2}' | tr '\\n' ' ')"
 else
 	echo "CANDIDATES ERR $(printf '%s\\n' "$sim" | tail -n 1)"
 fi
@@ -182,14 +184,26 @@ export function parseProbe(text) {
 			.map(([, t, state]) => [t, state ?? 'not-found'])
 	);
 	const selected = (rest('SELECTED') ?? '').split(/\s+/).filter(Boolean);
+	// Absent (an older probe's answer) is `null`, not "no candidates": the
+	// judgement then falls back to the count.
+	const names = field('CANDIDATE-PKGS');
 	return {
 		ok: true,
 		origins: rest('ORIGINS'),
 		selected,
 		candidates: Number(cand),
+		candidatePkgs: names === undefined ? null : rest('CANDIDATE-PKGS').split(/\s+/).filter(Boolean),
+		refused: lines.filter((l) => l.startsWith('REFUSED ')).map((l) => l.slice(8)),
 		periodic: { update, upgrade },
 		timers,
 	};
+}
+
+/** Up to eight names, then a count, so one drift line stays readable. */
+function listed(names) {
+	return names.length > 8
+		? `${names.slice(0, 8).join(', ')} and ${names.length - 8} more`
+		: names.join(', ');
 }
 
 /**
@@ -204,9 +218,26 @@ export function judgeProbe(p) {
 			`the dry run resolved origins "${p.origins ?? '(none printed)'}", and none pins label=${SECURITY_LABEL}`
 		);
 	}
-	if (p.candidates > 0 && p.selected.length === 0) {
+	// EVERY PENDING SECURITY UPDATE MUST BE SELECTED, not merely one of them
+	// (fleet-manager#258). On 2026-12-10 claw-1 had six glibc updates pending
+	// and refused, and one containerd update selected; "selected is non-empty"
+	// read that as converged. Judged by name when the probe listed them.
+	const picked = new Set(p.selected);
+	const missed = p.candidatePkgs
+		? p.candidatePkgs.filter((name) => !picked.has(name))
+		: p.selected.length
+			? []
+			: Array.from({ length: p.candidates });
+	if (missed.length) {
+		const named = p.candidatePkgs ? `: ${listed(missed)}` : '';
+		const why = p.refused?.length
+			? `; unattended-upgrades refused them (${p.refused.join('; ')}), which a policy rewrite does ` +
+				'not change: a dependency it needs is outside the security origin'
+			: '';
 		drift.push(
-			`${p.candidates} security update(s) are pending and the dry run selects none of them`
+			missed.length === p.candidates
+				? `${p.candidates} security update(s) are pending and the dry run selects none of them${named}${why}`
+				: `${missed.length} of ${p.candidates} pending security update(s) are not selected by the dry run${named}${why}`
 		);
 	}
 	if (p.periodic.update !== '1' || p.periodic.upgrade !== '1') {
