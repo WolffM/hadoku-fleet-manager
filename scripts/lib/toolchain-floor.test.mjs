@@ -421,6 +421,7 @@ test('an unscoped tool applies to every managed node, the backstop included', ()
 			'rust',
 			'rust-wasm32',
 			'yt-dlp-user',
+			'zip',
 		]
 	);
 });

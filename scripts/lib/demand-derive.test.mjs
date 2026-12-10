@@ -918,3 +918,12 @@ test('#187: a job named like an Object.prototype key is still just a job', () =>
 	assert.deepEqual(e.jobFloorsMb, { 'game-check': 9000 });
 	assert.deepEqual(e.unclippedJobs, ['constructor']);
 });
+
+test('deriveCapabilities: zip for the BigWigs packager or a bare zip call, never unzip or gzip (#264)', () => {
+	assert.deepEqual(deriveCapabilities('- uses: BigWigsMods/packager@v2'), ['zip']);
+	assert.deepEqual(deriveCapabilities('run: zip -r out.zip dir'), ['zip']);
+	assert.deepEqual(
+		deriveCapabilities('run: unzip a.zip\nrun: gzip -9 f\npath: .release/*.zip'),
+		[]
+	);
+});

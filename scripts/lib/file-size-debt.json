@@ -1,5 +1,5 @@
 {
-  "scripts/capability-probe.sh": 1177,
+  "scripts/capability-probe.sh": 1189,
   "scripts/check-egress-slices.mjs": 1030,
   "scripts/ci-throttle.sh": 1036,
   "scripts/clean-runner-debris.sh": 821,
@@ -7,9 +7,9 @@
   "scripts/hosting.mjs": 881,
   "scripts/lib/hosting.mjs": 1093,
   "scripts/lib/slice-placement-guard.test.mjs": 2214,
-  "scripts/lib/toolchain-doctor.test.mjs": 1469,
-  "scripts/lib/toolchain-floor.mjs": 899,
-  "scripts/lib/toolchain-floor.test.mjs": 1440,
+  "scripts/lib/toolchain-doctor.test.mjs": 1470,
+  "scripts/lib/toolchain-floor.mjs": 905,
+  "scripts/lib/toolchain-floor.test.mjs": 1441,
   "scripts/node-bootstrap.sh": 2703,
   "scripts/runners-slice-install.sh": 975,
   "scripts/service-inventory.mjs": 950

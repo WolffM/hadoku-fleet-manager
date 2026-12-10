@@ -405,6 +405,7 @@ test('the backstop is evaluated for REAL, never reported as tools: []', async ()
 				'rust',
 				'rust-wasm32',
 				'yt-dlp-user',
+				'zip',
 			],
 			'taskauto is declared, and its own yt-dlp and deno are kept (#34)'
 		);

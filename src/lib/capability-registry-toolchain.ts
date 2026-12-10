@@ -31,6 +31,19 @@ export const MPV_CAPABILITY: Capability = {
 		'(fleet-manager#44). Toolchain rather than a label for the reason rust gives: any ' +
 		'claw can draw the job.',
 };
+export const ZIP_CAPABILITY: Capability = {
+	id: 'zip',
+	label: 'zip',
+	kind: 'identity',
+	surface: 'toolchain',
+	verify: 'probe',
+	description:
+		'A working Info-ZIP `zip` that writes an archive. Required of every managed node: ' +
+		"tradewinds' release runs the BigWigs packager, which zips the addon with it, " +
+		'and a dispatched trial on claw-2 (run 48660504387, 2026-12-10) died there with ' +
+		'"zip: command not found" after every step before it had passed (fleet-manager#264). ' +
+		'Toolchain rather than a label for the reason rust gives: any claw can draw the job.',
+};
 export const GH_CAPABILITY: Capability = {
 	id: 'gh',
 	label: 'GitHub CLI',

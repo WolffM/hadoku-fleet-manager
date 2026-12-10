@@ -42,6 +42,7 @@ export const TOOLS = [
 	'cargo',
 	'ffmpeg',
 	'mpv',
+	'zip',
 	'docker',
 	'unzip',
 	'trunk',

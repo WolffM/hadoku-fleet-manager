@@ -272,6 +272,18 @@ elif timeout 20 mpv --no-config --really-quiet --ao=null --vo=null --idle=no \
 	say mpv ok "$(mpv --version 2>/dev/null | head -1 | cut -d' ' -f2)"
 else say mpv no play-failed; fi
 
+# --- zip: WRITE an archive and read its magic back, as the BigWigs packager
+# needs (tradewinds' release, #264). A zip that exits 0 and writes
+# nothing answers `no`: the archive's own `PK` header is the verdict.
+zip_dir=$(mktemp -d 2>/dev/null) || zip_dir=""
+if ! command -v zip >/dev/null 2>&1; then say zip no absent
+elif [ -z "$zip_dir" ]; then say zip no mktemp-failed
+elif printf 'probe\n' >"$zip_dir/f" &&
+	timeout 20 zip -X -q "$zip_dir/a.zip" "$zip_dir/f" </dev/null >/dev/null 2>&1 &&
+	[ "$(head -c 2 "$zip_dir/a.zip" 2>/dev/null)" = PK ]; then
+	say zip ok "$(zip -v 2>/dev/null | head -2 | tail -1 | cut -d' ' -f4)"
+else say zip no archive-failed; fi
+
 # --- the NVENC family: a REAL encode per codec, never an encoder listing -----
 #
 # One loop, because the trap is identical for every codec and it was written out

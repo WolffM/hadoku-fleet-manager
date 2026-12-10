@@ -183,6 +183,9 @@ export function deriveCapabilities(jobText) {
 		caps.push('playwright');
 	if (/(^|[\s;&|("'`])ffmpeg[\s]/m.test(jobText)) caps.push('ffmpeg');
 	if (/(^|[\s;&|("'`])mpv[\s]/m.test(jobText)) caps.push('mpv');
+	// The BigWigs packager shells out to zip without saying so in the job (#264).
+	if (/uses:\s*BigWigsMods\/packager@/i.test(jobText) || /(^|[\s;&|("'`])zip[\s]/m.test(jobText))
+		caps.push('zip');
 	if (/uses:\s*docker\//.test(jobText) || /(^|[\s;&|("'`])docker[\s]/m.test(jobText))
 		caps.push('docker');
 	// `jdk21` — NOT `jdk`. the earned capability is registered as `jdk21`

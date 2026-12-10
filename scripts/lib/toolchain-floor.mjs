@@ -240,6 +240,12 @@ export const REPAIRS = {
 		detect: 'mpv --version >/dev/null 2>&1 && echo OK',
 		repair: aptRepair('mpv'),
 	},
+	zip: {
+		apt: 'zip',
+		why: 'tradewinds’ release runs the BigWigs packager, which zips the addon with it (#264).',
+		detect: 'zip -v >/dev/null 2>&1 && echo OK',
+		repair: aptRepair('zip'),
+	},
 	...RUST_REPAIRS,
 	docker: {
 		when: dockerHost,

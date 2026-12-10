@@ -261,3 +261,30 @@ test('mpv: absent, plays, or present-but-cannot-play — three different answers
 		rmSync(h.root, { recursive: true, force: true });
 	}
 });
+
+// zip WRITES an archive: the BigWigs packager needs one, so a zip that exits 0
+// and leaves no `PK` archive behind must answer `no` (#264).
+test('zip: absent, archives, or present-but-writes-nothing — three different answers', () => {
+	const h = harness();
+	try {
+		const bin = join(h.root, 'bin');
+		for (const u of ['timeout', 'head', 'tail', 'cut']) symlinkSync(which(u), join(bin, u));
+		const zip = (writes) => {
+			writeFileSync(
+				join(bin, 'zip'),
+				'#!/bin/sh\n' +
+					`[ "$1" = -v ] && { printf 'Copyright\\nThis is Zip 3.0 (July 5th 2008), by Info-ZIP.\\n'; exit 0; }\n` +
+					(writes ? 'for a; do case "$a" in *.zip) printf PK >"$a";; esac; done\n' : '') +
+					'exit 0\n'
+			);
+			chmodSync(join(bin, 'zip'), 0o755);
+		};
+		assert.match(h.run('presence'), /^CAP zip no absent$/m);
+		zip(true);
+		assert.match(h.run('presence'), /^CAP zip ok 3\.0$/m);
+		zip(false);
+		assert.match(h.run('presence'), /^CAP zip no archive-failed$/m);
+	} finally {
+		rmSync(h.root, { recursive: true, force: true });
+	}
+});
