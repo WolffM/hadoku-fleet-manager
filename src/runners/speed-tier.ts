@@ -29,6 +29,7 @@ import type { JobRecord } from '../job-history-store.js';
 import { median, percentile } from '../job-history-stats.js';
 import { nodeOf } from './census.js';
 import { jobKind, jobSplit } from '../lib/job-kind.js';
+import { isProofRunnerName } from '../lib/jit-naming.js';
 
 export type SpeedTier = 'normal' | 'slow' | 'unknown';
 
@@ -410,24 +411,21 @@ export function buildSpeedModel(
 	// no list at all, because `nodeOf` returns an unprefixed name unchanged.
 	// Nothing is ever held back by a missing list; see the test pinning this.
 	for (const r of records) {
+		const node = nodeOfRecord(r);
+		// A canary is not its CI namesake (jdk21's: two specs as `forge-e2e (1)`); workload-gate judges it.
+		if (isProofRunnerName(r.runner ?? '', node)) continue;
 		if (isLowerBound(r, cutoffIso)) {
 			const kk = kindKey(r.repo, r.name);
-			pushSample(lowerByKindNode, kk, nodeOfRecord(r), r.runSec);
+			pushSample(lowerByKindNode, kk, node, r.runSec);
 			noteRun(kk, r.startedAt);
 			continue;
 		}
 		if (!isUsable(r, cutoffIso)) continue;
-		const node = nodeOfRecord(r);
 		if (CLAW_NODE.test(node)) clawNodes.add(node);
 		const kk = kindKey(r.repo, r.name);
 		pushSample(byKindNode, kk, node, r.runSec);
 		noteRun(kk, r.startedAt);
-		let kindsHere = kindsByRepo.get(r.repo);
-		if (!kindsHere) {
-			kindsHere = new Set();
-			kindsByRepo.set(r.repo, kindsHere);
-		}
-		kindsHere.add(kk);
+		kindsByRepo.set(r.repo, (kindsByRepo.get(r.repo) ?? new Set<string>()).add(kk));
 	}
 
 	// What a question about `kk` reads: `kk` once any run of its split is on

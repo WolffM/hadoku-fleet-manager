@@ -27,7 +27,9 @@ are and how long they have been idle, plus two safety rules. A node slow at
 one kind of job loses that kind to faster nodes, once two of its runs
 there agree; a job that runs long and fails on every node is slow on none
 of them. Shards are compared only with shards of the same split, so a job
-split six ways is never timed against the same job run whole. A heavy job may double
+split six ways is never timed against the same job run whole, and a
+bootcamp canary is never timed as the CI job it is named after (jdk21's runs
+two forge specs as `forge-e2e (1)`). A heavy job may double
 up on a node already running one heavy job, but only after it has waited
 long enough. No job, heavy or light, doubles past the node's CI memory line: on a
 node that hosts a service, CI is throttled at a line below the node's RAM.
@@ -108,31 +110,6 @@ new job can never be stranded by its siblings' floors.
 
 A node **earns** a capability (a routing label) by having a probe actually
 execute it, not by a manifest entry alone.
-
-**A trial by pace, in shadow.** A claw is also judged on each job kind it
-runs, against the other claws: its P50 and its P80 must each be within 1.5x
-of theirs, or within a minute for a short job, over at least five runs in
-the last 14 days. A kind fewer than two other claws ran has no baseline.
-Each speed-model rebuild logs the claws that fail a kind (`[label-trial]`),
-and nothing acts on the verdict yet. A node that gets faster passes again
-from its new runs alone, because the window moves. On 2026-12-08 the
-throttled claw failed 20 of its 51 kinds, and every other claw failed one to
-five.
-
-**Bootcamp runs the trial.** History alone cannot try a claw on a label it
-does not carry, because no job needing that label is sent to it. Bootcamp
-already sends a node a label's real job, the workload canary, so a
-workload-gated label (jdk21, avx2) is judged on canary runs: the same P50 and
-P80 test, against the other claws' canaries. Under `fleet bootcamp --prove`,
-a claw whose canary has passed but which has fewer than five canary runs in
-the window gets the runs it lacks, back to back under one drain. The claw
-closest to five goes first, so each finishes inside one night. A trial run
-never writes the proof record, so one slow run cannot cost a claw its label.
-A judged verdict goes to `label-trials.json` and is tried again on the proof's
-cadence. Every bootcamp report has a label trials section: each claw's canary
-trials, and how many of each label's CI kinds pass, fail or are still on
-trial. All of it is shadow. Nothing routes on a trial verdict yet, and a trial
-outcome is never a finding.
 
 Every node also carries one **toolchain floor**: the packages both node
 profiles declare, which imaging installs, plus the tools

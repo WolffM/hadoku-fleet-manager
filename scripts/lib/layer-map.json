@@ -1505,13 +1505,6 @@
     "why": "Wave clean-2 lane C (cut (iii) layer debt): RECLASSIFIED from ci-scheduling to observation. The file's own header already says it: 'a PURE model of which claws are measurably slow, built from observed job history... PURE ON PURPOSE... no manifest read, no fs, no clock except the injectable nowMs'. Its one substantive dependency, job-history-stats.ts, is ALREADY observation/core. Every existing ci-scheduling consumer (placement-slow.ts, placement-node-state.ts, speed-heavy-cache.ts, scripts/traffic-status.mjs) keeps compiling and behaving unchanged: ci-scheduling importing observation is legal under cut (iii) (a domain reading an observation fact, never the reverse), the same direction census.ts reads in despite sitting under src/runners/. This is what lets scripts/check-warm-canary.mjs (observation) import buildSpeedModel directly without reaching UP into a ci-scheduling file."
   },
   {
-    "glob": "src/runners/label-trial.ts",
-    "layer": "domain",
-    "domain": "observation",
-    "part": "core",
-    "why": "Step 3's P50/P80 trial (claw resource plan, 2026-12-08): a pure judgement over observed job history, the same shape as speed-tier.ts, whose constants it reuses. Observation, so the speed-model rebuild (ci-scheduling) and fleet bootcamp's trial (lifecycle, scripts/lib/bootcamp-trial.mjs, 2026-12-09) both read it downward."
-  },
-  {
     "glob": "src/runners/heavy-model.ts",
     "layer": "domain",
     "domain": "observation",

@@ -689,6 +689,30 @@ test('#8: kindSlowness reads one kind from successes, with no tier needed', () =
 	});
 });
 
+test('a workload canary is not a run of the CI job it is named after', () => {
+	// jdk21's canary runs two forge specs as `forge-e2e (1)` on a proof runner
+	// (`prove-job-parse.ts`: always `-j0-r0-`). Counted, three fast canaries on
+	// claw-1 would read as claw-1 running the kind at a third of its real pace.
+	const proof = (n: number): JobRecord =>
+		rec({
+			repo: E2E_REPO,
+			name: 'e2e',
+			runner: `jit-claw-1-proof-hadoku-dataplatform-j0-r0-17900000${n}`,
+			runSec: 500,
+		});
+	const records = [
+		...e2eBaseline(),
+		...kindSamples(E2E_REPO, 'e2e', 'claw-1', 4500, 2),
+		proof(1),
+		proof(2),
+		proof(3),
+	];
+	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
+	const k = model.kindSlowness?.('claw-1', E2E_REPO, 'e2e');
+	assert.equal(k?.ratio, 3);
+	assert.equal(k?.samples, 2);
+});
+
 test('#8: a timeout and a long failure count as lower bounds — the worst node is not the unmeasured one', () => {
 	// claw-1's real shape on 2026-10-27: a 60-minute timeout and an 82-minute
 	// failure, no success. Successes alone would leave it unreadable.

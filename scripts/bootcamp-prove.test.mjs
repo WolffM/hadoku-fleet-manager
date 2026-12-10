@@ -16,7 +16,6 @@ import process from 'node:process';
 
 import { writeProof } from '../dist/lib/measured-proof.js';
 import { deadlineOf, KILL_MARGIN_MS, printProveResults } from './lib/bootcamp-canary.mjs';
-import { TRIALS_FILE } from './lib/bootcamp-trial.mjs';
 
 import {
 	CLAW,
@@ -44,23 +43,6 @@ import {
 // `toolchain-floor.mjs`). A low-RAM fixture node never triggers that install
 // attempt; the JDK itself applies to every claw and the shim answers its
 // detect as present, so the probe is the only thing these two tests are about.
-/** A recorded trial verdict for CLAW's jdk21, `days` old (lib/bootcamp-trial.mjs). */
-function writeTrialRecord(stateDir, days, raw = null) {
-	writeFileSync(
-		join(stateDir, TRIALS_FILE),
-		raw ??
-			JSON.stringify({
-				[`${CLAW}\u0000jdk21`]: {
-					node: CLAW,
-					capability: 'jdk21',
-					verdict: 'pass',
-					runs: 5,
-					at: new Date(Date.now() - days * 86_400_000).toISOString(),
-				},
-			})
-	);
-}
-
 function proveFixture({ cores = 8, excludeRepos, extraClaw = false, busy = null } = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'fleet-bootcamp-prove-'));
 	const manifestDir = join(root, 'manifests');
@@ -205,9 +187,6 @@ test('--prove --due <n> skips a node with an existing FRESH pass — "not due ye
 			},
 			{ dir: f.stateDir }
 		);
-		// And a fresh trial verdict: without one, a passing claw is owed its
-		// trial runs (lib/bootcamp-trial.mjs), which the trial tests below cover.
-		writeTrialRecord(f.stateDir, 1);
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--due', '30', '--json'], f.env);
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
 		const doc = JSON.parse(r.out);
@@ -244,7 +223,6 @@ test('--prove waits out --due after a FAIL too, so a failing node is not drained
 		const doc = JSON.parse(r.out);
 		assert.equal(doc.prove[0].status, 'not-due');
 		assert.match(doc.prove[0].reason, /last fail .* \(3\.0\/25d\)/);
-		assert.equal(doc.prove.length, 1, 'nor handed a trial run: a trial follows a passing proof');
 		assert.deepEqual(f.calls(), ['PROBE']);
 	} finally {
 		rmSync(f.root, { recursive: true, force: true });
@@ -355,7 +333,7 @@ test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () 
 		'execFileSync is no longer imported at all'
 	);
 	const canary = src.slice(
-		src.indexOf('async function proveOnce'),
+		src.indexOf('async function runCanary'),
 		src.indexOf('async function proveWorkloads')
 	);
 	assert.doesNotMatch(
@@ -365,8 +343,8 @@ test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () 
 	);
 	assert.match(
 		canary,
-		/spawnJsonToFile\(\s*process\.execPath,\s*\[\s*ctx\.PROVE_JOB_SCRIPT,\s*'--node',\s*name,\s*'--capability',\s*id,\s*'--json',\s*'--under-own-drain',\s*\/\/[^\n]*\n\s*\.\.\.\(trial \? \['--no-record'\] : \[\]\),\s*\],\s*\{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadline\.ms - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),\s*\}\s*\)/,
-		"the same argv (a trial run adds --no-record), the 45-minute ceiling cut to the caller's kill (#198), and the child tracked by the run stop"
+		/spawnJsonToFile\(\s*process\.execPath,\s*\[ctx\.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'\],\s*\{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadline\.ms - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),\s*\}\s*\)/,
+		"the same argv, the 45-minute ceiling cut to the caller's kill (#198), and the child tracked by the run stop"
 	);
 	assert.match(src, /export const CANARY_TIMEOUT_MS = 45 \* 60_000;/);
 	assert.match(
@@ -480,80 +458,4 @@ test('deadlineOf: the kill time less the run margin; no kill time is no deadline
 	});
 	for (const raw of [undefined, '', 'soon', '0', '-5'])
 		assert.deepEqual(deadlineOf(raw), { ms: Infinity, killAt: null }, String(raw));
-});
-
-// ── the label trial (lib/bootcamp-trial.mjs) ────────────────────────────────
-//
-// A claw whose proof passed and which has fewer than five canary runs in the
-// window is handed the runs it lacks, unrecorded as $proof. Shadow: a trial
-// outcome is never a finding. These stop at the deadline, before any drain:
-// the drain-and-run itself is runCanary's, covered above and in prove-job's tests.
-
-test('the trial: a passing claw with no canary runs is owed five, postponed by the kill, never a finding', async () => {
-	const f = proveFixture({ cores: 8 });
-	try {
-		await writeProof(proofAt('pass', 1), { dir: f.stateDir });
-		const r = run(
-			['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--json'],
-			killSoon(f.env)
-		);
-		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
-		assert.deepEqual(
-			doc.prove.map((p) => [p.status, p.result ?? null, p.run ?? null]),
-			[
-				['not-due', null, null],
-				['trial', 'postponed', '1/5'],
-			]
-		);
-		assert.deepEqual(f.calls(), ['PROBE'], 'no drain, no canary');
-		const t = doc.labelTrials.proof.find((x) => x.capability === 'jdk21');
-		assert.deepEqual([t.node, t.verdict, t.runs, t.need], [CLAW, 'trial', 0, 5]);
-		assert.deepEqual(doc.labelTrials.recorded, []);
-		assert.ok(!('error' in doc.labelTrials));
-	} finally {
-		rmSync(f.root, { recursive: true, force: true });
-	}
-});
-
-test('the trial: a stale verdict is owed its runs again; a fresh one is not', async () => {
-	const f = proveFixture({ cores: 8 });
-	try {
-		await writeProof(proofAt('pass', 1), { dir: f.stateDir });
-		writeTrialRecord(f.stateDir, 26);
-		const args = ['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--json'];
-		const stale = JSON.parse(run(args, killSoon(f.env)).out);
-		assert.equal(stale.prove.filter((p) => p.status === 'trial').length, 1);
-		writeTrialRecord(f.stateDir, 2);
-		const fresh = JSON.parse(run(args, killSoon(f.env)).out);
-		assert.deepEqual(
-			fresh.prove.map((p) => p.status),
-			['not-due']
-		);
-		assert.equal(fresh.labelTrials.proof.find((x) => x.capability === 'jdk21').fresh, true);
-	} finally {
-		rmSync(f.root, { recursive: true, force: true });
-	}
-});
-
-test('the trial: an unreadable record hands out nothing and writes nothing, and says why', async () => {
-	const f = proveFixture({ cores: 8 });
-	try {
-		await writeProof(proofAt('pass', 1), { dir: f.stateDir });
-		writeTrialRecord(f.stateDir, 0, '{ torn');
-		const r = run(
-			['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--json'],
-			killSoon(f.env)
-		);
-		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
-		assert.deepEqual(
-			doc.prove.map((p) => p.status),
-			['not-due']
-		);
-		assert.match(doc.labelTrials.error, /label-trials\.json is malformed/);
-		assert.equal(readFileSync(join(f.stateDir, TRIALS_FILE), 'utf8'), '{ torn');
-	} finally {
-		rmSync(f.root, { recursive: true, force: true });
-	}
 });
