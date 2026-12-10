@@ -52,6 +52,7 @@
  *   fleet retire claw-9                    # DRY RUN: the plan, nothing done
  *   fleet retire claw-9 --confirm           # do it
  *   fleet retire claw-9 --confirm --reason "psu failure"
+ *   fleet retire claw-3 --confirm --gone "operator: box removed, 12-10"
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -96,6 +97,12 @@ const NODE = parsed.positionals[0] ?? null;
 if (!NODE) die('name a node. See --help.');
 const CONFIRM = parsed.has('--confirm');
 const NO_PUSH = parsed.has('--no-push');
+// The operator's word that an unreachable node is not coming back, IN WORDS:
+// the why rides on the manifest commit and the --json result, so the skipped
+// deferral is on record rather than in someone's memory.
+const GONE_RAW = parsed.value('--gone');
+const GONE = GONE_RAW === undefined || GONE_RAW === null ? null : String(GONE_RAW).trim();
+if (GONE === '') die('--gone needs the reason the operator gave: what was seen, and when.');
 const DEFAULT_REASON = 'retiring — see docs/runbooks/retire-node.md';
 const REASON = parsed.value('--reason') ?? DEFAULT_REASON;
 
@@ -230,12 +237,29 @@ const busyRaw = hasLiveWarmOrJit === false ? busyOn(NODE) : null;
  * (the runbook's own precondition: `journalctl --list-boots` first) — a
  * node that has been unreachable for well over a week is treated as
  * genuinely gone, not merely quiet.
+ *
+ * `--gone` IS THE OPERATOR ANSWERING THAT QUESTION NOW. The week exists only
+ * because nothing else can say whether a dark box is coming back; the
+ * operator can, and on 2026-12-10 did ("it must complete retirement now",
+ * claw-3, dark since 12-09 and drained for retirement that morning). It
+ * stands in for the deferral's age and nothing else: the node must be
+ * unreachable (a reachable one is counted, as always), already under a
+ * maintenance drain (so nothing new was placed on it), and GitHub must have
+ * been READ and found no live warm/JIT registration for it (an unreadable
+ * listing or a live one still refuses, below).
  */
 let busy = busyRaw;
 let deferralLine = null;
+let declaredGone = false;
 if (busyRaw === null) {
 	const defer = deferralFor(NODE, drainState, now);
-	if (!defer.deferred && defer.kind === 'maintenance' && typeof defer.ageDays === 'number') {
+	if (GONE && drainState[NODE]?.kind === 'maintenance' && hasLiveWarmOrJit === false) {
+		busy = 0;
+		declaredGone = true;
+		deferralLine =
+			`unreachable, and the operator attests it is gone: ${GONE} ` +
+			`(under its maintenance drain since ${drainDoc.nodes?.[NODE]?.since ?? 'an unrecorded time'})`;
+	} else if (!defer.deferred && defer.kind === 'maintenance' && typeof defer.ageDays === 'number') {
 		busy = 0;
 		deferralLine = `unreachable, but ${defer.why} — treated as genuinely gone, not merely quiet`;
 	} else if (defer.deferred) {
@@ -276,8 +300,15 @@ if (verdict !== 'drained') {
 				: busy
 					? `${busy} job(s) still running`
 					: 'not yet drained';
+	const goneNote = !GONE
+		? ''
+		: busyRaw !== null
+			? ` --gone does not apply: ${NODE} answered, so its own job count decides.`
+			: drainState[NODE]?.kind !== 'maintenance'
+				? ` --gone applies only under a maintenance drain; this run places one if there is none, re-run with --gone after.`
+				: '';
 	if (!CONFIRM) {
-		log(`${NODE} is not quiet yet (${why}).`);
+		log(`${NODE} is not quiet yet (${why}).${goneNote}`);
 		log(
 			drainState[NODE]
 				? '  It is already draining — wait for it to go quiet, or re-run with --confirm.'
@@ -318,7 +349,7 @@ if (verdict !== 'drained') {
 		log(`${NODE} is now draining (reason: "${REASON}").`);
 	}
 	log(
-		`Not yet quiet (${why}) — re-run \`fleet retire ${NODE} --confirm\` once \`fleet drain --status\` shows it drained.`
+		`Not yet quiet (${why}) — re-run \`fleet retire ${NODE} --confirm\` once \`fleet drain --status\` shows it drained.${goneNote}`
 	);
 	finish(
 		{
@@ -406,6 +437,7 @@ if (!CONFIRM) {
 			confirmed: false,
 			step: 'plan',
 			verdict,
+			...(declaredGone ? { gone: GONE } : {}),
 			registrations: scan.regs,
 			remaining: remainingSteps,
 		},
@@ -443,7 +475,12 @@ const manifestResult = await manifestEdit(
 		d.retired = [...new Set([...(d.retired ?? []), NODE])].sort();
 		return true;
 	},
-	{ target: MANIFEST, writer: 'retire-node', reason: `retire ${NODE}`, push: !NO_PUSH }
+	{
+		target: MANIFEST,
+		writer: 'retire-node',
+		reason: declaredGone ? `retire ${NODE} (operator attests gone: ${GONE})` : `retire ${NODE}`,
+		push: !NO_PUSH,
+	}
 );
 if ('ok' in manifestResult && manifestResult.ok === false) {
 	die(manifestResult.why, {
@@ -558,6 +595,7 @@ finish(
 		node: NODE,
 		confirmed: true,
 		step: 'done',
+		...(declaredGone ? { gone: GONE } : {}),
 		removed: dereg.removed,
 		manifest: { landed },
 		facets,

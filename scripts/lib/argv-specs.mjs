@@ -524,7 +524,7 @@ export const ARGV_SPECS = {
 
 	'retire-node.mjs': {
 		usage: [
-			'fleet retire <node> [--confirm] [--reason "why"] [--no-push] [--json]',
+			'fleet retire <node> [--confirm] [--gone "why"] [--reason "why"] [--no-push] [--json]',
 			'',
 			'  (no --confirm)    DRY RUN: the plan only. Nothing is drained, deregistered,',
 			'                    edited or moved.',
@@ -534,6 +534,11 @@ export const ARGV_SPECS = {
 			'  --reason          the drain reason, when this run is the one that drains it',
 			'                    (default: "retiring — see docs/runbooks/retire-node.md").',
 			'  --no-push         land the manifest edit locally; never push (tests only).',
+			'  --gone "why"      the operator says an UNREACHABLE node is not coming back,',
+			'                    and what they saw: retire it under its maintenance drain',
+			'                    now, not once that drain is older than the 7-day deferral',
+			'                    window. GitHub must still read no live warm/JIT',
+			'                    registration. The why lands in the manifest commit.',
 			'',
 			'A node must be QUIET first: no job running, and no live warm/JIT registration',
 			'GitHub could still assign to directly. If it is not, --confirm drains it and',
@@ -543,7 +548,7 @@ export const ARGV_SPECS = {
 			'removal and the hardware inventory stay operator-only steps; this prints them.',
 		].join('\n'),
 		booleans: ['--confirm', '--no-push', '--json'],
-		valued: ['--reason'],
+		valued: ['--reason', '--gone'],
 		positionals: true,
 	},
 };

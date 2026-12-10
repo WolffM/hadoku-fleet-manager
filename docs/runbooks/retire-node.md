@@ -72,6 +72,23 @@ Every `fleet …` command below is checked against `src/cli.ts`'s door table by
    fleet retire <node> --confirm
    ```
 
+   **A dead box.** ssh never answers one, so `fleet retire` cannot see it
+   go quiet. By default it treats an unreachable node as gone only once its
+   maintenance drain is older than the 7-day deferral window: a box that
+   went dark may come back. When the operator knows it will not, add
+   `--gone` with what they saw:
+
+   ```
+   fleet retire <node> --confirm --gone "operator: <what was seen, when>"
+   ```
+
+   It stands in for the window's age and nothing else. The node must be
+   unreachable and already under a maintenance drain, and GitHub must still
+   read no live warm/JIT registration for it. A node that answers is
+   counted as always. An empty why is refused. The why lands in the manifest
+   commit (`retire <node> (operator attests gone: ...)`) and in the run's
+   JSON as `gone`.
+
    This scans every covered repo for a registration `nodeOf` attributes to
    `<node>` — standing, warm or JIT alike, not only a repo-level orphan — and
    removes each one through the same path `fleet reconcile`'s own orphan

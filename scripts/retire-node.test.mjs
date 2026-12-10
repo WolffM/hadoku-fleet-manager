@@ -313,6 +313,94 @@ test('dead hardware: a node drained for maintenance and unreachable past the def
 	assert.deepEqual(readManifest(fx), { machines: {}, retired: ['claw-fixture'] });
 });
 
+// ── --gone: the operator answers "is it coming back?" now ──────────────
+// 2026-12-10: claw-3 went dark on 12-09 and was drained for retirement that
+// morning; the operator said it must be retired now, not after the 7-day
+// deferral window. --gone stands in for the window's age and nothing else.
+
+const FRESH_RETIRE_DRAIN = () => ({
+	since: new Date().toISOString(),
+	kind: 'maintenance',
+	reason: 'retiring — see docs/runbooks/retire-node.md',
+	by: 't',
+});
+
+test('--gone retires an unreachable node under a FRESH maintenance drain, and its why lands in the commit', () => {
+	const fx = fixture({ machines: CLAW_FIXTURE, sshUnreachable: true, runners: [] });
+	seedDrain(fx, FRESH_RETIRE_DRAIN());
+	const why = 'operator: board dead, box removed';
+	const r = run(fx, ['claw-fixture', '--confirm', '--gone', why, '--no-push', '--json']);
+	assert.equal(r.status, 0, r.stdout + r.stderr);
+	const out = JSON.parse(r.stdout);
+	assert.equal(out.step, 'done');
+	assert.equal(out.gone, why);
+	assert.deepEqual(readManifest(fx), { machines: {}, retired: ['claw-fixture'] });
+	assert.match(
+		git(fx.dir, ['log', '-1', '--format=%B']),
+		/retire claw-fixture \(operator attests gone: operator: board dead, box removed\)/
+	);
+});
+
+test('without --gone the same fresh drain stays blocked (the default is unchanged)', () => {
+	const fx = fixture({ machines: CLAW_FIXTURE, sshUnreachable: true, runners: [] });
+	seedDrain(fx, FRESH_RETIRE_DRAIN());
+	const r = run(fx, ['claw-fixture', '--confirm', '--no-push', '--json']);
+	assert.equal(r.status, 1, r.stdout + r.stderr);
+	assert.equal(JSON.parse(r.stdout).step, 'drain');
+	assert.deepEqual(readManifest(fx), { machines: CLAW_FIXTURE });
+});
+
+test('--gone does not override a live JIT registration GitHub could still assign to', () => {
+	const fx = fixture({
+		machines: CLAW_FIXTURE,
+		sshUnreachable: true,
+		runners: [{ id: 7, name: 'jit-claw-fixture-demo-j1-r1-1', labels: [] }],
+	});
+	seedDrain(fx, FRESH_RETIRE_DRAIN());
+	const r = run(fx, [
+		'claw-fixture',
+		'--confirm',
+		'--gone',
+		'operator: removed',
+		'--no-push',
+		'--json',
+	]);
+	assert.equal(r.status, 1, r.stdout + r.stderr);
+	const out = JSON.parse(r.stdout);
+	assert.equal(out.step, 'drain');
+	assert.match(out.why, /live warm\/JIT registration/);
+	assert.deepEqual(readManifest(fx), { machines: CLAW_FIXTURE });
+});
+
+test('--gone with no drain yet only places the drain, and says to re-run with --gone', () => {
+	const fx = fixture({ machines: CLAW_FIXTURE, sshUnreachable: true, runners: [] });
+	const r = run(fx, ['claw-fixture', '--confirm', '--gone', 'operator: removed', '--no-push']);
+	assert.equal(r.status, 1, r.stdout + r.stderr);
+	assert.equal(readDrainState(fx)?.nodes?.['claw-fixture']?.kind, 'maintenance');
+	assert.match(r.stdout + r.stderr, /re-run with --gone/);
+	assert.deepEqual(readManifest(fx), { machines: CLAW_FIXTURE });
+});
+
+test('--gone with an empty why is refused before gh or ssh is called', () => {
+	const fx = fixture({ machines: CLAW_FIXTURE, sshUnreachable: true });
+	seedDrain(fx, FRESH_RETIRE_DRAIN());
+	const r = run(fx, ['claw-fixture', '--confirm', '--no-push', '--gone', '  ']);
+	assert.equal(r.status, 1, r.stdout + r.stderr);
+	assert.match(r.stderr, /--gone needs the reason/);
+	assert.equal(readTouched(fx), '', 'neither gh nor ssh was called');
+	assert.deepEqual(readManifest(fx), { machines: CLAW_FIXTURE });
+});
+
+test('--gone never overrides a node that ANSWERS: its own job count decides', () => {
+	const fx = fixture({ machines: CLAW_FIXTURE, busy: 2, runners: [] });
+	seedDrain(fx, FRESH_RETIRE_DRAIN());
+	const r = run(fx, ['claw-fixture', '--confirm', '--gone', 'operator: removed', '--no-push']);
+	assert.equal(r.status, 1, r.stdout + r.stderr);
+	assert.match(r.stdout + r.stderr, /2 job\(s\) still running/);
+	assert.match(r.stdout + r.stderr, /--gone does not apply/);
+	assert.deepEqual(readManifest(fx), { machines: CLAW_FIXTURE });
+});
+
 // ── --confirm: deregister, manifest + ledger, facet archive ────────────
 
 test('--confirm on a quiet node deregisters every registration, edits the manifest and ledger in one write, and archives facets', () => {

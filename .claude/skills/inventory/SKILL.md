@@ -33,7 +33,7 @@ reports ~15.5 GB.
 
 `spec` decides fit. DDR3, DDR4 and DDR5 are keyed differently; UDIMM
 (desktop), SODIMM (laptop) and RDIMM (server, Xeon W) do not interchange.
-claw-2 and claw-3 have soldered RAM.
+claw-2 has soldered RAM.
 
 ## When a part moves
 
