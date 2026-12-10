@@ -26,6 +26,25 @@ import { describeCoverageDrift, withoutReserves, reservesOf } from './reconcile-
 const COVERAGE = manifestFile('fleet-runner-coverage.json');
 
 /**
+ * Split `readJobReserves`'s unreadable nodes into the ones that refuse the
+ * write and the ones `excuseDown` accounts for. Only an `unreachable` read can
+ * be excused: a read-error is a node that answered, and its data is broken.
+ *
+ * @param {Array<{node: string, read?: string, why: string}>} unreadable
+ * @param {(node: string) => string | null} excuseDown  a printable note, or null
+ */
+export function partitionUnreadable(unreadable, excuseDown) {
+	const refused = [];
+	const excused = [];
+	for (const u of unreadable) {
+		const note = u.read === 'unreachable' ? excuseDown(u.node) : null;
+		if (note) excused.push({ ...u, note });
+		else refused.push(u);
+	}
+	return { refused, excused };
+}
+
+/**
  * Build the `coverage` document: always `{$comment, repos}`, plus `facets`
  * when `ctx.WRITE_COVERAGE` or `ctx.CHECK_COVERAGE` asked for them — facets
  * cost one tree call per repo plus a package.json read, so a plain
@@ -35,6 +54,17 @@ const COVERAGE = manifestFile('fleet-runner-coverage.json');
  * unreadable facet read, exactly as the inline version did — it is the CLI's
  * `failEarly`, so that refusal still reaches `--json`/stdout the one way this
  * package does it.
+ *
+ * ONE NARROW EXCEPTION (fleet-manager#262): a node that could not be REACHED
+ * (`read: 'unreachable'`, never a read-error, which is a node answering with
+ * broken data) and that `ctx.excuseDown(node)` accounts for. The CLI answers
+ * that from the two records every other ssh gate already reads: a dated
+ * maintenance drain inside `DEFER_DAYS` (`deferralFor`), or runner-health's
+ * offline page (`knownDownNodes`). Without it a claw under a 7-day retire
+ * drain kept the coverage write red for the whole drain (claw-3, 12-10).
+ * Its jobs leave the p95 for that run; a repo left under the min-runs floor
+ * by that keeps its last measured figure through #88's carry-forward, and the
+ * excused node is named in the run's log, never silently dropped.
  */
 export function buildCoverageDoc(ctx) {
 	const {
@@ -44,6 +74,7 @@ export function buildCoverageDoc(ctx) {
 		log,
 		fail,
 		readJobReserves,
+		excuseDown = () => null,
 		WRITE_COVERAGE,
 		CHECK_COVERAGE,
 	} = ctx;
@@ -65,13 +96,15 @@ export function buildCoverageDoc(ctx) {
 		// Read BEFORE the tree calls: an unreadable node refuses the whole write
 		// or check, and there is no point spending a GitHub call per repo first.
 		const reserves = readJobReserves(manifest, repoList, previousReserves);
-		if (reserves.unreadable.length) {
+		const { refused, excused } = partitionUnreadable(reserves.unreadable, excuseDown);
+		if (refused.length) {
 			fail(
-				`fleet-runner-coverage.json: cannot derive jobP95Mb — ${reserves.unreadable.length} ` +
+				`fleet-runner-coverage.json: cannot derive jobP95Mb — ${refused.length} ` +
 					`node(s) unreadable, and a p95 without their jobs is not the fleet's: ` +
-					reserves.unreadable.map((u) => `${u.node}: ${u.why}`).join('; ')
+					refused.map((u) => `${u.node}: ${u.why}`).join('; ')
 			);
 		}
+		for (const u of excused) log(`jobP95Mb: ${u.note} — its job metrics unread this run`);
 		if (!reserves.byRepo) fail(`fleet-runner-coverage.json: ${reserves.reason}`);
 		const reserveEntries = Object.entries(reserves.byRepo);
 		const measured = reserveEntries.filter(([, r]) => r.basis === 'measured');
@@ -85,7 +118,9 @@ export function buildCoverageDoc(ctx) {
 		log(
 			`jobP95Mb: ${measured.length} repo(s) measured, ${kept.length} kept from last ` +
 				`measurement, fleet p95 ${reserves.fleetP95Mb}MB over ${reserves.fleetRuns} ` +
-				`per-job peaks from ${reserves.nodesRead} node(s), last ${reserves.windowDays} ` +
+				`per-job peaks from ${reserves.nodesRead} node(s)` +
+				(excused.length ? ` (${excused.length} expected down, excluded)` : '') +
+				`, last ${reserves.windowDays} ` +
 				`days, min ${reserves.minRuns} runs` +
 				(reserves.undated ? `, ${reserves.undated} undated row(s) excluded` : '')
 		);

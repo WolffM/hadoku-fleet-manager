@@ -114,6 +114,7 @@ import { readFileSync } from 'node:fs';
 import { loadManifest as readManifest, manifestPath, runOn } from './lib/fleet-exec.mjs';
 import { manifest as manifestFile } from '../dist/lib/fleet-paths.js';
 import { deferralFor, deferralNote, readDrains } from './lib/expected-down.mjs';
+import { knownDownNodes, knownDownNote } from './lib/known-down.mjs';
 import { BUILDER_LABEL } from '../dist/lib/capability-registry-ids.js';
 import { FAST_LOOP_SECONDS, RECONCILE_EVERY_TICKS } from '../dist/lib/fast-loop-cadence.js';
 import { createEmitter } from './lib/emit.mjs';
@@ -336,6 +337,15 @@ async function main() {
 		log,
 		fail: failEarly,
 		readJobReserves,
+		// A node that could not be reached and is ALREADY accounted for: a dated
+		// maintenance drain, or runner-health's offline page (fleet-manager#262).
+		// Anything else unreachable still refuses the write.
+		excuseDown: (node) => {
+			const deferral = deferralFor(node, drains);
+			if (deferral.deferred) return deferralNote(node, deferral);
+			const down = knownDownNodes().get(node);
+			return down ? knownDownNote(down) : null;
+		},
 		WRITE_COVERAGE,
 		CHECK_COVERAGE,
 	});

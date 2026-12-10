@@ -14,8 +14,10 @@
  *
  * "I COULD NOT LOOK" FAILS. A claw whose file cannot be read would leave its
  * jobs out of every repo's p95 — a partial fleet written as the whole one —
- * so any unreadable node returns `unreadable` with its class and reason, and
- * the caller refuses. A node with NO file is a node that has run no hooked
+ * so any unreadable node returns `unreadable` with its class (`read`) and
+ * reason, and the caller refuses, unless the class is `unreachable` and the
+ * node is already accounted for (a dated maintenance drain, or runner-health's
+ * page; see `buildCoverageDoc`, fleet-manager#262). A node with NO file is a node that has run no hooked
  * job — `readOutcome` calls that `ok` with zero rows, an empty contribution.
  *
  * `previousByRepo` is the COMMITTED roster's own `jobP95Mb` map, read by the
@@ -146,6 +148,7 @@ export function readJobReserves(manifest, repos, previousByRepo = {}) {
 		if (read.read !== 'ok') {
 			unreadable.push({
 				node,
+				read: read.read,
 				why: `${read.read}${read.errno ? ` ${read.errno}` : ''}: ${read.why}`,
 			});
 			continue;

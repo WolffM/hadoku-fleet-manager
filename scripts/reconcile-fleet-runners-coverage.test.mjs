@@ -124,6 +124,11 @@ esac
  */
 const SSH_SHIM_METRICS = `#!/usr/bin/env bash
 script="$(cat)"
+# #262: the node named by SSH_DOWN is dark, exactly as ssh reports one.
+if [ -n "\${SSH_DOWN:-}" ] && [[ "$*" == *"$SSH_DOWN"* ]]; then
+  echo "ssh: connect to host $SSH_DOWN port 22: No route to host" >&2
+  exit 255
+fi
 if [[ "$script" == *"job-metrics.jsonl"* ]]; then
   cat "$METRICS_ROWS" 2>/dev/null
   n=$(wc -l < "$METRICS_ROWS" 2>/dev/null | tr -d ' ')
@@ -153,12 +158,13 @@ function coverageFixture({
 	metricsRows,
 	runners,
 	skipRepos,
+	machines = { 'cov-claw-1': { labels: ['hadoku-builder'], maxConcurrent: 2 } },
 }) {
 	const root = mkdtempSync(join(tmpdir(), 'reconcile-coverage-'));
 	writeFileSync(
 		join(root, 'fleet-runner-manifest.json'),
 		JSON.stringify({
-			machines: { 'cov-claw-1': { labels: ['hadoku-builder'], maxConcurrent: 2 } },
+			machines,
 			repos: Object.fromEntries([
 				...(repos ?? []).map((r) => [r, {}]),
 				...(skipRepos ?? []).map((r) => [r, { skip: true }]),
@@ -596,4 +602,87 @@ test('#98: only an app IN the MF registry earns `microFrontend` — includeInReg
 	} finally {
 		rmSync(fx.root, { recursive: true, force: true });
 	}
+});
+
+// ── #262: a dark node the fleet already accounts for does not refuse the write ──
+// claw-3, 12-10: dark since 12-09, under a 7-day retire drain, paged by
+// runner-health. `readJobReserves` read it as unreachable and every
+// --write-coverage and --check-coverage refused for the whole drain.
+
+const DARK = 'cov-claw-2';
+const hoursAgo = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+
+function darkNodeRun(state) {
+	const fx = coverageFixture({
+		repos: ['WolffM/cov-alpha'],
+		committedRepos: ['WolffM/cov-alpha'],
+		committedFacets: {
+			'WolffM/cov-alpha': { jobP95Mb: { mb: 5000, basis: 'measured', runs: 5 } },
+		},
+		metricsRows: [1, 2, 3, 4, 5].map(() => metricsRow('WolffM/cov-alpha', 5000)),
+		machines: {
+			'cov-claw-1': { labels: ['hadoku-builder'], maxConcurrent: 2 },
+			[DARK]: { labels: ['hadoku-builder'], maxConcurrent: 2 },
+		},
+	});
+	for (const [file, doc] of Object.entries(state)) {
+		writeFileSync(join(fx.root, file), JSON.stringify(doc));
+	}
+	try {
+		return runCoverage(fx, ['--check-coverage'], { SSH_DOWN: DARK });
+	} finally {
+		rmSync(fx.root, { recursive: true, force: true });
+	}
+}
+
+const drainDoc = (sinceHoursAgo, kind = 'maintenance') => ({
+	'fleet-drain.json': {
+		nodes: { [DARK]: { since: hoursAgo(sinceHoursAgo), kind, reason: 'retiring' } },
+		planned: [],
+	},
+});
+
+test('#262: an unreachable node nothing accounts for still refuses the coverage check', () => {
+	const r = darkNodeRun({});
+	assert.equal(r.code, 1, r.out + r.stderr);
+	assert.match(
+		r.out + r.stderr,
+		/cannot derive jobP95Mb — 1 node\(s\) unreadable.*cov-claw-2: unreachable/
+	);
+});
+
+test('#262: an unreachable node under a dated maintenance drain is excluded and named', () => {
+	const r = darkNodeRun(drainDoc(10));
+	assert.equal(r.code, 0, r.out + r.stderr);
+	assert.match(
+		r.out,
+		/jobP95Mb: expected down: cov-claw-2 drained for maintenance.*job metrics unread/
+	);
+	assert.match(r.out, /from 1 node\(s\) \(1 expected down, excluded\)/);
+});
+
+test('#262: a drain past the deferral window refuses again (time makes it stricter)', () => {
+	const r = darkNodeRun(drainDoc(8 * 24));
+	assert.equal(r.code, 1, r.out + r.stderr);
+	assert.match(r.out + r.stderr, /cannot derive jobP95Mb/);
+});
+
+test('#262: a training drain is expected RUNNING and does not excuse', () => {
+	const r = darkNodeRun(drainDoc(10, 'training'));
+	assert.equal(r.code, 1, r.out + r.stderr);
+	assert.match(r.out + r.stderr, /cannot derive jobP95Mb/);
+});
+
+test('#262: an unreachable node runner-health has paged is excluded and named, an aged-out page is not', () => {
+	const paged = darkNodeRun({
+		'runner-down-page.json': { [DARK]: { since: hoursAgo(30), lastPage: hoursAgo(4) } },
+	});
+	assert.equal(paged.code, 0, paged.out + paged.stderr);
+	assert.match(paged.out, /jobP95Mb: skipped cov-claw-2: down since .*paged by runner-health/);
+
+	const stale = darkNodeRun({
+		'runner-down-page.json': { [DARK]: { since: hoursAgo(60), lastPage: hoursAgo(30) } },
+	});
+	assert.equal(stale.code, 1, stale.out + stale.stderr);
+	assert.match(stale.out + stale.stderr, /cannot derive jobP95Mb/);
 });
