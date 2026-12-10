@@ -11,7 +11,7 @@
  * module and the main one are not circular imports of each other.
  */
 
-import type { Capability } from './capability-registry.js';
+import type { Capability, JobProof } from './capability-registry.js';
 import {
 	BACKSTOP_LABEL,
 	BUILDER_LABEL,
@@ -179,6 +179,28 @@ export const AV1_NVENC_CAPABILITY: Capability = {
  * on both. H.264 and HEVC are YES on both. And every one of them is NO on an
  * unrebooted box, because the DKMS module is not in the running kernel yet.
  */
+/**
+ * watchparty's ingest, in its canary mode, is the job proof for both labels its
+ * ingest routes on (hadoku-watchparty `scripts/ingest-canary.py`, 2026-12-10).
+ * One made-up episode through the real `ingest-cli.py` into a scratch root,
+ * nothing published, no server, no key. The `canary` input names the label
+ * judged: a proof runs on its node under a one-off label whatever else the node
+ * carries, so judging both at once would fail a node's `nvenc-h264` for stale
+ * signatures. `request_id` is the dispatch's required input; the canary never
+ * reads it. Measured on hokon under load: 34 s (nvenc-h264), 26 s (clamav).
+ */
+function watchpartyIngestProof(label: 'nvenc-h264' | 'clamav', evidence: string): JobProof {
+	return {
+		repo: qualifyRepo('hadoku-watchparty'),
+		workflow: 'ingest.yml',
+		job: 'ingest',
+		ref: 'main',
+		inputs: { canary: label, request_id: 'canary' },
+		runsOn: { input: 'runs_on', labels: ['self-hosted', label] },
+		evidence,
+		budget: { factor: 1.5, minProven: 2, shadow: true },
+	};
+}
 export const NVENC_H264_CAPABILITY: Capability = {
 	/*
 	 * PROMOTED TO A LABEL 2026-10-23 (fleet-manager#3), against probe output that
@@ -202,6 +224,11 @@ export const NVENC_H264_CAPABILITY: Capability = {
 		'Hardware H.264 encoding through NVENC. The broadest NVENC codec — every ' +
 		'NVIDIA card the fleet owns can do it, back to Maxwell. Routed on by ' +
 		'watchparty’s ingest, alongside `data-peer`.',
+	// The encode is judged from the episode's own stamp, not from ffmpeg's word.
+	jobProof: watchpartyIngestProof(
+		'nvenc-h264',
+		'WATCHPARTY-CANARY ok host=\\S+ proves=nvenc-h264 encoder=h264_nvenc '
+	),
 };
 export const DATA_PEER_CAPABILITY: Capability = {
 	/*
@@ -533,6 +560,12 @@ export const CLAMAV_CAPABILITY: Capability = {
 			'The age of the signature set is a date read from the database, not a rate: a ' +
 			'running job cannot move it, so draining a node to read it would buy nothing.',
 	},
+	// A scan the ingest skipped (it only warns, for a library) fails the proof.
+	// Run on a 4 s x264 episode, so a node with no NVENC can prove its scanner.
+	jobProof: watchpartyIngestProof(
+		'clamav',
+		'WATCHPARTY-CANARY ok host=\\S+ proves=clamav encoder=\\S+ scanned=1 '
+	),
 };
 /** Installed memory a node needs to hold dataplatform's training run. */
 const ML_CPU_MIN_GB = 11;

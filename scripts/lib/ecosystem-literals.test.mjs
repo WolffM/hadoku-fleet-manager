@@ -261,7 +261,10 @@ const BASELINE = {
 	// whose learn.yml canary is the proof: the same declared-repo pattern as
 	// taskauto's, jdk21's and avx2's jobProofs (qualifyRepo supplies the owner,
 	// so WolffM does not move).
-	hadoku: 117,
+	// 118: nvenc-h264's and clamav's jobProof (2026-12-10) names
+	// `hadoku-watchparty`, whose ingest.yml canary is the proof for both, the
+	// same declared-repo pattern, spelled once in `watchpartyIngestProof`.
+	hadoku: 118,
 };
 
 /**
