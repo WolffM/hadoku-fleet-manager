@@ -568,6 +568,16 @@ export const ML_CPU_CAPABILITY: Capability = {
 	 * cannot move it, so it is `loadInvariant`); how much is free at a given
 	 * moment is the throttle's business (`minFreeMb`), which already refuses
 	 * to start a job on a node without room.
+	 *
+	 * THE JOB PROOF IS A SLICE OF THE RUN (2026-12-10). A night's run is 44
+	 * minutes on claw-6 and grows with the hoard, past a bootcamp's hour or
+	 * two (operator: "we need canary for everything but it can't take too
+	 * long to bootcamp a new claw"). learn.yml with `canary` fetches the
+	 * bundle dataplatform keeps at learn/canary/ (so it also crosses the data
+	 * endpoint the way a run does) and fits the first 24 tags of the standing
+	 * batch and the medium probe, with the run's own code, uploading nothing
+	 * (dataplatform 0effd09). Fixed work, so claws compare. SHADOW until its
+	 * passes have been read, as every new proof is.
 	 */
 	id: 'ml-cpu',
 	label: 'Holds a dataplatform training run',
@@ -591,6 +601,16 @@ export const ML_CPU_CAPABILITY: Capability = {
 		loadInvariant:
 			'Installed memory is read from MemTotal, a property of the hardware: a running ' +
 			'job cannot move it, so draining a node to read it would buy nothing.',
+	},
+	jobProof: {
+		repo: qualifyRepo('hadoku-dataplatform'),
+		workflow: 'learn.yml',
+		job: 'train',
+		ref: 'main',
+		inputs: { canary: '1' },
+		runsOn: { input: 'runs_on', labels: ['self-hosted', 'data-peer', 'ml-cpu'] },
+		evidence: '\\[learn\\] canary passed in [0-9.]+s: [1-9][0-9]*/[0-9]+ probes',
+		budget: { factor: 1.5, minProven: 2, shadow: true },
 	},
 };
 /** The repo whose workload-proof.yml is the job proof for vibeCheck's scan labels. */

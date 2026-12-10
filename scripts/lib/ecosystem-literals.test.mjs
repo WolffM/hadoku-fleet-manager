@@ -257,7 +257,11 @@ const BASELINE = {
 	// under the node's XDG state dir (2026-12-04), the path
 	// runner-mem-harvest.py writes on that node. Read over ssh in the node's own
 	// $HOME, so there is no controller-side setting to resolve it from.
-	hadoku: 116,
+	// 117: ml-cpu's jobProof (2026-12-10) names `hadoku-dataplatform`, the repo
+	// whose learn.yml canary is the proof: the same declared-repo pattern as
+	// taskauto's, jdk21's and avx2's jobProofs (qualifyRepo supplies the owner,
+	// so WolffM does not move).
+	hadoku: 117,
 };
 
 /**

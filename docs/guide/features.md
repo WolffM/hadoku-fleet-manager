@@ -128,11 +128,12 @@ due, the most urgent first. When its caller says when it will be killed
 the rest for a later night. A bootcamp that is killed lifts its own drains and
 records nothing. A workload proof runs the label's real job on the drained
 node and times it against the same job on nodes already proven: jdk21
-(cardtable's forge), avx2 (a vibeCheck scan) and cargo-bevy (tsunami-surfer's
-build). A new proof ships in **shadow**: its canary runs and its verdict is
+(cardtable's forge), avx2 (a vibeCheck scan), cargo-bevy (tsunami-surfer's
+build) and ml-cpu (a fixed slice of dataplatform's training, on a bundle
+it keeps for the purpose). A new proof ships in **shadow**: its canary runs and its verdict is
 recorded and reported (`shadow-fail`, `shadow, would withhold: …`), but no
 node loses the label over it and nothing pages, until the operator takes
-`shadow` off its budget. cargo-bevy is shadow. Then
+`shadow` off its budget. cargo-bevy and ml-cpu are shadow. Then
 `fleet qualify` runs a one-node playlist of load tests (network, disk,
 concurrency) before the node's numbers are trusted. A qualification
 judges each node against its own learned range, not one bar for every box.
