@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import process from 'node:process';
 
 import { writeProof } from '../dist/lib/measured-proof.js';
-import { deadlineOf, KILL_MARGIN_MS, printProveResults } from './lib/bootcamp-canary.mjs';
+import { deadlineOf, KILL_MARGIN_MS, printProveResults, shadowed } from './lib/bootcamp-canary.mjs';
 
 import {
 	CLAW,
@@ -310,6 +310,24 @@ test('a DUE canary that could not run (never went quiet, drain refused) is a fin
 			reason: 'jdk21: never went quiet: timed out; the proof is due and was not re-run',
 		},
 	]);
+});
+
+test('a SHADOW proof (cargo-bevy) reports its failure as shadow-fail, which is never a finding', () => {
+	// cargo-bevy's budget is shadow in the real registry; jdk21's is not.
+	const fail = { node: 'claw-6', capability: 'cargo-bevy', status: 'fail', why: 'over budget' };
+	const lapsing = { node: 'claw-6', capability: 'cargo-bevy', status: 'postponed', lapsing: true };
+	assert.deepEqual(shadowed(fail), { ...fail, status: 'shadow-fail', lapsing: false });
+	assert.deepEqual(shadowed(lapsing), { ...lapsing, status: 'shadow-postponed', lapsing: false });
+	const pass = { node: 'claw-6', capability: 'cargo-bevy', status: 'pass' };
+	assert.equal(shadowed(pass), pass, 'a pass is a pass');
+	const enforced = { node: 'claw-8', capability: 'jdk21', status: 'fail', why: 'x' };
+	assert.equal(shadowed(enforced), enforced, 'an enforced proof keeps its status');
+
+	const lines = [];
+	const ctx = { findings: 0, log: (m) => lines.push(m), finding: () => ctx.findings++ };
+	printProveResults(ctx, [shadowed(fail), shadowed(lapsing)]);
+	assert.equal(ctx.findings, 0);
+	assert.ok(lines.some((l) => /shadow-fail: cargo-bevy@claw-6 — over budget/.test(l)));
 });
 
 // ── the canary's capture is file-based, not a pipe (F6, #33) ───────────────

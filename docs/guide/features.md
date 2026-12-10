@@ -126,7 +126,13 @@ should have. `fleet bootcamp --prove` also runs the workload proofs that are
 due, the most urgent first. When its caller says when it will be killed
 (`HADOKU_KILL_AT_MS`), it starts none it cannot finish before then and leaves
 the rest for a later night. A bootcamp that is killed lifts its own drains and
-records nothing. Then
+records nothing. A workload proof runs the label's real job on the drained
+node and times it against the same job on nodes already proven: jdk21
+(cardtable's forge), avx2 (a vibeCheck scan) and cargo-bevy (tsunami-surfer's
+build). A new proof ships in **shadow**: its canary runs and its verdict is
+recorded and reported (`shadow-fail`, `shadow, would withhold: …`), but no
+node loses the label over it and nothing pages, until the operator takes
+`shadow` off its budget. cargo-bevy is shadow. Then
 `fleet qualify` runs a one-node playlist of load tests (network, disk,
 concurrency) before the node's numbers are trusted. A qualification
 judges each node against its own learned range, not one bar for every box.

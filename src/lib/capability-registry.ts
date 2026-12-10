@@ -273,6 +273,14 @@ export interface JobProofBudget {
 	factor: number;
 	/** Fresh-passing nodes required before the budget applies at all. */
 	minProven: number;
+	/**
+	 * SHADOW: the canary runs, its verdict is recorded and reported, and nothing
+	 * acts on it. `nodeOffer` keeps offering the label whatever the proof says,
+	 * `node-regression` does not watch it, and a failed canary is reported, not a
+	 * finding. A new workload proof ships this way until its false-fail rate is
+	 * known (operator: new checks ship quiet), then the operator removes it.
+	 */
+	shadow?: boolean;
 }
 
 /**

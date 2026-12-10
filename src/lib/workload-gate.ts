@@ -216,6 +216,8 @@ export interface WorkloadGateStatus {
 	provenCount: number;
 	/** One operator-facing line — rendered in `fleet capabilities` and `GET /fleet`, never silent. */
 	reason: string;
+	/** The budget is shadow: `offer` is true whatever the proof says, and `reason` says what it would do. */
+	shadow?: boolean;
 }
 
 /**
@@ -240,6 +242,22 @@ export function workloadGateStatus(
 	record: ProofRecord | null | undefined,
 	provenCount: number,
 	now: Date = new Date()
+): WorkloadGateStatus {
+	const status = enforcedGateStatus(cap, record, provenCount, now);
+	if (!cap?.jobProof?.budget?.shadow) return status;
+	return {
+		...status,
+		offer: true,
+		shadow: true,
+		reason: status.offer ? `shadow: ${status.reason}` : `shadow, would withhold: ${status.reason}`,
+	};
+}
+
+function enforcedGateStatus(
+	cap: Capability | undefined,
+	record: ProofRecord | null | undefined,
+	provenCount: number,
+	now: Date
 ): WorkloadGateStatus {
 	const budget = cap?.jobProof?.budget;
 	if (!budget) return { offer: true, active: false, provenCount: 0, reason: 'not workload-gated' };

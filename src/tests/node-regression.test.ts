@@ -372,6 +372,15 @@ test('filterDivergencesByFreshProof: the transition — a PASS marked stale mid-
 
 // ── defaultGatedKinds — the one seam that touches lane A's real registry ────
 
+test('defaultGatedKinds: a shadow proof (cargo-bevy) is not watched; enforced ones are', () => {
+	const ids = defaultGatedKinds().map((k) => k.capability);
+	assert.ok(ids.includes('jdk21') && ids.includes('avx2'));
+	assert.ok(
+		!ids.includes('cargo-bevy'),
+		'a shadow proof gates nothing, so has no label to withdraw'
+	);
+});
+
 test('defaultGatedKinds: every returned kind names a real jobProof (repo + job)', () => {
 	for (const kind of defaultGatedKinds()) {
 		assert.ok(kind.repo, `${kind.capability} names a repo`);

@@ -19,6 +19,7 @@ import {
 	PM2_HOST_LABEL,
 	THROTTLE_FIELDS,
 } from './capability-registry-ids.js';
+import { qualifyRepo } from './fleet-config.js';
 
 export const BUILDER_LABEL_CAPABILITY: Capability = {
 	id: BUILDER_LABEL,
@@ -327,6 +328,30 @@ export const CARGO_BEVY_CAPABILITY: Capability = {
 			'selects claw-3/4/5 and would have routed a CPU-bound compile to two of the ' +
 			'three WORST nodes for it. Re-tune here and nowhere else; the probe prints the ' +
 			'number and never compares it.',
+	},
+	/*
+	 * THE CANARY (2026-12-10). The benchmark above says the box compiles fast;
+	 * it has never run the job the label routes. tsunami-surfer's `build` (the
+	 * wasm release build and its size gate) is that job, dispatched with
+	 * `only: build` so nothing else in check.yml runs, from a scratch branch so
+	 * it never queues with a real push's build or deploys. Its successful runs
+	 * over 2026-11-26..12-10 took 197-257 s at each claw's median (claw-1/4/6/
+	 * 8/9/10), 1.3x apart; the 605 and 908 s outliers were cold caches. 1.5x
+	 * the median is jdk21's factor over a spread of the same width.
+	 *
+	 * SHADOW until the operator turns it on: seven claws serve cargo-bevy, and
+	 * an active budget would withhold it from every one without a pass.
+	 */
+	jobProof: {
+		repo: qualifyRepo('tsunami-surfer'),
+		workflow: 'check.yml',
+		job: 'build',
+		ref: 'main',
+		inputs: { only: 'build' },
+		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'cargo-bevy'] },
+		scratchBranch: true,
+		evidence: 'wasm-size: gz_bytes=\\d+|check: all green',
+		budget: { factor: 1.5, minProven: 2, shadow: true },
 	},
 };
 export const JDK21_CAPABILITY: Capability = {

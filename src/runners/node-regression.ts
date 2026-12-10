@@ -344,7 +344,8 @@ export function defaultGatedKinds(): GatedKind[] {
 	const out: GatedKind[] = [];
 	for (const id of workloadGatedCapabilities()) {
 		const cap = capability(id);
-		if (!cap?.jobProof) continue;
+		// A shadow proof gates nothing, so a regression has no label to withdraw.
+		if (!cap?.jobProof || cap.jobProof.budget?.shadow) continue;
 		out.push({ capability: id, repo: cap.jobProof.repo, job: cap.jobProof.job });
 	}
 	return out;

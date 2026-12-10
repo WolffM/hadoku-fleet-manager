@@ -18,8 +18,9 @@ import { proof, jdk21Earner } from './capability-fixtures.js';
 const ago = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString();
 
 // avx2 joined jdk21 2026-12-02: its budget is set from four measured passes.
-test('workloadGatedCapabilities is avx2 and jdk21 — a budget is the discriminator, not merely having a jobProof', () => {
-	assert.deepEqual(workloadGatedCapabilities(), ['avx2', 'jdk21']);
+// cargo-bevy joined 2026-12-10, in shadow.
+test('workloadGatedCapabilities is avx2, cargo-bevy and jdk21 — a budget is the discriminator, not merely having a jobProof', () => {
+	assert.deepEqual([...workloadGatedCapabilities()].sort(), ['avx2', 'cargo-bevy', 'jdk21']);
 });
 
 test('isProofFresh: within the 30-day cadence is fresh, past it is not, and a tie is fresh', () => {
@@ -184,6 +185,27 @@ test('workloadGateStatus: ACTIVE withholds with no record, offers a fresh pass',
 	const fresh = workloadGateStatus(cap, proof({ at: ago(1) }), 2);
 	assert.equal(fresh.offer, true);
 	assert.match(fresh.reason, /PASSED/);
+});
+
+test('workloadGateStatus: a SHADOW budget (cargo-bevy) offers whatever the proof says, and says what it would do', () => {
+	const cap = capability('cargo-bevy')!;
+	assert.equal(cap.jobProof?.budget?.shadow, true);
+	const failed = workloadGateStatus(cap, proof({ verdict: 'fail', why: 'over budget' }), 0);
+	assert.equal(failed.offer, true);
+	assert.equal(failed.shadow, true);
+	assert.match(
+		failed.reason,
+		/^shadow, would withhold: tool present, workload FAILED: over budget$/
+	);
+	const noRecord = workloadGateStatus(cap, null, 2);
+	assert.equal(noRecord.offer, true);
+	assert.equal(noRecord.active, true);
+	assert.match(noRecord.reason, /^shadow, would withhold: .*no workload proof/);
+	const fresh = workloadGateStatus(cap, proof({ at: ago(1) }), 2);
+	assert.equal(fresh.offer, true);
+	assert.match(fresh.reason, /^shadow: tool present, workload PASSED/);
+	// An enforced budget is untouched.
+	assert.equal(workloadGateStatus(capability('jdk21')!, null, 2).shadow, undefined);
 });
 
 test('workloadGateStatus: an EXPLICIT fail or stale withdraws the label whether the gate is active or dormant', () => {

@@ -260,7 +260,20 @@ export async function proveWorkloads(ctx) {
 		}
 		outcomes.push(await runCanary(ctx, name, id));
 	}
-	return outcomes;
+	return outcomes.map(shadowed);
+}
+
+/**
+ * A SHADOW proof's outcome (`JobProofBudget.shadow`) is reported and never a
+ * finding: `fail` becomes `shadow-fail`, and so on. Neither `printProveResults`
+ * nor mgmt-api's `ci:bootcamp` (which counts fail, error, inconclusive and
+ * deferred) treats a `shadow-` status as one, and a lapsing pass of a proof
+ * that gates nothing does not page either.
+ */
+const SHADOWED = new Set(['fail', 'error', 'inconclusive', 'deferred', 'postponed']);
+export function shadowed(o) {
+	if (!capability(o.capability)?.jobProof?.budget?.shadow || !SHADOWED.has(o.status)) return o;
+	return { ...o, status: `shadow-${o.status}`, lapsing: false };
 }
 
 /** Prints `--prove`'s outcomes and counts a finding for each non-passing one. */
