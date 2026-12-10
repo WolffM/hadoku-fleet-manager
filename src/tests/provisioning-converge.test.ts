@@ -33,6 +33,20 @@ let infos: string[] = [];
 let warns: string[] = [];
 let results: { job: string; state: string; error?: string }[] = [];
 
+/**
+ * A pass time no other test in this file writes. Each test finds its own
+ * execution-log rows by `startedAt`, and they all share one log: with
+ * `Date.now() + 10` here and `Date.now() + 1` there, two tests that started
+ * within a few ms of each other wrote the same `startedAt` and the second
+ * read two rows (a full-suite flake, 2026-12-10). Each call is a second past
+ * the last, and every test's own offsets stay well inside that second.
+ */
+let lastRan = 0;
+function freshRan(): number {
+	lastRan = Math.max(Date.now(), lastRan + 1000);
+	return lastRan;
+}
+
 const STATE = join(testStateDir, 'provisioning-converge.json');
 
 beforeEach(() => {
@@ -229,7 +243,7 @@ void test('a pass whose read of a node timed out records a failure that names th
 			],
 		})
 	);
-	const ran = Date.now();
+	const ran = freshRan();
 	await convergeProvisioningTick(runner(doc()), ran - 2); // the streak starts from a pass that ran
 	results.length = 0;
 	await convergeProvisioningTick(timedOut, ran - 1);
@@ -263,7 +277,7 @@ void test('a pass whose read of a node timed out records a failure that names th
 // still does.
 void test('an unreadable node runner-health already has is not a could-not-look; any other still is', async () => {
 	const downPage = join(testStateDir, 'runner-down-page.json');
-	const ran = Date.now() + 10;
+	const ran = freshRan();
 	writeFileSync(
 		downPage,
 		JSON.stringify({ 'claw-3': { since: new Date(ran - 30 * 60_000).toISOString() } })
@@ -300,7 +314,7 @@ void test('an unreadable node runner-health already has is not a could-not-look;
 });
 
 void test('a pass that is not ok names every node it could not read, converge or wait on, and counts past four', async () => {
-	const ran = Date.now() + 1;
+	const ran = freshRan();
 	await convergeProvisioningTick(
 		runner(
 			doc({
