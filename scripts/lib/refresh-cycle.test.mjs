@@ -130,6 +130,21 @@ test('a drain that is refused is a finding and nothing is updated', async () => 
 	assert.match(r.findings[0].reason, /would leave no node/);
 });
 
+test("a drain refused for its tenant's sake defers the node, and is no finding (fleet-manager#265)", async () => {
+	const world = { 'claw-b': seenFor(TASKAUTO, { claude: '2.1.284' }) };
+	const refusal =
+		'\x1b[31mdrain: tenant-capacity: claw-b serves cardtable, and claw-9 (lease) is already out for it\x1b[0m\n  Roll them instead';
+	const h = harness([['claw-b', TASKAUTO]], world, { drainFails: refusal });
+	const r = await h.run();
+	assert.ok(!h.events.includes('update claw-b'));
+	assert.deepEqual(r.findings, []);
+	assert.equal(r.nodes[0].status, 'deferred');
+	assert.equal(
+		r.nodes[0].reason,
+		'drain: tenant-capacity: claw-b serves cardtable, and claw-9 (lease) is already out for it'
+	);
+});
+
 test('STAY DRAINED: a node that fails its re-probe is held as maintenance, never undrained, and the cycle halts', async () => {
 	const machines = two();
 	const world = {

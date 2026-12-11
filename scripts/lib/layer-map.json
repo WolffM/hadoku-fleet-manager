@@ -1001,6 +1001,13 @@
     "part": "run"
   },
   {
+    "glob": "scripts/lib/drain-roll.mjs",
+    "layer": "domain",
+    "domain": "lifecycle",
+    "part": "core",
+    "why": "fleet-manager#265: `fleet drain <node> <node> ...` rolls a drain one node at a time. The sequencing only, every effect injected by drain-node.mjs (lifecycle/run), its one caller; it reads tenantUsableOn (config) to judge a node back serving."
+  },
+  {
     "glob": "scripts/enroll-node.mjs",
     "layer": "domain",
     "domain": "lifecycle",

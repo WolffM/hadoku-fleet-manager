@@ -54,6 +54,7 @@ import {
 } from './toolchain-floor.mjs';
 import { compareVersions, parseVersion } from './version-algebra.mjs';
 import { errText } from './term.mjs';
+import { tenantRefusalLine } from '../../dist/runners/drain.js';
 
 /** A waiting run younger than this is the normal trickle, not pressure. */
 export const PRESSURE_OLDEST_SECONDS = 60;
@@ -512,6 +513,14 @@ export async function runRefreshCycle({
 				landed = true; // cannot tell, so assume it did and try to undo
 			}
 			if (landed) await attempt(() => deps.undrain(name));
+			const refused = tenantRefusalLine(d.reason);
+			if (refused !== null) {
+				// Another of its tenant's nodes is out (fleet-manager#265): next night.
+				rec.status = 'deferred';
+				rec.reason = refused;
+				log(`── ${name}  [deferred] ${rec.reason}`);
+				continue;
+			}
 			rec.status = 'finding';
 			finding(name, 'drain-failed', d.reason);
 			log(`── ${name}  [FINDING] drain failed: ${d.reason}`);

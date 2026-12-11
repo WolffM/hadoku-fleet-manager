@@ -35,8 +35,17 @@
 
 import { endingSlice } from './hosting-slice.js';
 
-/** Drains that take a node out of service. `lease` and `hosting` are a tenant's own holds. */
-const OUT_OF_SERVICE_DRAINS = new Set(['maintenance', 'training', 'reboot']);
+/**
+ * Drains that take a node out of service. `lease` and `hosting` are a tenant's
+ * own holds: cardtable places on a leased claw until the lease's end is inside
+ * its notice horizon. `fleet drain`'s tenant check (runners/drain.ts) counts
+ * a drain's whole body by this same set.
+ */
+export const OUT_OF_SERVICE_DRAINS: ReadonlySet<string> = new Set([
+	'maintenance',
+	'training',
+	'reboot',
+]);
 
 /** One `tenants[]` entry of a node-status row: a slice and what was observed of it. */
 export interface UsableSlice {

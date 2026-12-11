@@ -54,8 +54,9 @@
  *   fleet drain claw-3 --undo
  *   fleet drain claw-3 --undo --keep-planned   (what an automated hold lifts with)
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { ARGV_SPECS } from './lib/argv-specs.mjs';
 import { parseStrict } from './lib/argv.mjs';
@@ -78,8 +79,11 @@ import {
 	effectiveDrains,
 	noticeRefusal,
 	parseWhen,
+	TENANT_REFUSAL,
+	tenantCapacityRefusal,
 } from '../dist/runners/drain.js';
-import { readHostingDoc } from '../dist/runners/hosting-record.js';
+import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
+import { rollRefusal, runRoll } from './lib/drain-roll.mjs';
 import { readDrainDoc, writeDrainDoc } from './lib/expected-down.mjs';
 // Retried per READ_ATTEMPTS before a `gh api` read is called could-not-look —
 // the same shape `check-label-floor.mjs`, `check-fleet-preflight.mjs` and
@@ -318,6 +322,92 @@ function when(flag, baseMs = NOW) {
 	}
 }
 
+// SEVERAL NODES, or --each: a roll, one node at a time (lib/drain-roll.mjs,
+// fleet-manager#265). Each step is this script run on one node, so every
+// check below guards it. `--each` on one node is a roll of one: drain, run, lift.
+if (parsed.positionals.length > 1 || parsed.value('--each') !== null) {
+	const nodes = parsed.positionals;
+	const why = rollRefusal({
+		nodes,
+		has: (f) => parsed.has(f),
+		value: (f) => parsed.value(f),
+	});
+	if (why) {
+		console.error(`drain: cannot roll ${nodes.join(', ') || '(no nodes)'}: ${why}`);
+		process.exit(1);
+	}
+	if (!parsed.value('--reason')) {
+		console.error('drain: --reason is required.');
+		process.exit(1);
+	}
+	const self = fileURLToPath(import.meta.url);
+	const step = ['--reason', parsed.value('--reason')];
+	for (const f of ['--kind', '--for']) if (parsed.value(f) !== null) step.push(f, parsed.value(f));
+	if (parsed.has('--force')) step.push('--force');
+	/** This script on one node; its output passes through, stderr is kept as the reason. */
+	const again = (args) => {
+		const r = spawnSync(process.execPath, [self, ...args], { encoding: 'utf8' });
+		process.stdout.write(r.stdout ?? '');
+		process.stderr.write(r.stderr ?? '');
+		return r.status === 0
+			? { ok: true }
+			: { ok: false, reason: String(r.stderr || r.error?.message || `exit ${r.status}`).trim() };
+	};
+	const eachCmd = parsed.value('--each');
+	const result = await runRoll(nodes, {
+		drain: (n) => again([n, ...step]),
+		undrain: (n) => again([n, '--undo', '--keep-planned']),
+		...(eachCmd !== null
+			? {
+					each: (n) => {
+						const r = spawnSync('sh', ['-c', eachCmd], {
+							stdio: 'inherit',
+							env: { ...process.env, FLEET_NODE: n },
+						});
+						return r.status === 0
+							? { ok: true }
+							: { ok: false, reason: r.error?.message ?? `exit ${r.status ?? r.signal}` };
+					},
+				}
+			: {}),
+		held: (n) => Boolean(effectiveDrains(readDrainDoc(), Date.now())[n]),
+		primaries: (n) =>
+			hostingsOn(n, readDrainDoc(), readHostingDoc(stateDir()), Date.now())
+				.filter((h) => h.role !== 'standby')
+				.map((h) => h.tenant),
+		status: () => {
+			const r = spawnSync(
+				process.execPath,
+				[fileURLToPath(new URL('./node-status.mjs', import.meta.url)), '--json', '--max-age', '60'],
+				{ encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 180_000 }
+			);
+			// Parseable stdout wins over the exit code (`--json` is a contract).
+			try {
+				return JSON.parse(r.stdout);
+			} catch {
+				return {
+					error: String(r.stderr || r.error?.message || 'no document')
+						.trim()
+						.slice(0, 300),
+				};
+			}
+		},
+		now: () => Date.now(),
+		sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+		log: (line) => console.log(line),
+	});
+	if (result.ok) {
+		console.log(`${G}✓ rolled ${result.done.join(', ')}, one at a time.${N}`);
+		process.exit(0);
+	}
+	console.error(
+		`${R}drain: the roll stopped at ${result.stoppedAt}: ${result.why}${N}\n` +
+			(result.done.length ? `  done: ${result.done.join(', ')}\n` : '') +
+			(result.untouched.length ? `  not drained: ${result.untouched.join(', ')}\n` : '')
+	);
+	process.exit(1);
+}
+
 if (parsed.has('--status') || (!node && !parsed.has('--undo'))) {
 	const names = Object.keys(state);
 	const notices = drainNotices(doc, NOW);
@@ -528,13 +618,24 @@ if (endMs !== null && endMs <= startMs) {
 	process.exit(1);
 }
 // A shared hosting slice is owed notice of a reboot, not of CI coming off.
-const refusal = noticeRefusal(node, startMs, doc, NOW, {
-	hostingDoc: readHostingDoc(stateDir()),
-	kind,
-});
+const hostingDoc = readHostingDoc(stateDir());
+const refusal = noticeRefusal(node, startMs, doc, NOW, { hostingDoc, kind });
 if (refusal && !parsed.has('--force')) {
 	console.error(
 		`${R}drain: ${refusal}${N}\n  Schedule it with --in 15m (or later), or --force if the box is failing.`
+	);
+	process.exit(1);
+}
+// ONE OF A TENANT'S NODES AT A TIME (fleet-manager#265), counted by when the
+// tenant itself stops placing (`tenantOutWindows`). Each of three leases on
+// 12-11 passed every check above alone, and together they put cardtable on
+// hokon for 19 min.
+const tenantRefusal = tenantCapacityRefusal(node, startMs, endMs, kind, doc, hostingDoc, NOW);
+if (tenantRefusal && !parsed.has('--force')) {
+	console.error(
+		`${R}${TENANT_REFUSAL} ${tenantRefusal}${N}\n` +
+			`  Roll them instead: \`fleet drain <node> <node> … --reason "why"\` drains one, waits\n` +
+			`  until it is back serving, then the next. Or --force if the box is failing.`
 	);
 	process.exit(1);
 }

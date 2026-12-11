@@ -72,7 +72,10 @@ export function harness(machines, world, over = {}) {
 		isDrained: async (node) => drained.has(node),
 		drain: async (node, { kind }) => {
 			events.push(`drain ${node} ${kind}`);
-			if (over.drainFails) throw new Error('refused: would leave no node');
+			if (over.drainFails)
+				throw new Error(
+					typeof over.drainFails === 'string' ? over.drainFails : 'refused: would leave no node'
+				);
 			if (kind === 'training') {
 				assert.equal(drained.size, 0, 'a second node was drained while another was held');
 			}

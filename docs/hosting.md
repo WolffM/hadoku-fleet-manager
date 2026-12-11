@@ -40,6 +40,29 @@ over. A drain never kills a running job: wait for `fleet drain --status` to say
 `--in 30m` / `--at <iso>` schedule a drain instead of starting it. Scheduled
 drains appear in `fleet node-status --json` under `notices` until they start.
 
+**One of a tenant's nodes at a time** (fleet-manager#265). A drain that would
+keep two of one tenant's primary nodes out at once is refused, naming the
+tenant and the node already out; `--force` overrides. "Out" is the tenant's
+own reading: cardtable places nothing on a claw whose drain starts or ends
+within 30 min, whatever the kind. So a lease counts for the 30 min before its
+start and before its end, and its body does not (cardtable serves on a leased
+claw). A maintenance, training or reboot drain counts for its whole body too.
+A short lease is inside its own end's window from the moment it starts.
+The reboot and refresh cycles defer on this refusal, without a finding.
+
+```sh
+fleet drain claw-8 claw-9 claw-10 --kind lease --for 20m --reason "agent install"
+fleet drain claw-8 claw-9 claw-10 --reason "agent install" --each './install.sh "$FLEET_NODE"'
+```
+
+Naming several nodes **rolls** them. It drains the first and waits until its
+drain has ended and `node-status` reads it usable for each of its tenants
+again. Only then does it drain the next. A step ends by `--for`, or by
+`--each`: the command runs once the node's drain is written, and exit 0 lifts
+it. A step whose node is not serving again within 15 min stops the roll and
+names the nodes it never drained. So does a refused drain, or a failed
+`--each` (that node stays drained).
+
 ## Hosting nodes
 
 ```sh
@@ -214,7 +237,8 @@ loudly, and the tenant can handle that.
 **The tenant is owed notice.** `--end`, and a `reboot` drain on a hosting node,
 must start at least 15 minutes ahead unless `--force`. On a whole-box node any
 drain is refused at short notice. On a shared node, a maintenance drain only
-takes CI off and needs no notice. `node-status` reports a hosting node that
+takes CI off and needs no notice; it still counts against the tenant's nodes
+out at once (see Leases above). `node-status` reports a hosting node that
 rebooted with no reboot drain ahead of it.
 
 ## Slices on demand

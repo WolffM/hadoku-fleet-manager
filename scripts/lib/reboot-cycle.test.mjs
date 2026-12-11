@@ -553,6 +553,26 @@ test('a SHARED hosting node is announced 15 min ahead, the pass waits it out, th
 	);
 });
 
+test("a reboot refused for its tenant's sake is deferred to the next pass, not a finding (fleet-manager#265)", async () => {
+	const refusal =
+		'\x1b[31mdrain: tenant-capacity: claw-8 serves cardtable, and claw-9 (lease) is already out for it\x1b[0m\n  Roll them instead';
+	for (const path of ['announce', 'drain']) {
+		const w = world({
+			nodes: { 'claw-8': box({ newest: NEW }) },
+			hosting: path === 'announce' ? { 'claw-8': SHARED } : {},
+		});
+		w.deps[path] = (node) => {
+			w.calls.push(`${path} ${node}`);
+			return { ok: false, reason: refusal };
+		};
+		const r = await runRebootCycle({ machines: [['claw-8', {}]], deps: w.deps });
+		assert.deepEqual(r.findings, [], path);
+		assert.deepEqual(r.rebooted, [], path);
+		assert.equal(r.nodes[0].status, 'deferred', path);
+		assert.match(r.nodes[0].why, /^drain: tenant-capacity: claw-8 serves cardtable/, path);
+	}
+});
+
 test('a WHOLE-box hosting node: the notice sits over the hosting record, which survives the reboot', async () => {
 	const hostingRec = { kind: 'hosting', reason: 'cardtable', hosting: { tenant: 'cardtable' } };
 	const w = world({

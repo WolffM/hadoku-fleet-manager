@@ -44,6 +44,7 @@
  */
 
 import { errText } from './term.mjs';
+import { tenantRefusalLine } from '../../dist/runners/drain.js';
 // REASON_PREFIX, HELD_PREFIX and heldByCycle moved to `reboot-hold.mjs` (wave
 // clean-1 lane D, cut (iii) layer debt): a declarative naming convention and
 // a pure predicate over it, filed under `config` so doctor-run.mjs
@@ -241,6 +242,19 @@ export function verifyAfter(before, after) {
 			`DKMS module(s) neither loaded nor loadable after the reboot: ${unloaded.join(', ')}`
 		);
 	return problems;
+}
+
+/**
+ * `fleet drain` refused because another of the node's tenant's nodes is out
+ * (fleet-manager#265): the reboot waits for the next pass, and is no finding.
+ */
+function tenantDeferred(node, rec, why, log) {
+	const line = tenantRefusalLine(why);
+	if (line === null) return false;
+	rec.status = 'deferred';
+	rec.why = line;
+	log(`── ${node}  [deferred] ${rec.why}`);
+	return true;
 }
 
 async function attempt(fn) {
@@ -527,8 +541,10 @@ export async function runRebootCycle({
 		const startsAt = deps.now() + noticeMs;
 		const n = await attempt(() => deps.announce(pick.name, reason, Math.ceil(noticeMs / 60_000)));
 		if (!n.ok || n.value?.ok === false) {
+			const why = n.ok ? n.value.reason : n.reason;
+			if (tenantDeferred(pick.name, rec, why, log)) return done();
 			rec.status = 'finding';
-			finding(pick.name, 'notice-failed', n.ok ? n.value.reason : n.reason);
+			finding(pick.name, 'notice-failed', why);
 			return done();
 		}
 		rec.noticeFrom = iso(startsAt);
@@ -542,8 +558,10 @@ export async function runRebootCycle({
 	} else if (!pick.noticed) {
 		const d = await attempt(() => deps.drain(pick.name, reason, { force }));
 		if (!d.ok || d.value?.ok === false) {
+			const why = d.ok ? d.value.reason : d.reason;
+			if (tenantDeferred(pick.name, rec, why, log)) return done();
 			rec.status = 'finding';
-			finding(pick.name, 'drain-failed', d.ok ? d.value.reason : d.reason);
+			finding(pick.name, 'drain-failed', why);
 			if (oursOn(deps.drainDoc(), pick.name)) await putBack(pick.name, rec, deps, finding, log);
 			return done();
 		}

@@ -360,6 +360,9 @@ when every other node is busy or down, never for an ordinary backlog.
 **How to use it.** `fleet drain <node> --kind lease --for 48h --reason
 "..."`, or `--in 30m` / `--at <iso>` to schedule one ahead of time; `--undo`
 ends it early. `fleet drain --status` says who is out of service right now.
+Naming several nodes rolls them: one is drained, and the next waits until it
+is back serving its tenants. A drain that would take a second of one hosted
+app's nodes out at once is refused unless `--force`.
 `fleet backstop --status` prints the backstop switch, the box's own load and
 memory against the thresholds that would bring it in, and the last verdict;
 `fleet backstop --force <node> [--for 60m]` overrides it by hand.

@@ -47,6 +47,7 @@ import { join } from 'node:path';
 
 import { manifest, stateDir } from '../host.js';
 import { writeFileAtomic } from '../lib/atomic-json.js';
+import { OUT_OF_SERVICE_DRAINS } from '../lib/tenant-usable.js';
 import { effectiveSlices, type HostingDoc } from './hosting-record.js';
 
 /**
@@ -291,6 +292,167 @@ export function noticeRefusal(
 		`${node} is hosting for ${tenant}, which is owed ${HOSTING_NOTICE_MS / 60_000} min notice ` +
 		`before the node is taken away; this would take effect in ${Math.max(0, Math.round((atMs - nowMs) / 60_000))} min.`
 	);
+}
+
+/**
+ * How far ahead a tenant stops placing on a node with a drain coming:
+ * hadoku-cardtable's `NOTICE_HORIZON_MS` (placement/rules.ts). Any drain's
+ * `starts` or `ends` notice closer than this keeps the coordinator off the
+ * claw, whatever the kind. Its own log, 2026-11-29: the tournament leases on
+ * claw-8/9/10 put every match on hokon from 11:00Z, when their 11:30Z start
+ * came inside it, and gave the claws back at 11:30Z when the leases began
+ * ("3 claws can take matches again"); the ends at 11-30 08:00Z did the same
+ * from 07:30Z. Applied to every tenant: only cardtable has more than one
+ * primary, and a tenant with one is never refused (TENANT_OUT_MAX).
+ */
+export const TENANT_NOTICE_HORIZON_MS = 30 * 60_000;
+
+/**
+ * How many of one tenant's primary nodes may be out at once. The operator,
+ * 2026-12-10 (fleet-manager#265): "one claw down with hokon up as backstop is
+ * acceptable; two at once is not." Every tenant runs at the fleet floor of
+ * three claws plus hokon, so one is the line for all of them.
+ */
+export const TENANT_OUT_MAX = 1;
+
+type Window = { from: number; to: number };
+
+/**
+ * When a drain keeps its tenant off the node, the TENANT'S reading
+ * (fleet-manager#265): the horizon before its start and before its end,
+ * where the tenant has a notice in hand; and its whole body when the kind
+ * takes the node out of service (`OUT_OF_SERVICE_DRAINS`, the backstop
+ * predicate's own set). A lease's body is not in it: cardtable placed on all
+ * three leased claws through the 11-29 tournament. A 20 min lease is inside
+ * its own end's horizon from the moment it starts, which is why the three on
+ * 12-11 took all three claws at once.
+ */
+export function tenantOutWindows(startMs: number, endMs: number | null, kind: DrainKind): Window[] {
+	if (kind === 'hosting') return [];
+	const h = TENANT_NOTICE_HORIZON_MS;
+	const out: Window[] = [{ from: startMs - h, to: startMs }];
+	if (OUT_OF_SERVICE_DRAINS.has(kind)) out.push({ from: startMs, to: endMs ?? Infinity });
+	if (endMs !== null) out.push({ from: endMs - h, to: endMs });
+	return out;
+}
+
+/** Each tenant with a PRIMARY on each node: shared slices, and whole-box hosting. A standby never serves. */
+function primariesByTenant(
+	doc: DrainDoc,
+	hostingDoc: HostingDoc,
+	nowMs: number
+): Map<string, Set<string>> {
+	const out = new Map<string, Set<string>>();
+	const add = (tenant: string, node: string): void => {
+		if (!out.has(tenant)) out.set(tenant, new Set());
+		out.get(tenant)!.add(node);
+	};
+	for (const [node, recs] of Object.entries(effectiveSlices(hostingDoc, nowMs)))
+		for (const r of recs) if (r.role !== 'standby') add(r.tenant, node);
+	for (const [node, rec] of Object.entries(doc.nodes))
+		if (
+			rec.kind === 'hosting' &&
+			rec.hosting &&
+			rec.hosting.role !== 'standby' &&
+			!lapsed(rec, nowMs)
+		)
+			add(rec.hosting.tenant, node);
+	return out;
+}
+
+/** Every drain on `node`, current and planned, as the windows its tenant is kept off it. */
+function heldWindows(node: string, doc: DrainDoc, nowMs: number): Array<Window & { what: string }> {
+	const recs: Array<{ start: number; rec: DrainRecord }> = [];
+	const cur = doc.nodes[node];
+	if (cur && !lapsed(cur, nowMs)) {
+		const since = Date.parse(cur.since);
+		recs.push({ start: Number.isFinite(since) ? since : nowMs, rec: cur });
+	}
+	for (const p of doc.planned) {
+		if (p.node !== node || lapsed(p, nowMs)) continue;
+		const from = Date.parse(p.from);
+		recs.push({ start: Number.isFinite(from) ? from : nowMs, rec: p });
+	}
+	return recs.flatMap(({ start, rec }) => {
+		const end = rec.until ? Date.parse(rec.until) : NaN;
+		const kind = rec.kind ?? 'maintenance';
+		const what = `${kind}${rec.until ? ` until ${rec.until.slice(0, 16)}Z` : ''}`;
+		return tenantOutWindows(start, Number.isFinite(end) ? end : null, kind).map((w) => ({
+			...w,
+			what,
+		}));
+	});
+}
+
+/**
+ * What a tenant refusal from `fleet drain` says first, on stderr. An automated
+ * cycle (reboot, refresh) that meets it DEFERS: the node is fine, the moment
+ * is not, and the next pass tries again. Anything else stays a finding.
+ */
+export const TENANT_REFUSAL = 'drain: tenant-capacity:';
+
+/**
+ * The refusal's own line when this error text is `fleet drain`'s tenant
+ * refusal, without terminal colour; null for any other failure.
+ */
+export function tenantRefusalLine(text: unknown): string | null {
+	// eslint-disable-next-line no-control-regex
+	const plain = String(text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+	const at = plain.indexOf(TENANT_REFUSAL);
+	return at < 0 ? null : plain.slice(at).split('\n')[0];
+}
+
+/**
+ * Would this drain put more of a tenant's primary nodes out at once than
+ * {@link TENANT_OUT_MAX}? Counts every drain on the tenant's other nodes,
+ * in force or planned, by when the tenant is kept off each one
+ * ({@link tenantOutWindows}). Returns why it may not go in, or null.
+ *
+ * fleet-manager#265: three 20 min leases one minute apart, each one checked
+ * alone and each one let through, kept cardtable on hokon for 19 min.
+ */
+export function tenantCapacityRefusal(
+	node: string,
+	startMs: number,
+	endMs: number | null,
+	kind: DrainKind,
+	doc: DrainDoc,
+	hostingDoc: HostingDoc,
+	nowMs: number = Date.now()
+): string | null {
+	const mine = tenantOutWindows(startMs, endMs, kind)
+		.map((w) => ({ from: Math.max(w.from, nowMs), to: w.to }))
+		.filter((w) => w.to > w.from);
+	if (!mine.length) return null;
+	for (const [tenant, nodes] of primariesByTenant(doc, hostingDoc, nowMs)) {
+		if (!nodes.has(node)) continue;
+		const others = [...nodes]
+			.filter((n) => n !== node)
+			.sort()
+			.map((n) => ({ node: n, windows: heldWindows(n, doc, nowMs) }));
+		for (const w of mine) {
+			// The count can only rise where a window opens, so those are the moments to look.
+			const moments = [
+				w.from,
+				...others
+					.flatMap((o) => o.windows.map((x) => x.from))
+					.filter((t) => t > w.from && t < w.to),
+			];
+			for (const t of moments) {
+				const out = others.flatMap((o) => {
+					const hit = o.windows.find((x) => x.from <= t && t < x.to);
+					return hit ? [`${o.node} (${hit.what})`] : [];
+				});
+				if (out.length + 1 <= TENANT_OUT_MAX) continue;
+				return (
+					`${node} serves ${tenant}, and ${out.join(', ')} ${out.length === 1 ? 'is' : 'are'} already out for it ` +
+					`at ${new Date(t).toISOString().slice(0, 16)}Z. This would keep ${out.length + 1} of its ${nodes.size} nodes ` +
+					`out at once; it may lose ${TENANT_OUT_MAX} at a time (fleet-manager#265).`
+				);
+			}
+		}
+	}
+	return null;
 }
 
 const FILE = 'fleet-drain.json';

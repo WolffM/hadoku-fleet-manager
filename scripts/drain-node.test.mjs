@@ -234,3 +234,102 @@ test('--undo --keep-planned refuses to lift a whole-box hosting record', () => {
 	assert.equal(r.status, 1, r.out);
 	assert.equal(r.doc.nodes['claw-6'].kind, 'hosting');
 });
+
+/** cardtable's primaries on claw-5 and claw-6, as `fleet hosting --shared` writes them. */
+function seedHosting(dir) {
+	const slice = {
+		tenant: 'cardtable',
+		memoryMb: 8192,
+		cores: 4,
+		port: 7621,
+		since: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+		by: 'hadoku',
+		reason: 'declared',
+	};
+	writeFileSync(
+		join(dir, 'fleet-hosting.json'),
+		JSON.stringify({ nodes: { 'claw-5': [slice], 'claw-6': [slice] } })
+	);
+}
+
+test('fleet-manager#265: a second of one tenant’s nodes is refused while the first is leased; --force overrides', () => {
+	const dir = tempDir('drain-node-');
+	mkdirSync(join(dir, 'bin'));
+	seedHosting(dir);
+	const now = Date.now();
+	const doc = {
+		nodes: {
+			'claw-5': {
+				since: new Date(now).toISOString(),
+				kind: 'lease',
+				until: new Date(now + 20 * 60_000).toISOString(),
+				reason: 'cardtable agent install',
+				by: 'hadoku',
+			},
+		},
+		planned: [],
+	};
+	const r = runIn({ dir, doc }, 'claw-6', '--kind', 'lease', '--for', '20m', '--reason', 'install');
+	assert.equal(r.status, 1, r.out);
+	assert.match(r.out, /drain: tenant-capacity: claw-6 serves cardtable, and claw-5 \(lease until/);
+	assert.match(r.out, /fleet drain <node> <node>/);
+	assert.deepEqual(Object.keys(r.doc.nodes), ['claw-5'], 'nothing was written');
+	const forced = runIn(
+		{ dir },
+		'claw-6',
+		'--kind',
+		'lease',
+		'--for',
+		'20m',
+		'--reason',
+		'x',
+		'--force'
+	);
+	assert.equal(forced.status, 0, forced.out);
+	assert.deepEqual(Object.keys(forced.doc.nodes).sort(), ['claw-5', 'claw-6']);
+});
+
+test('a roll refuses a shared window, and touches nothing', () => {
+	const r = run(
+		'claw-5',
+		'claw-6',
+		'--reason',
+		'x',
+		'--until',
+		new Date(Date.now() + 3_600_000).toISOString()
+	);
+	assert.equal(r.status, 1, r.out);
+	assert.match(r.out, /cannot roll claw-5, claw-6: --until gives every node the same window/);
+	assert.equal(r.doc, null);
+	const open = run('claw-5', 'claw-6', '--reason', 'x');
+	assert.equal(open.status, 1, open.out);
+	assert.match(open.out, /each step must end on its own/);
+});
+
+test('a roll with --each drains each node, runs the command on it, lifts it, then the next', () => {
+	const dir = tempDir('drain-node-');
+	mkdirSync(join(dir, 'bin'));
+	const log = join(dir, 'each.log');
+	// Each step sees only its own node held: the command records what the drain file says.
+	const cmd = `printf '%s:%s\\n' "$FLEET_NODE" "$(node -e 'const d=require(process.argv[1]);console.log(Object.keys(d.nodes).join(","))' ${join(dir, 'fleet-drain.json')})" >> ${log}`;
+	const r = runIn({ dir }, 'claw-5', 'claw-6', '--reason', 'agent install', '--each', cmd);
+	assert.equal(r.status, 0, r.out);
+	assert.equal(readFileSync(log, 'utf8'), 'claw-5:claw-5\nclaw-6:claw-6\n');
+	assert.deepEqual(r.doc.nodes, {}, 'both lifted');
+	assert.match(r.out, /rolled claw-5, claw-6, one at a time/);
+});
+
+test('a roll stops at the node whose --each fails, leaves it drained, and never drains the rest', () => {
+	const r = run(
+		'claw-5',
+		'claw-6',
+		'--reason',
+		'agent install',
+		'--each',
+		'test "$FLEET_NODE" != claw-5'
+	);
+	assert.equal(r.status, 1, r.out);
+	assert.match(r.out, /the roll stopped at claw-5: --each failed on it, so it stays drained/);
+	assert.match(r.out, /not drained: claw-6/);
+	assert.deepEqual(Object.keys(r.doc.nodes), ['claw-5']);
+});
