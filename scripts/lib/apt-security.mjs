@@ -91,7 +91,12 @@ export function aptSecurityPolicy(profiles) {
 		if (typeof policy[k] !== 'boolean')
 			throw new Error(`unattendedUpgrades.${k} must be a boolean`);
 	}
-	return policy;
+	// Optional, and absent means NO: a profile copy older than fleet-manager#258
+	// installs nothing from a point release.
+	const deps = policy.pointReleaseDependencies ?? false;
+	if (typeof deps !== 'boolean')
+		throw new Error('unattendedUpgrades.pointReleaseDependencies must be a boolean');
+	return { ...policy, pointReleaseDependencies: deps };
 }
 
 /** `/etc/apt/apt.conf.d/50unattended-upgrades`, byte for byte what node-bootstrap writes. */
@@ -128,8 +133,23 @@ printf '%s\\n' "$out" | grep -m1 'Packages that will be upgraded:' | sed 's/^.*P
 [ "$rc" = 0 ] || printf '%s\\n' "$out" | tail -n 2 | sed 's/^/DRYRUN-TAIL /'
 printf '%s\\n' "$out" | sed -n 's/^sanity check failed for: .* : //p' | sort -u | head -n 3 | sed 's/^/REFUSED /'
 if sim=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>&1); then
+	cand=$(printf '%s\\n' "$sim" | grep '^Inst ' | grep '${SECURITY_LABEL}' | awk '{print $2}' | tr '\\n' ' ')
 	echo "CANDIDATES $(printf '%s\\n' "$sim" | grep '^Inst ' | grep -c '${SECURITY_LABEL}')"
-	echo "CANDIDATE-PKGS $(printf '%s\\n' "$sim" | grep '^Inst ' | grep '${SECURITY_LABEL}' | awk '{print $2}' | tr '\\n' ' ')"
+	echo "CANDIDATE-PKGS $cand"
+	sel=$(printf '%s\\n' "$out" | sed -n 's/^.*Packages that will be upgraded:[[:space:]]*//p' | head -n 1)
+	missed=
+	for p in $cand; do case " $sel " in *" $p "*) ;; *) missed="$missed $p" ;; esac; done
+	# What installing the refused ones would take: their Breaks/Depends, as apt
+	# resolves them. pointReleasePlan judges it; nothing here installs.
+	if [ -n "$missed" ]; then
+		if need=$(apt-get -s -o Debug::NoLocking=1 install --only-upgrade $missed 2>&1); then
+			printf '%s\\n' "$need" | grep -E '^(Inst|Remv) ' | sed 's/^/NEEDS /'
+		else
+			echo "NEEDS-ERR $(printf '%s\\n' "$need" | tail -n 1)"
+		fi
+		deps=$(printf '%s\\n' "$need" | grep '^Inst ' | grep -v '${SECURITY_LABEL}' | awk '{print $2}' | tr '\\n' ' ')
+		[ -z "$deps" ] || echo "AUTO $(apt-mark showauto $deps 2>/dev/null | tr '\\n' ' ')"
+	fi
 else
 	echo "CANDIDATES ERR $(printf '%s\\n' "$sim" | tail -n 1)"
 fi
@@ -194,6 +214,9 @@ export function parseProbe(text) {
 		candidates: Number(cand),
 		candidatePkgs: names === undefined ? null : rest('CANDIDATE-PKGS').split(/\s+/).filter(Boolean),
 		refused: lines.filter((l) => l.startsWith('REFUSED ')).map((l) => l.slice(8)),
+		needs: lines.filter((l) => l.startsWith('NEEDS ')).map((l) => l.slice(6)),
+		needsError: rest('NEEDS-ERR'),
+		auto: (rest('AUTO') ?? '').split(/\s+/).filter(Boolean),
 		periodic: { update, upgrade },
 		timers,
 	};
@@ -204,6 +227,108 @@ function listed(names) {
 	return names.length > 8
 		? `${names.slice(0, 8).join(', ')} and ${names.length - 8} more`
 		: names.join(', ');
+}
+
+/**
+ * A refused security update's POINT-RELEASE DEPENDENCIES (fleet-manager#258,
+ * the operator on hadoku_site#833, 2026-12-11).
+ *
+ * The origin pattern is security-only, so unattended-upgrades cannot install a
+ * security update that needs a package only a Debian point release ships. On
+ * 2026-12-10 claw-1 and claw-2, imaged before 13.8, refused glibc
+ * 2.41-12+deb13u6: libc6-dev u6 `Breaks: libdpkg-perl (<< 1.22.22)`, and
+ * 1.22.22 is in 13.8 `stable`, not in `stable-security`. Every claw imaged
+ * from 13.8 already had it.
+ *
+ * The probe simulates installing exactly the refused candidates (`NEEDS`
+ * lines, apt's own resolution of their Breaks and Depends). What that pulls in
+ * from outside the security archive is the plan. It is installable only when
+ * every such package comes from Debian's own point-release pocket that pairs
+ * with the security pocket the updates came from (`stable-security` pairs with
+ * `stable`), and nothing is removed. Anything else is a `refusal`: a decision
+ * the profile does not make.
+ *
+ * Packages from the security archive are not in the plan: unattended-upgrades
+ * installs those itself once the dependency is in place.
+ *
+ * @returns {{ install: { pkg: string, version: string, from: string, fresh: boolean, auto: boolean }[],
+ *             refusal: string | null }}
+ */
+export function pointReleasePlan(p) {
+	const none = { install: [], refusal: null };
+	if (p.needsError) {
+		return {
+			...none,
+			refusal: `apt could not resolve what the refused updates need: ${p.needsError}`,
+		};
+	}
+	const needs = p.needs ?? [];
+	if (!needs.length) return none;
+	const removed = needs.filter((l) => l.startsWith('Remv ')).map((l) => l.split(/\s+/)[1]);
+	const inst = needs.filter((l) => l.startsWith('Inst ')).map(parseInst);
+	const unparsed = inst.filter((i) => !i.pkg);
+	if (unparsed.length) return { ...none, refusal: `apt printed an Inst line this cannot read` };
+	const isSecurity = (i) => i.origins.some((o) => o.label === SECURITY_LABEL);
+	const pockets = new Set(
+		inst
+			.filter(isSecurity)
+			.flatMap((i) => i.origins)
+			.filter((o) => o.label === SECURITY_LABEL && o.archive.endsWith('-security'))
+			.map((o) => o.archive.slice(0, -'-security'.length))
+	);
+	const auto = new Set(p.auto ?? []);
+	const install = inst
+		.filter((i) => !isSecurity(i))
+		.map((i) => {
+			const own = i.origins.find((o) => o.label === POINT_RELEASE_LABEL && pockets.has(o.archive));
+			return {
+				pkg: i.pkg,
+				version: i.version,
+				from: own ? own.text : i.origins.map((o) => o.text).join(', ') || '(no origin)',
+				fresh: i.fresh,
+				auto: i.fresh || auto.has(i.pkg),
+				own: Boolean(own),
+			};
+		});
+	const foreign = install.filter((d) => !d.own);
+	const plan = install.map(({ own: _own, ...d }) => d);
+	if (removed.length) {
+		return { install: plan, refusal: `installing them would REMOVE ${listed(removed)}` };
+	}
+	if (foreign.length) {
+		return {
+			install: plan,
+			refusal:
+				`${listed(foreign.map((d) => `${d.pkg} (from ${d.from})`))} would come from outside ` +
+				`Debian's own ${[...pockets].join('/') || 'point-release'} pocket`,
+		};
+	}
+	return { install: plan, refusal: null };
+}
+
+/** Debian's own Release `Label` for the main archive and its point releases. */
+const POINT_RELEASE_LABEL = 'Debian';
+
+/**
+ * `Inst <pkg> [<old>] (<new> <Label>:<Version>/<Archive>[, ...] [<arch>])`, as
+ * `apt-get -s` prints it. A package with no `[<old>]` is a fresh install.
+ */
+function parseInst(line) {
+	const m = /^Inst (\S+) (?:\[([^\]]*)\] )?\((\S+) (.*?) \[[^\]]+\]\)/.exec(line);
+	if (!m) return { pkg: null };
+	const origins = m[4].split(/,\s*/).map((text) => {
+		const o = /^(.+?):[^/]*\/(\S+)$/.exec(text.trim());
+		return o
+			? { text: text.trim(), label: o[1], archive: o[2] }
+			: { text: text.trim(), label: '', archive: '' };
+	});
+	return { pkg: m[1], fresh: m[2] === undefined, version: m[3], origins };
+}
+
+/** `dpkg 1.22.22, libdpkg-perl 1.22.22 (Debian:13.8/stable)` for one drift line. */
+function depList(install) {
+	const froms = [...new Set(install.map((d) => d.from))];
+	return `${listed(install.map((d) => `${d.pkg} ${d.version}`))} (${froms.join('; ')})`;
 }
 
 /**
@@ -230,10 +355,17 @@ export function judgeProbe(p) {
 			: Array.from({ length: p.candidates });
 	if (missed.length) {
 		const named = p.candidatePkgs ? `: ${listed(missed)}` : '';
+		const plan = pointReleasePlan(p);
+		const fix = plan.install.length
+			? plan.refusal
+				? `; installing them needs ${depList(plan.install)}, which the repair may not install: ${plan.refusal}`
+				: `; they need ${depList(plan.install)} first`
+			: plan.refusal
+				? `; ${plan.refusal}`
+				: '';
 		const why = p.refused?.length
-			? `; unattended-upgrades refused them (${p.refused.join('; ')}), which a policy rewrite does ` +
-				'not change: a dependency it needs is outside the security origin'
-			: '';
+			? `; unattended-upgrades refused them (${p.refused.join('; ')})${fix || ', and a policy rewrite does not change that'}`
+			: fix;
 		drift.push(
 			missed.length === p.candidates
 				? `${p.candidates} security update(s) are pending and the dry run selects none of them${named}${why}`
@@ -276,6 +408,48 @@ printf '%s' '${b64(AUTO_UPGRADES_CONF)}' | base64 -d | sudo -n tee "$D/20auto-up
 printf '%s' '${b64(renderUnattendedConf(policy))}' | base64 -d | sudo -n tee "$D/50unattended-upgrades" >/dev/null
 sudo -n systemctl enable --now ${APT_TIMERS.join(' ')}
 echo REPAIRED
+`;
+}
+
+/**
+ * The point-release repair: install exactly `plan.install` at the versions the
+ * probe saw, then run unattended-upgrades, which installs the security updates
+ * that needed them. Root via `sudo -n`.
+ *
+ * It SIMULATES FIRST, on the node, at the moment of install. The probe's plan
+ * is minutes old by the time the converger acts on it; if apt would now
+ * install anything other than exactly these packages, or remove anything, it
+ * stops and says so (`POINTDEPS-CHANGED`) without installing. A package that
+ * was automatically installed before (or is new, so a dependency) is marked
+ * auto again afterwards, so the repair changes no package's manual/auto state.
+ */
+export function pointReleaseInstallScript(plan) {
+	const pins = plan.install.map((d) => `${d.pkg}=${d.version}`);
+	const want = plan.install
+		.map((d) => d.pkg)
+		.sort()
+		.join(' ');
+	const auto = plan.install.filter((d) => d.auto).map((d) => d.pkg);
+	return `set -u
+APT="-o DPkg::Lock::Timeout=300"
+sim=$(apt-get -s -o Debug::NoLocking=1 install --no-install-recommends ${pins.join(' ')} 2>&1) || {
+	echo "POINTDEPS-CHANGED the simulation failed: $(printf '%s\\n' "$sim" | tail -n 1)"; exit 0; }
+got=$(printf '%s\\n' "$sim" | awk '/^Inst /{print $2}' | LC_ALL=C sort | tr '\\n' ' ' | sed 's/ $//')
+rm=$(printf '%s\\n' "$sim" | grep -c '^Remv ')
+if [ "$got" != "${want}" ] || [ "$rm" != 0 ]; then
+	echo "POINTDEPS-CHANGED apt would now install [$got] and remove $rm, not exactly [${want}]"; exit 0
+fi
+if ! inst=$(sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q $APT --no-install-recommends \\
+	-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ${pins.join(' ')} 2>&1); then
+	echo "POINTDEPS-FAILED $(printf '%s\\n' "$inst" | tail -n 2 | tr '\\n' ' ')"; exit 0
+fi
+${auto.length ? `sudo -n apt-mark auto ${auto.join(' ')} >/dev/null` : ':'}
+echo "POINTDEPS-INSTALLED ${pins.join(' ')}"
+if uu=$(sudo -n unattended-upgrade 2>&1); then
+	echo "SECURITY-UPGRADE-RAN"
+else
+	echo "SECURITY-UPGRADE-FAILED $(printf '%s\\n' "$uu" | tail -n 2 | tr '\\n' ' ')"
+fi
 `;
 }
 

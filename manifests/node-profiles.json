@@ -274,7 +274,9 @@
           "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
         ],
         "automaticReboot": false,
-        "removeUnusedKernelPackages": true
+        "removeUnusedKernelPackages": true,
+        "$why-pointReleaseDependencies": "A SECURITY UPDATE MAY NEED A POINT-RELEASE PACKAGE, and then only that package is taken (operator, hadoku_site#833, 2026-12-11: option A, run by the fleet's own update process rather than once by hand). The origin pattern above stays security-only. But a security update can Depend on or Break a version that only a Debian point release ships, and the security-only policy then refuses the whole set. Measured 2026-12-10 (fleet-manager#258): glibc 2.41-12+deb13u6 on claw-1 and claw-2, imaged before 13.8, refused because libc6-dev u6 `Breaks: libdpkg-perl (<< 1.22.22)` and 1.22.22 is only in 13.8 `stable`; claws imaged from 13.8 were clean. With this true, `fleet apt-security --confirm` (the provisioning converger's repair) asks apt what installing exactly the refused security updates would pull in, and installs ONLY the packages from outside the security archive in that answer, at the versions apt named, then runs unattended-upgrade. It installs them only when every one comes from Debian's own point-release pocket paired with the security pocket (`stable-security` pairs with `stable`) and nothing would be removed; anything else is NEEDS-OPERATOR and installs nothing. On an idle node only, one node at a time. NOT option B: the other point-release packages (openssh-server, docker.io, grub, ...) are never taken this way. A reboot the updates call for stays the reboot cycle's. `fleet apt-security` (no --confirm) prints each node's WOULD-INSTALL: that is the dry run.",
+        "pointReleaseDependencies": true
       },
       "gpu": {
         "$why": "WS-N, 2026-09-08. claw-7 and claw-8 are the first fleet nodes with a discrete GPU that is not hokon's. Keyed by the PCI VENDOR ID the box reads out of its own sysfs, for the same reason os.kernelExtras is keyed by the DMI vendor string: the alternative is an operator remembering which box got which driver, which is the --surface flag mistake this whole file was written to end. Nothing here names a card. claw-7 has a Maxwell GM200 and claw-8 a Turing TU104, and one entry covers both because the entry describes a VENDOR, not a model - a third NVIDIA box needs no edit at all, and an AMD box needs one new key rather than a change to this one.",
@@ -529,7 +531,9 @@
           "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
         ],
         "automaticReboot": false,
-        "removeUnusedKernelPackages": true
+        "removeUnusedKernelPackages": true,
+        "$why-pointReleaseDependencies": "A SECURITY UPDATE MAY NEED A POINT-RELEASE PACKAGE, and then only that package is taken (operator, hadoku_site#833, 2026-12-11: option A, run by the fleet's own update process rather than once by hand). The origin pattern above stays security-only. But a security update can Depend on or Break a version that only a Debian point release ships, and the security-only policy then refuses the whole set. Measured 2026-12-10 (fleet-manager#258): glibc 2.41-12+deb13u6 on claw-1 and claw-2, imaged before 13.8, refused because libc6-dev u6 `Breaks: libdpkg-perl (<< 1.22.22)` and 1.22.22 is only in 13.8 `stable`; claws imaged from 13.8 were clean. With this true, `fleet apt-security --confirm` (the provisioning converger's repair) asks apt what installing exactly the refused security updates would pull in, and installs ONLY the packages from outside the security archive in that answer, at the versions apt named, then runs unattended-upgrade. It installs them only when every one comes from Debian's own point-release pocket paired with the security pocket (`stable-security` pairs with `stable`) and nothing would be removed; anything else is NEEDS-OPERATOR and installs nothing. On an idle node only, one node at a time. NOT option B: the other point-release packages (openssh-server, docker.io, grub, ...) are never taken this way. A reboot the updates call for stays the reboot cycle's. `fleet apt-security` (no --confirm) prints each node's WOULD-INSTALL: that is the dry run.",
+        "pointReleaseDependencies": true
       }
     }
   }

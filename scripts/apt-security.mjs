@@ -20,6 +20,18 @@
  * enables two timers; it restarts nothing and touches no runner, so unlike the
  * throttle and slice facets it never waits for a node to go idle.
  *
+ * ONE REPAIR INSTALLS PACKAGES, AND IT WAITS FOR IDLE. When the dry run
+ * refuses a security update because it needs a package only a Debian point
+ * release ships (fleet-manager#258: glibc u6 needs dpkg 1.22.22 from 13.8),
+ * `--confirm` installs exactly that dependency set from Debian's own pocket and
+ * then runs unattended-upgrades, if the profile's
+ * `unattendedUpgrades.pointReleaseDependencies` allows it (lib/apt-security.mjs
+ * `pointReleasePlan` decides what is in the set). Only on a node with no CI job
+ * and no live session (`busyCount`); a busy node is reported BUSY and the
+ * converger defers it to its next pass. A plan that would remove a package or
+ * take one from any other origin is NEEDS-OPERATOR and installs nothing.
+ * `--check` reports the plan per node as WOULD-INSTALL: that is the dry run.
+ *
  * THE BACKSTOP IS READ AND NEVER WRITTEN. The fleet has no sudo there, so its
  * dry run may not even answer, and its repair is the operator's: every finding
  * on it is an ADVISORY naming the hand-run (`--operator-sudo`, see
@@ -34,10 +46,13 @@ import {
 	aptSecurityPolicy,
 	judgeProbe,
 	parseProbe,
+	pointReleaseInstallScript,
+	pointReleasePlan,
 	probeScript,
 	repairScript,
 	summaryOf,
 } from './lib/apt-security.mjs';
+import { busyCount } from './lib/drain-wait.mjs';
 import { createEmitter } from './lib/emit.mjs';
 import { deferralFor, readDrains } from './lib/expected-down.mjs';
 import { loadManifest, machineArg, runOn, selectMachines } from './lib/fleet-exec.mjs';
@@ -52,10 +67,37 @@ const log = (...a) => emitter.log(...a);
 
 /** The dry run is ~5s on an idle claw; under a build it is the CPU that is slow, not apt. */
 const PROBE_TIMEOUT_MS = 120_000;
+/** dpkg plus a glibc set regenerates locales; minutes, not seconds, on a slow disk. */
+const INSTALL_TIMEOUT_MS = 12 * 60_000;
 
 const unreachable = (res) => res.error ?? (res.stderr.trim() || 'unreachable');
 
-async function checkNode(node, drains) {
+/** `pkg=version ... (from)` of a plan, for one note. */
+const pins = (plan) =>
+	`${plan.install.map((d) => `${d.pkg}=${d.version}`).join(' ')} (${[
+		...new Set(plan.install.map((d) => d.from)),
+	].join('; ')})`;
+
+/**
+ * The point-release half of a node's state: what `--confirm` would install,
+ * as notes. `null` when no refused security update needs anything.
+ */
+function pointReleaseNotes(parsed, policy) {
+	const plan = pointReleasePlan(parsed);
+	if (!plan.install.length && !plan.refusal) return { plan, notes: [] };
+	if (plan.refusal) return { plan, notes: [`NEEDS-OPERATOR ${plan.refusal}`] };
+	if (!policy.pointReleaseDependencies) {
+		return {
+			plan,
+			notes: [
+				`NOT-ALLOWED ${pins(plan)}: the profile's unattendedUpgrades.pointReleaseDependencies is false`,
+			],
+		};
+	}
+	return { plan, notes: [`WOULD-INSTALL ${pins(plan)}`] };
+}
+
+async function checkNode(node, drains, policy) {
 	const res = await runOn(node, probeScript(), {
 		as: 'admin',
 		timeoutMs: PROBE_TIMEOUT_MS,
@@ -67,14 +109,62 @@ async function checkNode(node, drains) {
 		return { machine: node, ok: false, error: parsed.error, expectedDown: defer.deferred };
 	}
 	const drift = judgeProbe(parsed);
+	const point = pointReleaseNotes(parsed, policy);
 	return {
 		machine: node,
 		ok: true,
-		summary: summaryOf(parsed, drift),
-		notes: drift.map((d) => `DRIFT ${d}`),
+		summary: summaryOf(parsed, drift, { pointdeps: point.plan.install.length }),
+		notes: [...drift.map((d) => `DRIFT ${d}`), ...point.notes],
 		drift,
+		pointRelease: point.plan,
 		probe: parsed,
 	};
+}
+
+/**
+ * Install the point-release dependency set on one node, if it is idle. Nodes
+ * are taken one at a time by the caller's loop. Writes the outcome into `r`:
+ * `installed=N` and an INSTALLED note, a BUSY note, or an error.
+ */
+async function installPointDeps(r) {
+	const busy = busyCount(r.machine);
+	if (busy !== 0) {
+		r.summary = `${r.summary} busy=1`;
+		r.notes.push(
+			`BUSY ${r.machine} ${busy === null ? 'could not be read for live jobs and sessions' : `has ${busy} live job(s)/session(s)`}; the point-release install waits for an idle pass`
+		);
+		return;
+	}
+	const res = await runOn(r.machine, pointReleaseInstallScript(r.pointRelease), {
+		as: 'admin',
+		timeoutMs: INSTALL_TIMEOUT_MS,
+		connectTimeout: 8,
+	});
+	const out = res.stdout ?? '';
+	const line = (tag) =>
+		out
+			.split('\n')
+			.find((l) => l.startsWith(`${tag} `) || l === tag)
+			?.slice(tag.length + 1);
+	if (!res.ok || !/^POINTDEPS-/m.test(out)) {
+		r.ok = false;
+		r.error = `point-release install failed: ${unreachable(res)}`;
+		return;
+	}
+	const changedOrFailed = line('POINTDEPS-CHANGED') ?? line('POINTDEPS-FAILED');
+	if (changedOrFailed !== undefined) {
+		r.notes.push(`NEEDS-OPERATOR point-release install did not run: ${changedOrFailed}`);
+		return;
+	}
+	r.summary = `${r.summary} installed=${r.pointRelease.install.length}`;
+	r.notes = r.notes.filter((n) => !n.startsWith('WOULD-INSTALL '));
+	r.notes.push(`INSTALLED ${line('POINTDEPS-INSTALLED')}`);
+	const uu = line('SECURITY-UPGRADE-FAILED');
+	r.notes.push(
+		uu === undefined
+			? 'SECURITY-UPGRADE ran unattended-upgrade, which installs the updates that needed them'
+			: `SECURITY-UPGRADE-FAILED ${uu}`
+	);
 }
 
 async function main() {
@@ -91,9 +181,10 @@ async function main() {
 	}
 	// The policy is read before anything is written, and a profile set with no
 	// single answer refuses the whole run rather than one node at a time.
-	const policy = CONFIRM ? aptSecurityPolicy(loadNodeProfiles().profiles) : null;
+	// --check reads it too: what the repair would install depends on it.
+	const policy = aptSecurityPolicy(loadNodeProfiles().profiles);
 	const drains = readDrains();
-	const results = await Promise.all(nodes.map(([node]) => checkNode(node, drains)));
+	const results = await Promise.all(nodes.map(([node]) => checkNode(node, drains, policy)));
 	// Root work on a node the fleet has no sudo on: read, judged, never written.
 	for (const r of results) {
 		if (maySudo(manifest.machines?.[r.machine]) || r.expectedDown) continue;
@@ -127,7 +218,9 @@ async function main() {
 			} else {
 				r.ok = false;
 				r.error = `repair failed: ${unreachable(res)}`;
+				continue;
 			}
+			if (r.notes.some((n) => n.startsWith('WOULD-INSTALL '))) await installPointDeps(r);
 		}
 	}
 

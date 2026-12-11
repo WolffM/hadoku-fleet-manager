@@ -32,8 +32,11 @@
  *   apt-security — a claw whose unattended-upgrades would not install a
  *     pending Debian security update (2026-10-25: every claw's origin pattern
  *     matched nothing). `apt-security --confirm` writes two apt conf files and
- *     enables two timers. It restarts nothing, so it never waits for idle and
- *     is never deferred: the re-check, which RUNS the dry run, decides.
+ *     enables two timers. That restarts nothing and never waits for idle.
+ *     When the update is refused for a package only a Debian point release
+ *     ships (fleet-manager#258), it also installs exactly that package set and
+ *     runs unattended-upgrade, on an IDLE node only: a busy one is deferred.
+ *     The re-check, which RUNS the dry run, decides.
  * MINT-* drift is the minter's: a live JIT unit is never restarted from here.
  * Every other finding either check makes (io-delegation, unreachable nodes)
  * stays the nightly gates' to report.
@@ -278,15 +281,35 @@ export function classifyRepair(facet, confirms, recheck) {
 		};
 	}
 	if (facet === 'apt-security') {
-		const changed = runs.some((c) => /\bchanged=1\b/.test(c.summary))
-			? 'apt conf rewritten from the profile, timers enabled'
-			: '';
+		const notes = runs.flatMap((c) => c.notes ?? []);
+		const installed = notes.filter((l) => l.startsWith('INSTALLED ')).map((l) => l.slice(10));
+		const changed = [
+			runs.some((c) => /\bchanged=1\b/.test(c.summary))
+				? 'apt conf rewritten from the profile, timers enabled'
+				: '',
+			installed.length
+				? `installed ${installed.join('; ')} from the point release, then ran unattended-upgrade`
+				: '',
+		]
+			.filter(Boolean)
+			.join('; ');
 		const left = aptDrift(recheck);
 		if (!left.length) return { outcome: 'converged', changed, why: '', busy: [] };
+		// The point-release install waits for an idle node (apt-security.mjs);
+		// a busy one is the next pass's, exactly as a busy unit is for slice.
+		const busy = notes.filter((l) => l.startsWith('BUSY ')).map((l) => l.slice(5));
+		if (busy.length && !installed.length) {
+			return { outcome: 'deferred', changed, why: `busy: ${busy.join('; ')}`, busy: [] };
+		}
+		const operator = [...notes, ...(recheck.notes ?? [])].filter((l) =>
+			/^(NEEDS-OPERATOR|NOT-ALLOWED|SECURITY-UPGRADE-FAILED) /.test(l)
+		);
 		return {
 			outcome: 'unconverged',
 			changed,
-			why: `after apt-security --confirm, the dry run still says: ${left.join('; ')}`,
+			why:
+				`after apt-security --confirm, the dry run still says: ${left.join('; ')}` +
+				(operator.length ? ` (${[...new Set(operator)].join('; ')})` : ''),
 			busy: [],
 		};
 	}

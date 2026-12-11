@@ -364,7 +364,7 @@ test('planRepairs apt-security: the 10-25 claws are planned, a clean or drained 
 	]);
 });
 
-test('classifyRepair apt-security: judged by the re-check dry run, never deferred', () => {
+test('classifyRepair apt-security: judged by the re-check dry run', () => {
 	const confirm = apt('claw-4', [NOTHING], ' changed=1');
 	assert.deepEqual(classifyRepair('apt-security', confirm, apt('claw-4')), {
 		outcome: 'converged',
@@ -382,4 +382,48 @@ test('classifyRepair apt-security: judged by the re-check dry run, never deferre
 	);
 	assert.equal(broken.outcome, 'unconverged');
 	assert.match(broken.why, /could not run: repair failed: sudo/);
+});
+
+const REFUSED =
+	'6 of 8 pending security update(s) are not selected by the dry run: libc6-dev, libc-dev-bin, libc6, libc-bin, libc-l10n, locales';
+
+test('classifyRepair apt-security #258: the point-release install converges, is deferred while busy, and pages when refused', () => {
+	const installed = {
+		...apt('claw-1', [REFUSED], ' changed=1 installed=3'),
+		notes: [
+			`DRIFT ${REFUSED}`,
+			'INSTALLED dpkg=1.22.22 dpkg-dev=1.22.22 libdpkg-perl=1.22.22',
+			'SECURITY-UPGRADE ran unattended-upgrade, which installs the updates that needed them',
+		],
+	};
+	assert.deepEqual(classifyRepair('apt-security', installed, apt('claw-1')), {
+		outcome: 'converged',
+		changed:
+			'apt conf rewritten from the profile, timers enabled; installed dpkg=1.22.22 ' +
+			'dpkg-dev=1.22.22 libdpkg-perl=1.22.22 from the point release, then ran unattended-upgrade',
+		why: '',
+		busy: [],
+	});
+	// Installed, and the dry run still refuses: a human is needed.
+	assert.equal(
+		classifyRepair('apt-security', installed, apt('claw-1', [REFUSED])).outcome,
+		'unconverged'
+	);
+	const busy = {
+		...apt('claw-1', [REFUSED], ' changed=1 busy=1'),
+		notes: [
+			`DRIFT ${REFUSED}`,
+			'BUSY claw-1 has 2 live job(s)/session(s); the point-release install waits for an idle pass',
+		],
+	};
+	const deferred = classifyRepair('apt-security', busy, apt('claw-1', [REFUSED]));
+	assert.equal(deferred.outcome, 'deferred');
+	assert.match(deferred.why, /^busy: claw-1 has 2 live job/);
+	const refused = {
+		...apt('claw-1', [REFUSED], ' changed=1'),
+		notes: [`DRIFT ${REFUSED}`, 'NEEDS-OPERATOR installing them would REMOVE build-essential'],
+	};
+	const paged = classifyRepair('apt-security', refused, apt('claw-1', [REFUSED]));
+	assert.equal(paged.outcome, 'unconverged');
+	assert.match(paged.why, /\(NEEDS-OPERATOR installing them would REMOVE build-essential\)$/);
 });
