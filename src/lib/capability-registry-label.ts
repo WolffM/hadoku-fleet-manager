@@ -489,6 +489,21 @@ export const DOCKER_CAPABILITY: Capability = {
 	 *
 	 * EARNED, never declared: the probe builds FROM scratch with buildx and
 	 * reads the layer back, as the ci user, the way the job does.
+	 *
+	 * THE CANARY (2026-12-10). The probe's build has no base image, no network
+	 * and no builder container; the job's has all three. publish-server-image
+	 * with `canary` set (brave-quartet bf0457c) runs the job's own path:
+	 * setup-buildx's docker-container builder, the GHA cache (its own scope;
+	 * a failed cache write is GitHub's outage and is ignored, 2f53ff1), the
+	 * GHCR login, and deploy/Dockerfile's `runtime-base` stage (debian slim,
+	 * apt, a user), then loads the image and runs it. The release itself takes
+	 * 10.5 min, nearly all of it the Bevy build inside, which is cargo-bevy's
+	 * canary; the canary job took 36 s on claw-9 (2026-12-11, 45 s with the
+	 * mint and teardown). No scratch branch: brave-quartet's ci.yml
+	 * fires on a push to any branch. On main it reads as nothing, since the
+	 * canary sends no job report and nothing else judges this workflow.
+	 *
+	 * SHADOW until the operator turns it on: every node holds docker today.
 	 */
 	id: 'docker',
 	label: 'Docker image builds',
@@ -498,6 +513,16 @@ export const DOCKER_CAPABILITY: Capability = {
 	description:
 		'The CI user can build a docker image with buildx and read it back: rootless on a ' +
 		'cut-over claw, the system daemon through the docker group before that.',
+	jobProof: {
+		repo: qualifyRepo('brave-quartet'),
+		workflow: 'publish-server-image.yml',
+		job: 'image',
+		ref: 'main',
+		inputs: { canary: '1' },
+		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'docker'] },
+		evidence: 'DOCKER-CANARY ok host=\\S+ builder=docker-container uid=10001 ',
+		budget: { factor: 1.5, minProven: 2, shadow: true },
+	},
 };
 export const CLAMAV_CAPABILITY: Capability = {
 	/*

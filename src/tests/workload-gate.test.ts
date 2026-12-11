@@ -18,12 +18,13 @@ import { proof, jdk21Earner } from './capability-fixtures.js';
 const ago = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString();
 
 // avx2 joined jdk21 2026-12-02: its budget is set from four measured passes.
-// cargo-bevy, ml-cpu, nvenc-h264 and clamav joined 2026-12-10, in shadow.
-test('workloadGatedCapabilities is avx2, cargo-bevy, clamav, jdk21, ml-cpu and nvenc-h264 — a budget is the discriminator, not merely having a jobProof', () => {
+// cargo-bevy, ml-cpu, nvenc-h264, clamav and docker joined 2026-12-10, in shadow.
+test('workloadGatedCapabilities is avx2, cargo-bevy, clamav, docker, jdk21, ml-cpu and nvenc-h264 — a budget is the discriminator, not merely having a jobProof', () => {
 	assert.deepEqual([...workloadGatedCapabilities()].sort(), [
 		'avx2',
 		'cargo-bevy',
 		'clamav',
+		'docker',
 		'jdk21',
 		'ml-cpu',
 		'nvenc-h264',
