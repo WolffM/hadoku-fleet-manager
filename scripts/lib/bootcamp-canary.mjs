@@ -4,6 +4,7 @@
  * ceiling. Takes the CLI's flags and run-scoped state through `ctx`; never
  * imports the CLI.
  */
+import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { canaryPlan, OWN_DRAIN_REASON_PREFIX } from './proof-drain.mjs';
 import { DRAIN_TIMEOUT_MS, busyCount, waitUntilDrained } from './drain-wait.mjs';
@@ -13,6 +14,7 @@ import { capability } from '../../dist/lib/capability-registry.js';
 import {
 	WORKLOAD_PROOF_DUE_DAYS,
 	workloadGatedCapabilities,
+	workloadProofOf,
 } from '../../dist/lib/workload-gate.js';
 import { readProof } from '../../dist/lib/measured-proof.js';
 import { stateDir } from '../../dist/lib/fleet-paths.js';
@@ -173,6 +175,43 @@ async function runCanary(ctx, name, id) {
 }
 
 /**
+ * A NODE PROOF's one attempt (`nodeProof`, 2026-12-11): the capability's own
+ * rehearsal script over ssh, not a CI job, so there is no runner to mint and
+ * no dispatch race. NO DRAIN: it holds a 256 MiB shared slice beside CI for
+ * under a minute, exactly as a real shared declaration sits beside CI, and a
+ * drain would wait out every running job for it. The script speaks
+ * `prove-job`'s JSON contract and writes the `$proof` itself; `proofSkipped`
+ * (the node hosts a slice, or is the backstop) is `skipped`, not a verdict.
+ */
+async function runNodeProof(ctx, name, id) {
+	const script = join(dirname(ctx.PROVE_JOB_SCRIPT), capability(id).nodeProof.script);
+	const run = await spawnJsonToFile(process.execPath, [script, '--node', name, '--json'], {
+		timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadline.ms - Date.now())),
+		onChild: (child) => ctx.stop.track(child),
+	});
+	const doc = run.doc;
+	if (doc === null) {
+		return {
+			node: name,
+			capability: id,
+			status: 'error',
+			reason: `${capability(id).nodeProof.script} did not produce JSON: ${run.why}`,
+		};
+	}
+	if (doc.proofSkipped)
+		return { node: name, capability: id, status: 'skipped', reason: doc.proofSkipped };
+	if (doc.proofInconclusive) {
+		return { node: name, capability: id, status: 'inconclusive', reason: doc.proofInconclusive };
+	}
+	return {
+		node: name,
+		capability: id,
+		status: doc.proofRecord?.verdict ?? (doc.ok ? 'pass' : 'fail'),
+		why: doc.proofRecord?.why ?? doc.findings?.map((f) => f.message).join('; ') ?? null,
+	};
+}
+
+/**
  * Every (node, capability) this run's fresh `earned` set makes a CANDIDATE
  * for a workload canary, skipping anything the CPU pre-filter or an
  * already-fresh pass rules out. Returns one outcome per candidate; empty,
@@ -258,7 +297,9 @@ export async function proveWorkloads(ctx) {
 			});
 			continue;
 		}
-		outcomes.push(await runCanary(ctx, name, id));
+		outcomes.push(
+			capability(id)?.nodeProof ? await runNodeProof(ctx, name, id) : await runCanary(ctx, name, id)
+		);
 	}
 	return outcomes.map(shadowed);
 }
@@ -272,7 +313,8 @@ export async function proveWorkloads(ctx) {
  */
 const SHADOWED = new Set(['fail', 'error', 'inconclusive', 'deferred', 'postponed']);
 export function shadowed(o) {
-	if (!capability(o.capability)?.jobProof?.budget?.shadow || !SHADOWED.has(o.status)) return o;
+	if (!workloadProofOf(capability(o.capability))?.budget?.shadow || !SHADOWED.has(o.status))
+		return o;
 	return { ...o, status: `shadow-${o.status}`, lapsing: false };
 }
 

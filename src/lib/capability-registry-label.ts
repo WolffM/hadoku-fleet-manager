@@ -276,6 +276,18 @@ export const SERVICE_HOST_CAPABILITY: Capability = {
 	 * The evidence is the tunnel ID, for hadoku_site's drift gate. Readiness
 	 * of one tenant on the node (its user, pm2, clone, ingress rule) is
 	 * `hosting --check`'s, since it cannot be known before the tenant exists.
+	 *
+	 * THE CANARY (2026-12-11) is a REHEARSAL, not a CI job: no job routes on
+	 * this label, and the ci user cannot become a tenant. A throwaway pm2 tenant
+	 * is declared, served, restarted from its dump and removed by the hosting
+	 * door's own scripts, and the running cloudflared's config (a copy, never
+	 * the live file) is asked to route a name to it
+	 * (scripts/lib/service-host-rehearsal.mjs). Nothing public: the operator
+	 * chose local over a per-node DNS name. A node hosting a slice is skipped,
+	 * since hosting-verify proves its live slices hourly. Budget factor 2, not
+	 * 1.5: it runs beside CI, undrained, and takes under a minute.
+	 *
+	 * SHADOW until the operator turns it on.
 	 */
 	id: 'service-host',
 	label: 'Can serve a placed pm2 service',
@@ -287,6 +299,11 @@ export const SERVICE_HOST_CAPABILITY: Capability = {
 		'the PATH sudo hands a tenant, this node’s own cloudflared tunnel ready, and ' +
 		'the service state root present. Required of a node before the fleet places a ' +
 		'`kind: service` tenant there.',
+	nodeProof: {
+		script: 'prove-service-host.mjs',
+		evidence: 'SERVICE-HOST-CANARY ok host=\\S+ tunnel=[A-Za-z0-9-]+ route=ok resurrect=ok ',
+		budget: { factor: 2, minProven: 2, shadow: true },
+	},
 };
 export const JIT_CANARY_CAPABILITY: Capability = {
 	id: 'jit-canary',

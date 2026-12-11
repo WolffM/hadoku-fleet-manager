@@ -107,6 +107,15 @@ export const TENANT_USER_SUFFIXES = Object.values(TENANT_RUNTIME_NAMES).map((nam
 	namesFor('APP').user.replace(/^APP/, '')
 );
 
+/**
+ * The service-host rehearsal's tenant (lib/service-host-rehearsal.mjs): a pm2
+ * service that bootcamp's canary declares, serves and removes on a node in
+ * under a minute. NEVER REGISTERED. Named here, below the tenancy domain, so
+ * node-users (access) can tell its user from an unclaimed account.
+ */
+export const REHEARSAL_TENANT_APP = 'svc-canary';
+export const REHEARSAL_TENANT_USER = TENANT_RUNTIME_NAMES.pm2(REHEARSAL_TENANT_APP).user;
+
 /** Every registered tenant's app and the user it runs as on a node. */
 export function registeredTenantUsers(registry) {
 	return Object.values(registry.tenants).map((e) => {

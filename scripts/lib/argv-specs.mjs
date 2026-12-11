@@ -355,6 +355,26 @@ export const ARGV_SPECS = {
 		positionals: false,
 	},
 
+	'prove-service-host.mjs': {
+		usage: [
+			'fleet prove-service-host --node <node> [--json] [--out <file>] [--no-record]',
+			'',
+			"  service-host's workload proof: a throwaway pm2 tenant declared, served,",
+			'  restarted from its dump and removed by the hosting door, and the tunnel',
+			'  config (a copy) asked to route a name to it. Skips a node hosting a slice.',
+			'',
+			'  --node <name>   required',
+			'  --json          one JSON document on stdout, whatever the exit code',
+			'  --out <file>    also write the JSON there',
+			'  --no-record     do not write the workload `$proof` record',
+			'',
+			'Exit 0 for a pass or a skip. See scripts/lib/service-host-rehearsal.mjs.',
+		].join('\n'),
+		booleans: ['--json', '--no-record'],
+		valued: ['--node', '--out'],
+		positionals: false,
+	},
+
 	'reconcile-runner-identity.mjs': {
 		usage: [
 			'fleet identity            # report',

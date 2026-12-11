@@ -372,11 +372,13 @@ test('filterDivergencesByFreshProof: the transition — a PASS marked stale mid-
 
 // ── defaultGatedKinds — the one seam that touches lane A's real registry ────
 
-test('defaultGatedKinds: a shadow proof (cargo-bevy, ml-cpu, nvenc-h264, clamav, docker) is not watched; enforced ones are', () => {
+test('defaultGatedKinds: a shadow proof (cargo-bevy, ml-cpu, nvenc-h264, clamav, docker, service-host) is not watched; enforced ones are', () => {
 	const ids = defaultGatedKinds().map((k) => k.capability);
 	assert.ok(ids.includes('jdk21') && ids.includes('avx2'));
 	assert.ok(
-		['cargo-bevy', 'ml-cpu', 'nvenc-h264', 'clamav', 'docker'].every((id) => !ids.includes(id)),
+		['cargo-bevy', 'ml-cpu', 'nvenc-h264', 'clamav', 'docker', 'service-host'].every(
+			(id) => !ids.includes(id)
+		),
 		'a shadow proof gates nothing, so has no label to withdraw'
 	);
 });

@@ -101,6 +101,15 @@ export const commandsGates: Record<string, Command> = {
 		help: true,
 		summary: 'run ONE real workflow job on a named node and read back where it ran',
 	},
+	// Not under the --json contract: bootcamp --prove runs it for service-host's
+	// canary and reads its document itself, as it reads prove-job's. See
+	// scripts/prove-service-host.mjs.
+	'prove-service-host': {
+		script: 'prove-service-host.mjs',
+		kind: 'operator',
+		help: true,
+		summary: 'rehearse a placed pm2 service on a node: declare, serve, restart, remove',
+	},
 	'tool-inventory': {
 		// RENAMED wave gates2 lane F1a (from check-tool-inventory.mjs). The
 		// missing-tool scan moved to scripts/lib/tool-inventory-scan.mjs, which

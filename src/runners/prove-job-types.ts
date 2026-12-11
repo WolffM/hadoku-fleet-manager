@@ -3,7 +3,7 @@
  * spec a caller hands in, the ports it is run against, and the result it
  * hands back. No logic lives here — see `prove-job.ts` for the orchestration,
  * `prove-job-parse.ts` for the pure naming/parsing helpers, and
- * `prove-job-record.ts` for turning a result into a `$proof` record.
+ * `src/lib/workload-proof-record.ts` for turning a result into a `$proof` record.
  *
  * WAVE CLEAN2 LANE B: `GhLike`/`ShellLike` come from `fleet-vocabulary.ts`
  * (config), not `ephemeral-exec.ts` (ci-scheduling) — moving just the TYPE

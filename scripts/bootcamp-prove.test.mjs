@@ -372,6 +372,31 @@ test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () 
 	);
 });
 
+test("a NODE proof (service-host) runs the registry's script with no drain and no --under-own-drain", () => {
+	const src = readFileSync(new URL('./lib/bootcamp-canary.mjs', import.meta.url), 'utf8');
+	const nodeProof = src.slice(
+		src.indexOf('async function runNodeProof'),
+		src.indexOf('async function', src.indexOf('async function runNodeProof') + 1)
+	);
+	assert.match(
+		nodeProof,
+		/spawnJsonToFile\(process\.execPath, \[script, '--node', name, '--json'\], \{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadline\.ms - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),/,
+		'the same ceiling and stop tracking as a job canary'
+	);
+	assert.doesNotMatch(
+		nodeProof,
+		/\b(?:drain|undrain|waitUntilDrained|isDrained)\(|--under-own-drain/,
+		'it holds a 256 MiB slice beside CI for under a minute; a drain would wait out every job'
+	);
+	assert.match(nodeProof, /doc\.proofSkipped/, 'a skip is not a verdict');
+	assert.match(
+		src,
+		/capability\(id\)\?\.nodeProof \? await runNodeProof\(ctx, name, id\) : await runCanary\(ctx, name, id\)/
+	);
+	const fail = { node: 'claw-1', capability: 'service-host', status: 'fail', why: 'x' };
+	assert.equal(shadowed(fail).status, 'shadow-fail', "service-host's nodeProof budget is shadow");
+});
+
 // ── the caller's kill time (#198) ───────────────────────────────────────────
 //
 // 2026-12-03: a new workload-gated label made its proof due on every node at

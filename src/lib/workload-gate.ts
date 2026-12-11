@@ -2,6 +2,7 @@ import {
 	CAPABILITIES,
 	capability,
 	type Capability,
+	type JobProofBudget,
 	type ManifestNode,
 } from './capability-registry.js';
 import { provenCapabilities } from './bootcamp-proof.js';
@@ -59,14 +60,26 @@ export const WORKLOAD_PROOF_DUE_DAYS = 30;
 export const BOOTCAMP_STALE_DAYS = 30;
 
 /**
- * Capability ids that declare a WORKLOAD proof — a `jobProof` with a `budget`,
+ * A capability's workload proof, whichever kind declares it: a CI job
+ * (`jobProof`) or a rehearsal (`nodeProof`, 2026-12-11). Everything that judges
+ * a proof by its budget reads it through here, so the two kinds cannot be
+ * gated differently.
+ */
+export function workloadProofOf(
+	cap: Capability | undefined
+): { budget?: JobProofBudget; evidence: string } | undefined {
+	return cap?.jobProof ?? cap?.nodeProof;
+}
+
+/**
+ * Capability ids that declare a WORKLOAD proof — a `jobProof` or `nodeProof` with a `budget`,
  * as opposed to `taskauto`'s plain `jobProof` (conclusion alone decides,
  * forever). These are the only ids `nodeOffer`'s gate ever applies to, and the
  * set `fleet bootcamp --prove` canaries and `src/runners/node-regression.ts`
  * (wave 4e §B) watches for a repeat failure.
  */
 export function workloadGatedCapabilities(): string[] {
-	return CAPABILITIES.filter((c) => c.jobProof?.budget).map((c) => c.id);
+	return CAPABILITIES.filter((c) => workloadProofOf(c)?.budget).map((c) => c.id);
 }
 
 /** Has this proof aged past the monthly cadence? Pure over an injected clock. */
@@ -127,7 +140,7 @@ export function proofBudget(
 	otherNodesProofs: readonly ProofRecord[],
 	now: Date = new Date()
 ): ProofBudgetVerdict {
-	const budget = cap?.jobProof?.budget;
+	const budget = workloadProofOf(cap)?.budget;
 	if (!budget || !cap) return { bootstrapped: false, budgetSec: null, provenCount: 0 };
 	const durations = freshPassingProofs(otherNodesProofs, cap.id, now)
 		.filter((r) => (now.getTime() - Date.parse(r.at)) / 86_400_000 <= WORKLOAD_BUDGET_PEER_DAYS)
@@ -163,7 +176,7 @@ export function judgeWorkloadProof(
 	outcome: WorkloadProofOutcome,
 	budget: ProofBudgetVerdict
 ): { verdict: 'pass' | 'fail'; why: string } {
-	const jp = cap?.jobProof;
+	const jp = workloadProofOf(cap);
 	if (!jp?.budget) return { verdict: 'fail', why: 'capability declares no workload-proof budget' };
 	if (outcome.ranOnTarget && outcome.timedOut) {
 		return { verdict: 'fail', why: 'the job ran on the node and did not finish within the bound' };
@@ -244,7 +257,7 @@ export function workloadGateStatus(
 	now: Date = new Date()
 ): WorkloadGateStatus {
 	const status = enforcedGateStatus(cap, record, provenCount, now);
-	if (!cap?.jobProof?.budget?.shadow) return status;
+	if (!workloadProofOf(cap)?.budget?.shadow) return status;
 	return {
 		...status,
 		offer: true,
@@ -259,7 +272,7 @@ function enforcedGateStatus(
 	provenCount: number,
 	now: Date
 ): WorkloadGateStatus {
-	const budget = cap?.jobProof?.budget;
+	const budget = workloadProofOf(cap)?.budget;
 	if (!budget) return { offer: true, active: false, provenCount: 0, reason: 'not workload-gated' };
 	const active = provenCount >= budget.minProven;
 	if (record && (record.verdict === 'fail' || record.verdict === 'stale')) {

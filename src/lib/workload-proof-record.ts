@@ -1,13 +1,31 @@
 /**
- * The result-to-record half of `prove-job.ts` (wave 5o lane D split, pure
- * move): is a `proveJob` result conclusive about the node at all, and — when
- * it is — turning it into the registry's `$proof` record. See `prove-job.ts`
- * for the orchestration that produces the result these read.
+ * A workload proof's result, judged into the `$proof` record: is the result
+ * conclusive about the node at all, and when it is, the record. Moved here
+ * from `src/runners/prove-job-record.ts` on 2026-12-11, when service-host's
+ * rehearsal (`scripts/prove-service-host.mjs`, tenancy) became a second
+ * writer: the judgement reads only this layer (the registry, the workload
+ * gate), so both proofs reach it without one domain importing the other.
  */
-import type { Capability } from '../lib/capability-registry.js';
-import { judgeWorkloadProof, proofBudget } from '../lib/workload-gate.js';
-import type { ProofRecord } from '../lib/workload-gate.js';
-import type { ProofResult } from './prove-job-types.js';
+import type { Capability } from './capability-registry.js';
+import { judgeWorkloadProof, proofBudget } from './workload-gate.js';
+import type { ProofRecord } from './workload-gate.js';
+
+/**
+ * What a proof must say about its run for it to be judged: the part of
+ * `prove-job`'s `ProofResult` this reads, which a rehearsal can say as well.
+ */
+export interface ProofOutcome {
+	node: string;
+	verdict: string;
+	runId: number | null;
+	runnerName: string | null;
+	jobConclusion: string | null;
+	durationSec: number | null;
+	ranOnTarget: boolean;
+	attempts: readonly { ranOnTarget?: boolean; runnerName?: string | null }[];
+	evidence: readonly string[];
+	findings: readonly { rule: string }[];
+}
 
 /**
  * Did this canary run say anything about the NODE? Only a job that ran on the
@@ -25,7 +43,7 @@ import type { ProofResult } from './prove-job-types.js';
  * cardtable's Forge jobs one node.
  */
 export function proofConclusive(
-	result: ProofResult
+	result: ProofOutcome
 ): { conclusive: true; timedOut: boolean } | { conclusive: false; why: string } {
 	const lastAttempt = result.attempts[result.attempts.length - 1];
 	// A timeout AFTER landing is the node's own result (it ran and did not
@@ -57,16 +75,17 @@ export function proofConclusive(
 }
 
 /**
- * Turn a FRESH `proveJob` result into the `$proof` record `measured.ts#writeProof`
- * files — the one place `proveJob`'s raw facts (conclusion, ranOnTarget,
+ * Turn a FRESH proof result into the `$proof` record `measured.ts#writeProof`
+ * files — the one place a proof's raw facts (conclusion, ranOnTarget,
  * evidence, duration) meet the registry's budget judgement (`proofBudget`,
- * `judgeWorkloadProof`). `scripts/prove-job.mjs` is the only writer, and
- * `scripts/bootcamp.mjs --prove` reaches it through that script.
+ * `judgeWorkloadProof`). The writers are `scripts/prove-job.mjs` (a
+ * `jobProof`) and `scripts/prove-service-host.mjs` (a `nodeProof`), and
+ * `scripts/bootcamp.mjs --prove` reaches both through those scripts.
  *
  * Returns `{ inconclusive }` instead of a record when the run said nothing
  * about the node ({@link proofConclusive}); the caller writes nothing then.
  *
- * Only meaningful for a capability whose `jobProof` declares a `budget` — see
+ * Only meaningful for a capability whose workload proof declares a `budget` — see
  * `workloadGatedCapabilities()`. Callers check that before calling this; it is
  * not re-checked here (`judgeWorkloadProof` already fails loudly when it is
  * missing, rather than silently).
@@ -77,7 +96,7 @@ export function proofConclusive(
  */
 export function buildProofRecord(
 	cap: Capability,
-	result: ProofResult,
+	result: ProofOutcome,
 	otherNodesProofs: readonly ProofRecord[],
 	opts: { now?: Date } = {}
 ): { record: ProofRecord } | { inconclusive: string } {

@@ -9,7 +9,7 @@ import {
 	parseUsersObservation,
 	usersObserveScript,
 } from './node-users-facet.mjs';
-import { TENANT_USER_SUFFIXES } from './tenant-registry.mjs';
+import { REHEARSAL_TENANT_USER, TENANT_USER_SUFFIXES } from './tenant-registry.mjs';
 
 const CUT = { users: { admin: 'hadoku', ci: 'hadoku-ci' } };
 
@@ -190,6 +190,19 @@ test("a tenant's user may not log in, sudo, or share a group with ci, running or
 	assert.deepEqual(drift('account=archivebot-svc:988:/usr/sbin/nologin:archivebot-svc:U:3'), [
 		['tenant-user-drift', "could not read archivebot-svc's sudo rights"],
 	]);
+});
+
+test("the service-host canary's tenant user is advisory, never an unclaimed user that blocks", () => {
+	// It exists for under a minute while `fleet prove-service-host` runs; seen
+	// between runs it is a teardown that failed, which the next run removes.
+	const f = one(
+		`account=${REHEARSAL_TENANT_USER}:987:/usr/sbin/nologin:${REHEARSAL_TENANT_USER}:0:-`
+	);
+	assert.deepEqual(
+		f.map((x) => [x.class, x.category]),
+		[['advisory', 'rehearsal-user']]
+	);
+	assert.match(f[0].why, /fleet prove-service-host/);
 });
 
 test('on a node not cut over, a user named like the ci user is not claimed by it', () => {

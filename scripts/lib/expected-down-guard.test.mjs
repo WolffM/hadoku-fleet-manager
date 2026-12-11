@@ -170,6 +170,14 @@ const EXEMPT = new Map([
 			'the proof the operator asked for, failing on its own subject.',
 	],
 	[
+		'prove-service-host.mjs',
+		"service-host's workload proof, the rehearsal twin of prove-job.mjs: " +
+			'`--node <name>` is REQUIRED and names the one node being proved, and ' +
+			'an unreachable node is reported as inconclusive, never recorded. It ' +
+			'reads the drain record only to see whether the node hosts a whole-box ' +
+			'tenant, which it then skips.',
+	],
+	[
 		'provision-fleet.mjs',
 		'`--machine <node>` runs the onboarding chain FOR that one node, which must ' +
 			"be reachable as the chain's own job — bringing it up. Deferring its " +

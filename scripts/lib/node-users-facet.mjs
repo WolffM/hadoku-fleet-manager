@@ -38,7 +38,7 @@ import {
 	nodeHome,
 	nodeUser,
 } from '../../dist/lib/node-users.js';
-import { TENANT_USER_SUFFIXES } from './tenant-registry.mjs';
+import { REHEARSAL_TENANT_USER, TENANT_USER_SUFFIXES } from './tenant-registry.mjs';
 
 /** Groups a ci user may be in besides its own: GPU device access, granted where a GPU label is proven. */
 export const ALLOWED_CI_GROUPS = ['video', 'render'];
@@ -398,6 +398,19 @@ export function judgeNodeAccounts(machine, obs, registered) {
 	const byUser = new Map(registered.map((t) => [t.user, t]));
 	for (const acct of obs.accounts) {
 		if (acct.name === admin || acct.name === ci || acct.name === dev) continue;
+		if (acct.name === REHEARSAL_TENANT_USER) {
+			// bootcamp's service-host canary (lib/service-host-rehearsal.mjs) creates and
+			// deletes it within a minute. Seen between canaries, a teardown failed.
+			findings.push({
+				class: 'advisory',
+				category: 'rehearsal-user',
+				why:
+					`${acct.name} is the service-host canary's tenant user, which exists only while ` +
+					'`fleet prove-service-host` runs; if none is running, its teardown failed, and ' +
+					're-running it on this node removes the user',
+			});
+			continue;
+		}
 		const tenant = byUser.get(acct.name);
 		if (!tenant) {
 			findings.push({

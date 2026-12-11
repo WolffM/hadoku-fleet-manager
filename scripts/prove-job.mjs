@@ -73,7 +73,7 @@ import { capability } from '../dist/lib/capability-registry.js';
 import { workloadGatedCapabilities } from '../dist/lib/workload-gate.js';
 import { proveJob } from '../dist/runners/prove-job.js';
 import { specFromCapability } from '../dist/runners/prove-job-parse.js';
-import { buildProofRecord } from '../dist/runners/prove-job-record.js';
+import { buildProofRecord } from '../dist/lib/workload-proof-record.js';
 import { readProofsForCapability, writeProof } from '../dist/lib/measured-proof.js';
 
 /**

@@ -116,6 +116,26 @@ test('jobProofBudgetFindings fires on each malformed shape, and is clean on the 
 	);
 });
 
+test("jobProofBudgetFindings judges a nodeProof's budget and evidence the same way, and refuses both kinds on one capability", () => {
+	const host = capability('service-host')!;
+	assert.deepEqual(jobProofBudgetFindings(host), [], 'the real nodeProof entry is clean');
+	const badFactor: Capability = {
+		...host,
+		nodeProof: { ...host.nodeProof!, budget: { factor: 1, minProven: 2 } },
+	};
+	assert.equal(jobProofBudgetFindings(badFactor).length, 1);
+	const badEvidence: Capability = { ...host, nodeProof: { ...host.nodeProof!, evidence: '(' } };
+	assert.match(
+		jobProofBudgetFindings(badEvidence)[0].message,
+		/proof evidence is not a valid regex/
+	);
+	const both: Capability = { ...host, jobProof: capability('jdk21')!.jobProof };
+	assert.ok(
+		jobProofBudgetFindings(both).some((f) => /both a jobProof and a nodeProof/.test(f.message)),
+		'one proof per capability'
+	);
+});
+
 test('the committed manifest validates clean against the new budget rule too', () => {
 	assert.deepEqual(
 		validateCapabilities(baseManifest({ 'claw-1': healthyClaw() })).filter(

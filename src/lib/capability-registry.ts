@@ -342,6 +342,23 @@ export interface JobProof {
 	budget?: JobProofBudget;
 }
 
+/**
+ * How a capability is PROVED BY REHEARSING ITS WORK on a node, when no CI job
+ * routes on it and so no {@link JobProof} can (2026-12-11). `service-host` is
+ * the case: its work is a placed pm2 tenant, which a job running as the ci
+ * user cannot create. `script` (under `scripts/`) does the rehearsal over ssh
+ * and speaks `fleet prove-job`'s JSON contract and `$proof` record, so
+ * `fleet bootcamp --prove` and the workload gate treat it exactly as a job
+ * proof: same budget, same shadow, same freshness.
+ */
+export interface NodeProof {
+	/** The script under `scripts/` that runs it, `--node <name> --json`. */
+	script: string;
+	/** Regex (case-insensitive) the script's evidence line must match, as {@link JobProof.evidence}. */
+	evidence: string;
+	budget: JobProofBudget;
+}
+
 export interface Capability {
 	id: string;
 	kind: CapabilityKind;
@@ -408,6 +425,11 @@ export interface Capability {
 	 * Absent for every capability a probe can settle by itself.
 	 */
 	jobProof?: JobProof;
+	/**
+	 * The rehearsal that proves it, for a capability no CI job routes on — see
+	 * {@link NodeProof}. Never beside a `jobProof`: one proof per capability.
+	 */
+	nodeProof?: NodeProof;
 	/**
 	 * NEVER OFFERED BY THE BACKSTOP, with the reason. Earning is a fact about
 	 * the box and stays recorded; offering is a routing decision, and a label

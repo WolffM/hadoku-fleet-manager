@@ -653,6 +653,11 @@
     "layer": "config"
   },
   {
+    "glob": "src/lib/workload-proof-record.ts",
+    "layer": "config",
+    "why": "Moved from src/runners/prove-job-record.ts (lifecycle) on 2026-12-11: the $proof judgement reads only the registry and workload-gate.ts (config), and service-host's rehearsal (tenancy) became its second writer, so it sits below both domains."
+  },
+  {
     "glob": "src/lib/capability-offer.ts",
     "layer": "config"
   },
@@ -914,7 +919,7 @@
     "layer": "domain",
     "domain": "lifecycle",
     "part": "core",
-    "why": "prove-job.ts's split-out types, parsing and record builder (wave 5o)."
+    "why": "prove-job.ts's split-out types and parsing (wave 5o); its record builder moved to src/lib/workload-proof-record.ts on 2026-12-11."
   },
   {
     "glob": "src/provisioning-converge.ts",
@@ -1032,6 +1037,13 @@
     "layer": "domain",
     "domain": "lifecycle",
     "part": "run"
+  },
+  {
+    "glob": "scripts/prove-service-host.mjs",
+    "layer": "domain",
+    "domain": "tenancy",
+    "part": "run",
+    "why": "New CLI (2026-12-11): service-host's workload proof, run as hosting.mjs's door is (tenancy/run) over its own core scripts. It speaks prove-job.mjs's JSON contract and writes the same $proof record, so bootcamp --prove runs either."
   },
   {
     "glob": "scripts/reconcile-fleet-runners.mjs",
@@ -1872,6 +1884,13 @@
     "layer": "domain",
     "domain": "tenancy",
     "part": "core"
+  },
+  {
+    "glob": "scripts/lib/service-host-rehearsal.mjs",
+    "layer": "domain",
+    "domain": "tenancy",
+    "part": "core",
+    "why": "New module (2026-12-11): service-host's workload proof, a throwaway pm2 tenant placed and removed through lib/hosting.mjs's own deploy, remove and leftovers scripts. The scripts it adds (preflight, the app layer's half, forgetting the user) are tenancy's, beside the door's."
   },
   {
     "glob": "scripts/lib/hosting-ci-rank.mjs",

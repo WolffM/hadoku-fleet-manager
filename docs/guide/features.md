@@ -132,10 +132,19 @@ node and times it against the same job on nodes already proven: jdk21
 build), ml-cpu (a fixed slice of dataplatform's training, on a bundle
 it keeps for the purpose), and nvenc-h264 and clamav (one made-up episode
 through watchparty's real ingest, each label judged on its own), and docker
-(brave-quartet's image job building the image's base stage, no push). A new proof ships in **shadow**: its canary runs and its verdict is
+(brave-quartet's image job building the image's base stage, no push).
+service-host routes no CI job, so its proof is a rehearsal instead
+(`fleet prove-service-host`): the hosting door's own scripts place a
+throwaway pm2 tenant in a 256 MiB slice, the tenant serves on loopback, its
+unit is restarted and the app comes back from its dump, a copy of the
+running tunnel's config is asked to route a name to it, and the door's
+teardown removes all of it. A teardown that leaves anything behind fails
+the proof. It runs beside CI with no drain, in under a minute, and only on
+a node hosting nothing: a node with a slice is proven by that slice, hourly.
+Nothing reaches DNS or the edge. A new proof ships in **shadow**: its canary runs and its verdict is
 recorded and reported (`shadow-fail`, `shadow, would withhold: …`), but no
 node loses the label over it and nothing pages, until the operator takes
-`shadow` off its budget. cargo-bevy, ml-cpu, nvenc-h264, clamav and docker are shadow. Then
+`shadow` off its budget. cargo-bevy, ml-cpu, nvenc-h264, clamav, docker and service-host are shadow. Then
 `fleet qualify` runs a one-node playlist of load tests (network, disk,
 concurrency) before the node's numbers are trusted. A qualification
 judges each node against its own learned range, not one bar for every box.

@@ -9,7 +9,7 @@ import {
 import { probeableIds } from './capability-labels.js';
 import { provenCapabilities } from './bootcamp-proof.js';
 import { nodeOffer, registrationLabels } from './capability-offer.js';
-import type { WorkloadGateContext } from './workload-gate.js';
+import { workloadProofOf, type WorkloadGateContext } from './workload-gate.js';
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -232,7 +232,7 @@ export function validateCapabilities(
 			let unearned: string | null = null;
 			if (!proven) {
 				unearned = 'it has no bootcamp record, so nothing has executed the probe on it';
-			} else if (cap.jobProof?.budget && !opts.workloadGate) {
+			} else if (workloadProofOf(cap)?.budget && !opts.workloadGate) {
 				unearned =
 					'it is workload-gated and no workload-proof context was supplied, so whether a ' +
 					'minting node in its place would be offered it was not judged';
@@ -312,11 +312,18 @@ export function validateCapabilities(
  * proving each check actually fires.
  */
 export function jobProofBudgetFindings(cap: Capability): CapabilityFinding[] {
-	const budget = cap.jobProof?.budget;
-	if (!budget) return [];
 	const out: CapabilityFinding[] = [];
 	const add = (message: string): void =>
 		void out.push({ rule: 'invalid-job-proof-budget', machine: null, capability: cap.id, message });
+	if (cap.jobProof && cap.nodeProof) {
+		add(
+			`"${cap.id}" declares both a jobProof and a nodeProof: one proof per capability, or the ` +
+				'gate would judge one and bootcamp run the other.'
+		);
+	}
+	const proof = workloadProofOf(cap);
+	const budget = proof?.budget;
+	if (!proof || !budget) return out;
 	if (!(budget.factor > 1)) {
 		add(
 			`"${cap.id}"'s workload-proof budget.factor is ${budget.factor}, which admits no slack ` +
@@ -331,9 +338,9 @@ export function jobProofBudgetFindings(cap: Capability): CapabilityFinding[] {
 		);
 	}
 	try {
-		new RegExp(cap.jobProof!.evidence, 'i');
+		new RegExp(proof.evidence, 'i');
 	} catch (err) {
-		add(`"${cap.id}"'s jobProof.evidence is not a valid regex: ${(err as Error).message}`);
+		add(`"${cap.id}"'s proof evidence is not a valid regex: ${(err as Error).message}`);
 	}
 	return out;
 }
