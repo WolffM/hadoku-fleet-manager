@@ -23,7 +23,6 @@
  * the verdict: a rehearsal that leaves a unit, a cgroup, a file, a process or
  * the user behind fails, whatever it proved before.
  */
-import { writeFileSync } from 'node:fs';
 import process from 'node:process';
 
 import { loadManifest, runOn } from './lib/fleet-exec.mjs';
@@ -44,6 +43,7 @@ import {
 	rehearsalScript,
 	rehearsalSpec,
 } from './lib/service-host-rehearsal.mjs';
+import { writeFileAtomicSync } from '../dist/lib/atomic-json.js';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { nodeUser } from '../dist/lib/node-users.js';
 import { isBackstopNode } from '../dist/lib/node-role.js';
@@ -73,7 +73,7 @@ function finish() {
 	const outFile = parsed.value('--out');
 	if (outFile) {
 		try {
-			writeFileSync(outFile, `${JSON.stringify(result, null, 2)}\n`);
+			writeFileAtomicSync(outFile, `${JSON.stringify(result, null, 2)}\n`);
 		} catch (err) {
 			result.findings.push({
 				rule: 'out-failed',
