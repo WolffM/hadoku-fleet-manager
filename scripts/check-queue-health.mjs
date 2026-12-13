@@ -84,10 +84,16 @@ import { readJobQueued } from '../dist/runners/job-queued-log.js';
 import { loadManifest } from './lib/fleet-exec.mjs';
 import { carryHolds, drainHoldContext, describeDrainHold } from './lib/queue-drain-hold.mjs';
 import { createEmitter } from './lib/emit.mjs';
-import { readRunJobs, readRuns, readUnfiltered } from './lib/queue-run-reads.mjs';
+import {
+	readRunJobs,
+	readRunningJobsOnce,
+	readRuns,
+	readUnfiltered,
+} from './lib/queue-run-reads.mjs';
 import { createReadGuard } from './lib/queue-read-guard.mjs';
 import { describeUnplaceable, markUnplaceable } from './lib/queue-unplaceable.mjs';
 import { markAdmissionFull } from './lib/queue-admission-full.mjs';
+import { applyMatrixHold, describeMatrixHeld } from './lib/queue-matrix-hold.mjs';
 import { isRateLimitFailure } from './lib/gh-reserve.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
@@ -168,6 +174,7 @@ async function readJobsOnce(repo, id) {
 		started: queued !== undefined && queued.length === 0 && Number(doc.running) > 0,
 		queuedSince: firstQueued,
 		runningJobs: Array.isArray(doc.inProgress) ? doc.inProgress : undefined,
+		allJobs: doc.jobs,
 	};
 }
 
@@ -245,39 +252,6 @@ function repoRunners(repo) {
 	return runners;
 }
 
-/** The repo's in-progress runs, ids only, unretried. */
-function readRunningJobsOnce(repo) {
-	const runs = execFileSync(
-		'gh',
-		[
-			'api',
-			`repos/${repo}/actions/runs?status=in_progress&per_page=30`,
-			'-q',
-			'.workflow_runs[].id',
-		],
-		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_TIMEOUT_MS }
-	)
-		.split('\n')
-		.map((x) => x.trim())
-		.filter(Boolean);
-	const jobs = [];
-	for (const id of runs) {
-		const out = execFileSync(
-			'gh',
-			[
-				'api',
-				`repos/${repo}/actions/runs/${id}/jobs?per_page=100`,
-				'-q',
-				'[.jobs[] | select(.status == "in_progress") | ' +
-					'{runner: .runner_name, name, startedAt: .started_at}]',
-			],
-			{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_TIMEOUT_MS }
-		);
-		jobs.push(...JSON.parse(out));
-	}
-	return jobs;
-}
-
 /**
  * The repo's in-progress jobs and the runner each is on, once per repo per
  * sweep and only for a repo with a SATURATED run past the stuck ceiling — the
@@ -288,7 +262,9 @@ function readRunningJobsOnce(repo) {
 const runningByRepo = new Map();
 function repoRunningJobs(repo) {
 	if (runningByRepo.has(repo)) return runningByRepo.get(repo);
-	const read = guardedRead(repo, 'in-progress jobs', () => readRunningJobsOnce(repo));
+	const read = guardedRead(repo, 'in-progress jobs', () =>
+		readRunningJobsOnce(repo, READ_TIMEOUT_MS)
+	);
 	let jobs;
 	if (read.ok) {
 		jobs = read.created;
@@ -361,6 +337,7 @@ const drainHold = drainHoldContext(log, sweptAt);
 const pastFloor = (r) => (sweptAt - Date.parse(r.createdAt)) / 1000 > FAIL_SECONDS;
 // Every run past the floor, queued or pending, has its jobs read concurrently.
 const jobsOf = new Map();
+const matrixOpts = { queuedAt: queuedLog.queuedAt, nowMs: sweptAt, sinceOf: queuedSinceOf };
 await mapConcurrent([...runs, ...pendingRuns].filter(pastFloor), SWEEP_CONCURRENCY, async (r) =>
 	jobsOf.set(r, await readJobs(r.repo, r.id))
 );
@@ -374,8 +351,9 @@ for (const r of runs) {
 		r.queuedJobs = jobs.queuedJobs;
 		r.runningJobs = jobs.runningJobs;
 		r.jobsUnread = jobs.unreadWhy;
-		r.saturated = isSaturated(jobs.queuedJobs, repoRunners(r.repo), { isBackstop });
-		r.drainHeld = drainHold.holdOf(r.repo, jobs.queuedJobs);
+		applyMatrixHold(r, jobs, matrixOpts); // #268: drops jobs held by their own max-parallel
+		r.saturated = isSaturated(r.queuedJobs, repoRunners(r.repo), { isBackstop });
+		r.drainHeld = drainHold.holdOf(r.repo, r.queuedJobs);
 	}
 }
 // A run once held is aged from the hold's end, not its creation (#188).
@@ -501,9 +479,12 @@ for (const r of pendingRuns) {
 		r.started = jobs.started;
 		r.queuedSince = jobs.queuedSince;
 		r.jobsUnread = jobs.unreadWhy;
-		const queued = jobs.queuedJobs ?? [];
 		// Jobs exist, the read answered, and none is `queued`: see summarisePending.
-		r.noneQueued = jobs.whole === true && Array.isArray(jobs.queuedJobs) && !queued.length;
+		r.noneQueued = jobs.whole === true && Array.isArray(jobs.queuedJobs) && !jobs.queuedJobs.length;
+		const m = { queuedJobs: jobs.queuedJobs, queuedSince: r.queuedSince };
+		applyMatrixHold(m, jobs, matrixOpts); // #268, as for a queued run
+		[r.matrixHeld, r.queuedSince] = [m.matrixHeld, m.queuedSince];
+		const queued = m.matrixHeld ? [] : (m.queuedJobs ?? []);
 		if (!queued.length) continue;
 		let rest = queued;
 		if (r.workflowId && r.branch && r.branch !== 'null') {
@@ -601,6 +582,7 @@ const summary = {
 	saturated: saturated.length,
 	busyPool: busyPool.length,
 	drainHeld: drainHeld.length,
+	matrixHeld: q.matrixHeld.length,
 	started: started.length,
 	held: held.length,
 	groupHeld: groupHeldLog.length,
@@ -647,6 +629,9 @@ if (drainHeld.length) {
 	);
 	for (const h of drainHeld.slice(0, 5)) log(`    ${describeDrainHold(h)}`);
 }
+if (q.matrixHeld.length)
+	log(`  matrixHeld=${q.matrixHeld.length} (every queued job waits on its own run's max-parallel)`);
+for (const h of q.matrixHeld.slice(0, 5)) log(`    ${describeMatrixHeld(h)}`);
 if (zombie.length) {
 	log(`  zombie=${zombie.length} (queued over a day — cannot be cancelled, cleared by hand)`);
 	for (const s of zombie.slice(0, 5)) {
@@ -758,6 +743,7 @@ if (JSON_OUT) {
 		unplaceableRuns: unplaceable,
 		// Additive (#186): held by a dated drain on every node that could take them.
 		drainHeldRuns: drainHeld,
+		matrixHeldRuns: q.matrixHeld, // Additive (#268): held by their own max-parallel.
 		// Additive: runs GitHub never expanded into jobs. Reported, never a finding.
 		unscheduledRuns: unscheduled,
 		saturatedRuns: saturated,

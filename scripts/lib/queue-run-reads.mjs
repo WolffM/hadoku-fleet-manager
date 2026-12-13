@@ -12,7 +12,7 @@
  * the cron's 120 s cap, which killed it and recorded `skipped` 20 times from
  * 12-02 to 12-07. The caller runs these SWEEP_CONCURRENCY at a time.
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 /**
  * `gh api <args>`'s stdout. A failure rejects with an error shaped like
@@ -73,7 +73,8 @@ export async function readUnfiltered(repo, timeoutMs) {
 
 /**
  * One run's jobs, reduced to what the verdict reads: the total, the queued
- * jobs, how many are running or done, and the in-progress ones' runners.
+ * jobs, how many are running or done, the in-progress ones' runners, and
+ * every job's name, labels, status and times (`jobs`).
  * `seen` is how many jobs this one page holds: below `total`, the counts say
  * nothing about the jobs left out, and "no job is queued" is not known.
  */
@@ -87,9 +88,48 @@ export async function readRunJobs(repo, id, timeoutMs) {
 					'queued: [.jobs[] | select(.status == "queued") | {id, name, labels, created_at}], ' +
 					'running: ([.jobs[] | select(.status == "in_progress" or .status == "completed")] | length), ' +
 					'inProgress: [.jobs[] | select(.status == "in_progress") | ' +
-					'{runner: .runner_name, name, startedAt: .started_at}]}',
+					'{runner: .runner_name, name, startedAt: .started_at}], ' +
+					// Every job, for the matrix cap (queue-matrix-hold.mjs, #268).
+					'jobs: [.jobs[] | {id, name, labels, status, started_at, completed_at}]}',
 			],
 			timeoutMs
 		)
 	);
+}
+
+/**
+ * The repo's in-progress jobs and their runners, unretried and SYNC: read only
+ * for a saturated run past the stuck ceiling (check-queue-health's
+ * `repoRunningJobs`, wedgedClaws), after the concurrent phase.
+ */
+export function readRunningJobsOnce(repo, timeoutMs) {
+	const opts = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs };
+	const runs = lines(
+		execFileSync(
+			'gh',
+			[
+				'api',
+				`repos/${repo}/actions/runs?status=in_progress&per_page=30`,
+				'-q',
+				'.workflow_runs[].id',
+			],
+			opts
+		)
+	);
+	const jobs = [];
+	for (const id of runs) {
+		const out = execFileSync(
+			'gh',
+			[
+				'api',
+				`repos/${repo}/actions/runs/${id}/jobs?per_page=100`,
+				'-q',
+				'[.jobs[] | select(.status == "in_progress") | ' +
+					'{runner: .runner_name, name, startedAt: .started_at}]',
+			],
+			opts
+		);
+		jobs.push(...JSON.parse(out));
+	}
+	return jobs;
 }

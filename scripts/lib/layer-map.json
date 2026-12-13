@@ -2881,6 +2881,13 @@
     "why": "#214: which queued runs under the stuck ceiling the dispatcher refused on a fleet whose eligible nodes are all running work, for check-queue-health (observation). Reads the decision log through decision-log-storage.ts (state), never through the dispatcher it judges; same placement as queue-unplaceable.mjs."
   },
   {
+    "glob": "scripts/lib/queue-matrix-hold.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "#268: which queued jobs their own run's max-parallel holds back, for check-queue-health (observation). Pure arithmetic over the run's jobs read (GitHub's observed state), never the dispatcher it judges; same placement as queue-admission-full.mjs."
+  },
+  {
     "glob": "scripts/lib/queue-run-reads.mjs",
     "layer": "access",
     "why": "#197 split of check-queue-health.mjs (800-line ceiling): its unretried `gh api` reads of runs and a run's jobs, async since #215 so the sweep runs them concurrently. Another system's data, like gh-runners.mjs."

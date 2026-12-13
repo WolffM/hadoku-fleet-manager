@@ -277,7 +277,10 @@ export const CLOCK_SKEW_TOLERANCE_SEC = 60;
  * that could take it is under a drain that ends by itself. A run past the
  * ceiling carrying `unplaceable` (queue-unplaceable.mjs, #197) goes to
  * `unplaceable` in place of `stranded`: the dispatcher refused it on every
- * node while placing other work. Still a finding, worded as what it is.
+ * node while placing other work. Still a finding, worded as what it is. A run
+ * carrying `matrixHeld` (queue-matrix-hold.mjs, #268: every queued job is a
+ * matrix leg its own run's `max-parallel` is holding back) goes to
+ * `matrixHeld` at any age short of a zombie, never `waiting` or `stranded`.
  *
  * TWO READS OF THE RUN'S JOBS CORRECT WHAT THE RUN LISTING SAYS, both measured
  * on 2026-10-11 against cardtable's Forge runs, and both only in the direction
@@ -329,6 +332,8 @@ export function summariseQueue(
 	const drainHeld = [];
 	/** Refused on every node while the dispatcher placed others — queue-unplaceable.mjs. */
 	const unplaceable = [];
+	/** Every queued job held by its own run's `max-parallel` — queue-matrix-hold.mjs. */
+	const matrixHeld = [];
 	for (const r of runs) {
 		const queued = Number.isFinite(Date.parse(r.queuedSince)) ? r.queuedSince : r.createdAt;
 		// A run a dated drain held waits from the hold's end (#188, `carryHolds`).
@@ -351,6 +356,16 @@ export function summariseQueue(
 		}
 		if (r.started === true) {
 			started.push({ repo: r.repo, ageSec: Math.max(0, rawAgeSec) });
+			continue;
+		}
+		// Its own matrix cap holds every queued job (#268): the run's wait, not the fleet's.
+		if (Array.isArray(r.matrixHeld) && r.matrixHeld.length && rawAgeSec <= zombieSec) {
+			matrixHeld.push({
+				repo: r.repo,
+				id: r.id,
+				ageSec: Math.max(0, rawAgeSec),
+				jobs: r.matrixHeld,
+			});
 			continue;
 		}
 		// A NEGATIVE AGE IS NOT A THING A QUEUE CAN HAVE, and it does not merely
@@ -404,6 +419,7 @@ export function summariseQueue(
 	busyPool.sort((a, b) => b.ageSec - a.ageSec);
 	drainHeld.sort((a, b) => b.ageSec - a.ageSec);
 	unplaceable.sort((a, b) => b.ageSec - a.ageSec);
+	matrixHeld.sort((a, b) => b.ageSec - a.ageSec);
 	const ages = waiting.map((w) => w.ageSec).sort((a, b) => a - b);
 	const pct = (q) =>
 		ages.length ? ages[Math.min(ages.length - 1, Math.floor(ages.length * q))] : 0;
@@ -419,6 +435,7 @@ export function summariseQueue(
 		busyPool,
 		drainHeld,
 		unplaceable,
+		matrixHeld,
 		queued: waiting.length,
 		p50: pct(0.5),
 		p95: pct(0.95),
@@ -449,6 +466,8 @@ export function summariseQueue(
  *   - zero jobs: `held`. Waiting on its own group, not on the fleet. Reported, never a finding.
  *   - `groupHeld`: every queued job is held by a JOB-level concurrency group
  *     (see {@link groupHeldJobs}). Also `held`, with `why` saying so.
+ *   - `matrixHeld`: every queued job is a matrix leg its own run's
+ *     `max-parallel` holds back (queue-matrix-hold.mjs, #268). Also `held`.
  *   - `noneQueued`: the jobs read answered, the run has jobs, and none is
  *     `queued` or past it. A job waiting for a runner is `queued`; one held by
  *     its job-level group reads `pending` (hadoku_site job 137323873295,
@@ -500,6 +519,7 @@ export function summarisePending(
 		const underCeiling = ageSec * 1000 <= stuckMs;
 		if (r.jobless === true) held.push(base);
 		else if (r.groupHeld === true) held.push({ ...base, why: 'job concurrency group' });
+		else if (r.matrixHeld?.length) held.push({ ...base, why: "its own matrix's max-parallel" });
 		else if (r.started === true) continue;
 		else if (r.noneQueued === true) held.push({ ...base, why: 'no job queued for a runner' });
 		else if (r.drainHeld) drainHeld.push({ ...base, drainHeld: r.drainHeld });
