@@ -34,7 +34,7 @@ import { stripYamlComments } from './yaml-comments.mjs';
  * that stop it. ANY one of `safe` is enough, and only a literal `false`
  * counts: an expression cannot be shown to be false from here.
  */
-export const HAZARDS = [
+const HAZARDS = [
 	{ action: 'swatinem/rust-cache', safe: ['cache-bin'] },
 	// Calls Swatinem/rust-cache when `cache` is on (the default) and passes
 	// `cache-bin` through.

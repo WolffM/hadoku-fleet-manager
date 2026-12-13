@@ -25,7 +25,7 @@ import { f } from './doctor-findings-record.mjs';
 import { QUALIFY_BARS, QUALIFY_TTL_DAYS } from './qualify-bars.mjs';
 import { resultKey } from './qualify-results.mjs';
 
-export const RAMP_TEST_ID = 'concurrency-ramp';
+const RAMP_TEST_ID = 'concurrency-ramp';
 /** The production window that may lower a proposal. */
 export const PRODUCTION_DAYS = 7;
 /** At-limit perf ticks (5 min each) needed before production may lower: three hours. */

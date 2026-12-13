@@ -216,12 +216,12 @@ export function workflowLabel(body) {
 }
 
 /** `owner/repo` + workflow filename, the key the notes map is written against. */
-export function noteKey(repo, workflow) {
+function noteKey(repo, workflow) {
 	return `${repo} ${workflow}`;
 }
 
 /** Roster order: byte order on `owner/repo`, then on the workflow filename. */
-export function compareRows(a, b) {
+function compareRows(a, b) {
 	if (a.repo !== b.repo) return a.repo < b.repo ? -1 : 1;
 	return a.workflow < b.workflow ? -1 : a.workflow > b.workflow ? 1 : 0;
 }
@@ -402,7 +402,7 @@ function tableCells(line) {
  * @param {string|null} region
  * @returns {Map<string, {repo: string, workflow: string, label: string, notes: string}>}
  */
-export function tableRows(region) {
+function tableRows(region) {
 	const out = new Map();
 	for (const line of String(region ?? '').split('\n')) {
 		if (!/^\|\s*`/.test(line)) continue;

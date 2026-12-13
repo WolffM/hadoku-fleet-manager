@@ -38,7 +38,7 @@ const REQUIRED_VARS = [
 /** Every fixture and stub dir this file creates, removed when the suite ends.
  *  They used to be left behind: 1,331 `crd-fix-*` and 1,209 `crd-bin-*` sat in
  *  the claws' /tmp on 2026-10-10, from CI runs of this very suite. */
-export const created = [];
+const created = [];
 after(() => {
 	for (const d of created) rmSync(d, { recursive: true, force: true });
 });

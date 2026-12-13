@@ -36,7 +36,7 @@ import { f } from './doctor-findings-record.mjs';
 const CATEGORY = 'io-weight';
 
 /** The kernel's default io.weight. A cgroup at it declared nothing. */
-export const DEFAULT_IO_WEIGHT = 100;
+const DEFAULT_IO_WEIGHT = 100;
 
 /**
  * The node half. Reads only world-readable files, so it needs no root. Prints

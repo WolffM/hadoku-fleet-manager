@@ -114,12 +114,12 @@ import { mayRunRepo } from './placement-rules.mjs';
 export const SEED_DISK_FLOOR_MB = 8192;
 
 /** `argument.kind` values this module knows how to resolve. */
-export const SEED_ARGUMENT_KINDS = ['submodule-pin'];
+const SEED_ARGUMENT_KINDS = ['submodule-pin'];
 
 /** Statuses that count against the caller's exit code — "could not look" and
  * "refused" are both findings; "not applicable to this node" and "skipped
  * because busy" are not. */
-export const SEED_FINDING_STATUSES = ['refused', 'unreadable', 'failed'];
+const SEED_FINDING_STATUSES = ['refused', 'unreadable', 'failed'];
 
 export function isSeedFinding(status) {
 	return SEED_FINDING_STATUSES.includes(status);

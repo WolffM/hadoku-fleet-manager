@@ -27,9 +27,9 @@
 import { tenantUsableOn } from '../../dist/lib/tenant-usable.js';
 
 /** How long a node gets to serve its tenants again after its drain ends. */
-export const SERVE_WAIT_MS = 15 * 60_000;
+const SERVE_WAIT_MS = 15 * 60_000;
 /** Between looks, while a step's drain runs out or its tenant comes back. */
-export const ROLL_POLL_MS = 30_000;
+const ROLL_POLL_MS = 30_000;
 
 /**
  * Why these arguments cannot be rolled, or null. A roll's steps start when

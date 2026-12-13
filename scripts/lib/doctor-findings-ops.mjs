@@ -14,9 +14,9 @@ import { LOAD_CARRIED_STALE_DAYS } from './doctor-facet.mjs';
 import { BOOTCAMP_STALE_DAYS } from '../../dist/lib/workload-gate.js';
 
 /** A wired link below this has lost a pair or a port: every wired node read 1000 on 2026-11-03. */
-export const NIC_FULL_MBPS = 1000;
+const NIC_FULL_MBPS = 1000;
 /** More link drops than this in one boot is flapping: the same evening every node read 0-1, claw-4 633. */
-export const NIC_FLAP_DOWNS = 5;
+const NIC_FLAP_DOWNS = 5;
 
 /**
  * @param {ReturnType<import('./doctor-facet.mjs').healthFacet>} health

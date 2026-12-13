@@ -44,8 +44,8 @@ import { ciCeilingMb, NODE_FLOOR_DEFAULT_MB } from '../../dist/lib/node-resource
 /** The only version this parser understands. Bumped, never widened silently. */
 export const RECORD_VERSION = 'v1';
 
-export const BEGIN = 'ENROLL-BEGIN';
-export const END = 'ENROLL-END';
+const BEGIN = 'ENROLL-BEGIN';
+const END = 'ENROLL-END';
 
 /**
  * Fields a manifest entry needs, and which therefore may not be missing.
@@ -78,7 +78,7 @@ export const REQUIRED_FIELDS = Object.freeze([
 ]);
 
 /** Fields whose value is a count and must parse as one (or as `unknown`). */
-export const NUMERIC_FIELDS = Object.freeze([
+const NUMERIC_FIELDS = Object.freeze([
 	'cores',
 	'memTotalKb',
 	'diskFreeGb',
@@ -103,7 +103,7 @@ export const NUMERIC_FIELDS = Object.freeze([
  * with a throwaway key. Keeping them as two fields rather than one is the
  * difference between "we tested what we could" and "we tested it".
  */
-export const TRISTATE_FIELDS = Object.freeze([
+const TRISTATE_FIELDS = Object.freeze([
 	'sudoNoPasswd',
 	'sshKeyAuthLoopback',
 	'sshFromControl',
@@ -111,7 +111,7 @@ export const TRISTATE_FIELDS = Object.freeze([
 ]);
 
 /** `unknown` is a VALUE, not an absence. See REQUIRED_FIELDS. */
-export const UNKNOWN = 'unknown';
+const UNKNOWN = 'unknown';
 
 export class EnrollmentRecordError extends Error {}
 
@@ -353,13 +353,13 @@ export function formatEnrollmentRecord(record) {
  * observed max is CENSORED at exactly 4096 because hadoku_site/analyze hit the
  * ceiling 27,258 times.
  */
-export const RUNNER_CEILING_MB = 4096;
+const RUNNER_CEILING_MB = 4096;
 
 /** The most runners any single node may take, whatever its size. */
-export const MAX_RUNNERS_PER_NODE = 4;
+const MAX_RUNNERS_PER_NODE = 4;
 
 /** Physical cores the CPU term of {@link derivedCapacity} keeps back from CI. */
-export const CPU_CORES_RESERVED = 2;
+const CPU_CORES_RESERVED = 2;
 
 /**
  * Capacity, DERIVED from measured memory — never assigned by hand.
@@ -451,7 +451,7 @@ export const FLEET_MIN_FREE_GB = 25;
  * `reconcile` still reads it as the plan cap. 32 is what 8 of 9 live machines
  * carry; claw-3's 16 is a hand decision predating the JIT conversion.
  */
-export const CLAW_MAX_REGISTRATIONS = 32;
+const CLAW_MAX_REGISTRATIONS = 32;
 
 /**
  * runners.slice swap ceiling, in MB.
@@ -461,7 +461,7 @@ export const CLAW_MAX_REGISTRATIONS = 32;
  * thrashing on a spinning root disk — written explicitly rather than defaulted
  * so the entry says so where the next reader looks.
  */
-export const SLICE_SWAP_MB = 4096;
+const SLICE_SWAP_MB = 4096;
 
 /**
  * The placement shape every new claw is declared with — a fleet constant plus

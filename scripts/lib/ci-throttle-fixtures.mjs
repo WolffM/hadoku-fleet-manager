@@ -215,7 +215,7 @@ export function run({
  * so a settle "at 4s" could land 3.0s in, ahead of the hook's first sample past
  * MAX_WAIT_S.
  */
-export function swingMeminfo(meminfo, { fromMb, toMb, stepMb = 500, settleAfterS, settledMb }) {
+function swingMeminfo(meminfo, { fromMb, toMb, stepMb = 500, settleAfterS, settledMb }) {
 	const write = (mb) =>
 		`printf 'MemAvailable:   %s kB\\n' $((${mb} * 1024)) >"$f.tmp" && mv "$f.tmp" "$f"`;
 	// EPOCHREALTIME's separator follows the locale; strip it, keep microseconds.

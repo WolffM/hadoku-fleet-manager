@@ -62,7 +62,7 @@ export function sshCapture(target, remote) {
  * below) puts tailscaled in front of port 22 and the tailnet's ACL answers
  * `check` with a browser login. Writing that name would strand the node.
  */
-export function probeSshName(name, user, identity) {
+function probeSshName(name, user, identity) {
 	try {
 		execFileSync(
 			'ssh',

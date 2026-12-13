@@ -87,7 +87,7 @@ import { effectiveDrains, parseDrainDoc, pruneDrainDoc } from '../../dist/runner
 export const DEFER_DAYS = 7;
 
 /** Where `fleet drain` writes. New location wins; the pre-2026-09-04 copy is honoured. */
-export function drainFilePath() {
+function drainFilePath() {
 	return [join(stateDir(), 'fleet-drain.json'), manifest('fleet-drain.json')].find((c) =>
 		existsSync(c)
 	);

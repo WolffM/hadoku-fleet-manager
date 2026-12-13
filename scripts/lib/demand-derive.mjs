@@ -522,7 +522,7 @@ export function deriveJobReserves(
  * @param {{lowerBound?: boolean, jobFloorsMb?: Record<string, number>, unclippedJobs?: string[], jobNames?: Record<string, string>}|null|undefined} prev
  * @param {number} minRuns
  */
-export function jobFloorSplit(own, prev, minRuns) {
+function jobFloorSplit(own, prev, minRuns) {
 	if (own.some((r) => r.clipped && r.job === null)) return null;
 	const floors = new Map();
 	const seen = new Set();

@@ -24,7 +24,7 @@
 import process from 'node:process';
 
 /** How long a signalled child gets to tear down before it is killed. */
-export const CHILD_GRACE_MS = 3 * 60_000;
+const CHILD_GRACE_MS = 3 * 60_000;
 
 const EXIT_CODE = { SIGINT: 130, SIGHUP: 129, SIGTERM: 143 };
 

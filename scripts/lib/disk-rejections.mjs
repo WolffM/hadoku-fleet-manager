@@ -50,7 +50,7 @@ export function rejectionsIn(results) {
 }
 
 /** PURE. The record after `found` rejections on `node`; a known serial keeps its first. */
-export function mergeRejections(rejected, node, found, at) {
+function mergeRejections(rejected, node, found, at) {
 	const next = { ...rejected };
 	for (const f of found)
 		next[f.serial] ??= {

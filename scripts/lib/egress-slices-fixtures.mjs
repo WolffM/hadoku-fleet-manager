@@ -11,9 +11,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const CHECK = join(ROOT, 'scripts', 'check-egress-slices.mjs');
-export const MANIFEST = join(ROOT, 'manifests', 'egress-slices.json');
+const MANIFEST = join(ROOT, 'manifests', 'egress-slices.json');
 export const spec = JSON.parse(readFileSync(MANIFEST, 'utf8'));
 
 /**

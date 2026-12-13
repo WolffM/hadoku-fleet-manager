@@ -31,7 +31,7 @@ import { judgeReading } from './node-baselines.mjs';
 const CATEGORY = 'disk-wear';
 
 /** The counts read, in render order, with the word each is shown as. */
-export const WEAR_COUNTS = Object.freeze([
+const WEAR_COUNTS = Object.freeze([
 	{ key: 'reallocated', label: 'realloc' },
 	{ key: 'pendingSectors', label: 'pending' },
 	{ key: 'offlineUncorrectable', label: 'offline-unc' },

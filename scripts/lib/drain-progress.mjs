@@ -114,7 +114,7 @@ const READ_TIMEOUT_MS = 20_000;
  * consecutive misses (one blip is not a finding), and ends the wait on a
  * spent budget; either way the reason is kept, never dropped.
  */
-export function readJobProgress(repo, jobId) {
+function readJobProgress(repo, jobId) {
 	let doc;
 	try {
 		doc = JSON.parse(
@@ -144,7 +144,7 @@ export function readJobProgress(repo, jobId) {
  * installed, and it threw here on the first live read (11-18). Unreadable reads
  * as no history, so every job gets the floor, which is the LOUDER answer.
  */
-export function readJobHistory(path = join(stateDir(), 'job-history.jsonl')) {
+function readJobHistory(path = join(stateDir(), 'job-history.jsonl')) {
 	let raw;
 	try {
 		raw = readFileSync(path, 'utf8');
@@ -165,7 +165,7 @@ export function readJobHistory(path = join(stateDir(), 'job-history.jsonl')) {
 
 let history = null;
 /** Minutes this job may go without finishing a step: its own green history, floored. */
-export function liveAllowance(repo, name) {
+function liveAllowance(repo, name) {
 	history ??= readJobHistory();
 	return stepAllowance(repo, name, STUCK_MINUTES, history);
 }

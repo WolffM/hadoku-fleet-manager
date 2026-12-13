@@ -79,13 +79,13 @@ export const SOURCE_CEILING = 800;
 export const TEST_CEILING = 1000;
 
 /** Top-level directories this guard scans. Trailing slash matters for the prefix check. */
-export const SCAN_DIRS = ['src/', 'scripts/', 'herdr/', 'deploy/'];
+const SCAN_DIRS = ['src/', 'scripts/', 'herdr/', 'deploy/'];
 
 /** Extensions this guard counts as code. */
-export const CODE_EXTENSIONS = new Set(['.ts', '.mjs', '.js', '.sh', '.py']);
+const CODE_EXTENSIONS = new Set(['.ts', '.mjs', '.js', '.sh', '.py']);
 
 /** The extension of `path`, including the dot, or `''` if it has none. */
-export function extOf(path) {
+function extOf(path) {
 	const base = path.slice(path.lastIndexOf('/') + 1);
 	const dot = base.lastIndexOf('.');
 	return dot <= 0 ? '' : base.slice(dot);

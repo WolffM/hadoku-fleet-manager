@@ -72,7 +72,7 @@ export function recordSweeps(results, { confirm, nowMs = Date.now() }) {
 }
 
 /** Epoch ms the node's clock started: its last full sweep, else first sighting; NaN if unknown. */
-export function sweepClock(rec) {
+function sweepClock(rec) {
 	const at = rec?.sweptAt ?? rec?.seenAt;
 	return typeof at === 'number' && Number.isFinite(at) ? at : NaN;
 }
