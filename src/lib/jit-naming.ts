@@ -160,6 +160,14 @@ export function parseJitName(
  * which mints with exactly that run/job id so a canary can never collide
  * with a real run).
  */
+/**
+ * Is this a proof runner, minted for any node? `jit-<node>-proof-<repo>-j0-r0-<epoch>`.
+ * For a reader that has a run's jobs but no node to ask about (ci-alerts, #266).
+ */
+export function isAnyProofRunnerName(name: string): boolean {
+	return /^jit-.+?-proof-.+-j0-r0-\d+$/.test(name.replace(/\.service$/, ''));
+}
+
 export function isProofRunnerName(name: string, node: string): boolean {
 	return (
 		name.startsWith(`${JIT_PREFIX}${node}-proof-`) &&

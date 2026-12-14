@@ -78,6 +78,7 @@ import {
 	runsEndedSince,
 	isForeignRun,
 	isOffDefaultBranch,
+	isProofRun,
 	cancelledByTimeout,
 	endNeedsJobs,
 	runEndFromJobs,
@@ -596,6 +597,29 @@ async function evaluateTarget(
 	let watermark = row?.lastEndedAt ? Date.parse(row.lastEndedAt) : 0;
 	for (const fetched of fresh) {
 		let run = fetched;
+		// A BOOTCAMP PROOF is not the workflow's state (#266). Could not look:
+		// held like a cancelled run's lookup, then judged as an ordinary run.
+		const proof = await isProofRun(run, repo, token, ghGet);
+		if (proof === null) {
+			const heldMs = Date.now() - runEndedAt(run);
+			if (heldMs < CANCEL_LOOKUP_GIVEUP_MS) {
+				summary.unreadable++;
+				logger.warn(
+					`[ci-alerts] ${target.label}: could not tell whether dispatched run ${run.id} is a bootcamp proof — holding this target's later runs until the next tick`
+				);
+				break;
+			}
+			summary.proofUnjudged++;
+			logger.warn(
+				`[ci-alerts] ${target.label}: still could not tell whether dispatched run ${run.id} is a bootcamp proof after ${Math.round(heldMs / 60_000)} min — judging it as the workflow's own run (${run.html_url})`
+			);
+		}
+		if (proof) {
+			summary.proof++;
+			const ended = runEndedAt(run);
+			if (!Number.isNaN(ended) && ended > watermark) watermark = ended;
+			continue;
+		}
 		if (run.conclusion === 'cancelled') {
 			const timedOut = await cancelledByTimeout(run, repo, token, ghGet);
 			// Could not look: stop HERE, before the watermark passes this run, so

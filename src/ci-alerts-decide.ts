@@ -12,6 +12,7 @@
  * `ci-alerts.ts`, so no importer elsewhere needed to change.
  */
 import { DAILY_REPAGE_MS, repageDue } from './lib/job-runner.js';
+import { isAnyProofRunnerName } from './lib/jit-naming.js';
 
 /** Injected so this module never imports runner-health (which would cycle). */
 export type GhGet = <T>(path: string, token: string, repo?: string) => Promise<T | null>;
@@ -29,6 +30,8 @@ export interface CiRun {
 	head_repository?: { full_name?: string; fork?: boolean } | null;
 	/** The branch the run's code is on — see `isOffDefaultBranch`. */
 	head_branch?: string | null;
+	/** What started it. Only a `workflow_dispatch` can be a proof (`isProofRun`). */
+	event?: string;
 	conclusion: CiConclusion;
 	status: string;
 	html_url: string;
@@ -365,6 +368,41 @@ export async function cancelledByTimeout(
 		if (notes.some((n) => TIMEOUT_ANNOTATION.test(n.message ?? ''))) return true;
 	}
 	return false;
+}
+
+/**
+ * Whether a run is a bootcamp PROOF dispatch, not the workflow's own run
+ * (fleet-manager#266): true, false, or `null` when its jobs could not be read.
+ *
+ * bootcamp proves a workload by dispatching the workflow that does it with a
+ * canary input, on a proof runner of its own (`jit-<node>-proof-<repo>-j0-r0-…`,
+ * prove-job.ts). Since 549d648 (2026-12-10) `docker` is proved by
+ * brave-quartet's `publish-server-image.yml`. Those runs carry the workflow's
+ * name and are `workflow_dispatch` on `main`, so the proofs that failed on
+ * claw-1 and claw-2 on 12-11 (48786847947, 48788101263) were recorded as
+ * "CI broken — brave-quartet / publish-server-image" while no real publish
+ * had run since a green v0.1.8. A failing proof is the proof doing its job;
+ * bootcamp records its verdict.
+ *
+ * A proof is told by WHERE it ran, which is GitHub's record and cannot drift
+ * from a canary input's name: every job that got a runner got a proof runner.
+ * Only a `workflow_dispatch` is asked, so a push or schedule run costs nothing.
+ */
+export async function isProofRun(
+	run: CiRun,
+	repo: string,
+	token: string,
+	ghGet: GhGet
+): Promise<boolean | null> {
+	if (run.event !== 'workflow_dispatch') return false;
+	const jobs = await ghGet<{ jobs?: { runner_name?: string | null }[] }>(
+		`/actions/runs/${run.id}/jobs?per_page=100`,
+		token,
+		repo
+	);
+	if (!jobs || !Array.isArray(jobs.jobs)) return null;
+	const ran = jobs.jobs.map((j) => j.runner_name ?? '').filter(Boolean);
+	return ran.length > 0 && ran.every(isAnyProofRunnerName);
 }
 
 export type CiAction = 'none' | 'broken' | 'recovered' | 'suppressed' | 'ignored';

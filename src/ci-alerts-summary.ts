@@ -72,6 +72,14 @@ export interface CiTickSummary {
 	 * was judged at `updated_at`, which can be months after it really ended.
 	 */
 	endUnread: number;
+	/** Bootcamp proof dispatches of a watched workflow, not judged as its state (#266). */
+	proof: number;
+	/**
+	 * Dispatched runs whose jobs could not be read to tell a proof from the
+	 * workflow's own run for longer than `CANCEL_LOOKUP_GIVEUP_MS`; each was
+	 * judged as the workflow's own run.
+	 */
+	proofUnjudged: number;
 	/** `CiDecision.reason` -> how many times, so a silence is diagnosable. */
 	reasons: Record<string, number>;
 }
@@ -94,6 +102,8 @@ export function emptySummary(targets: number): CiTickSummary {
 		cancelUnjudged: 0,
 		rereadUnread: 0,
 		endUnread: 0,
+		proof: 0,
+		proofUnjudged: 0,
 		reasons: {},
 	};
 }
@@ -118,7 +128,7 @@ export function formatCiTickSummary(s: CiTickSummary): string {
 		`off-branch-runs ${s.offBranch}, branch-unread ${s.branchUnread}, ` +
 		`unreadable ${s.unreadable}, cancel-unjudged ${s.cancelUnjudged}, ` +
 		`reread-unread ${s.rereadUnread}, end-unread ${s.endUnread}, ` +
-		`errors ${s.errors}`
+		`proof-runs ${s.proof}, proof-unjudged ${s.proofUnjudged}, errors ${s.errors}`
 	);
 }
 
@@ -133,7 +143,8 @@ export function logCiTickSummary(s: CiTickSummary): void {
 		s.branchUnread > 0 ||
 		s.cancelUnjudged > 0 ||
 		s.rereadUnread > 0 ||
-		s.endUnread > 0;
+		s.endUnread > 0 ||
+		s.proofUnjudged > 0;
 	const line = formatCiTickSummary(s);
 	if (blind) logger.warn(line);
 	else logger.info(line);
