@@ -87,6 +87,19 @@ export interface CooldownNote {
 	why: string;
 }
 
+/**
+ * The winner is expected to run this job into its own `timeout-minutes`
+ * (`cut-off-risk.ts`, fleet-manager#77). `enforced: false` is the shadow
+ * stage: the placement went ahead, and this row is what the rule WOULD have
+ * refused.
+ */
+export interface CutOffNote {
+	enforced: boolean;
+	expectedSec: number;
+	capSec: number;
+	why: string;
+}
+
 export interface DecisionRecord {
 	v: typeof DECISION_SCHEMA;
 	at: string;
@@ -131,4 +144,6 @@ export interface DecisionRecord {
 	fingerprint: string | null;
 	/** Additive (#103): present only on a placement onto a cooling node. */
 	cooldown?: CooldownNote;
+	/** Additive (#77): present only on a placement expected to hit the job's cap. */
+	cutOff?: CutOffNote;
 }

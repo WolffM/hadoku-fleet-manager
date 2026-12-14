@@ -29,7 +29,12 @@ there agree; a job that runs long and fails on every node is slow on none
 of them. Shards are compared only with shards of the same split, so a job
 split six ways is never timed against the same job run whole, and a
 bootcamp canary is never timed as the CI job it is named after (jdk21's runs
-two forge specs as `forge-e2e (1)`). A heavy job may double
+two forge specs as `forge-e2e (1)`). A slow node still takes the job
+once it has waited as long as running there would cost; when the node is
+expected to run the job into its own time limit, learned from that kind's
+runs cancelled past every success, the decision is marked `cutOff`. That
+mark is shadow for now: it records what would be refused and refuses
+nothing. A heavy job may double
 up on a node already running one heavy job, but only after it has waited
 long enough. No job, heavy or light, doubles past the node's CI memory line: on a
 node that hosts a service, CI is throttled at a line below the node's RAM.

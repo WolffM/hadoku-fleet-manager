@@ -19,6 +19,7 @@ import {
 	type DecisionKind,
 	type DecisionPath,
 	type CooldownNote,
+	type CutOffNote,
 	type DecisionRecord,
 	type NodeFigures,
 } from './decision-log-types.js';
@@ -115,7 +116,9 @@ export class JitDecisionBook {
 			node: string,
 			repo: string,
 			jobName: string
-		) => CooldownNote | null
+		) => CooldownNote | null,
+		/** The cut-off risk of placing this job on the winner (#77). */
+		private readonly cutOffFor?: (node: string, repo: string, jobName: string) => CutOffNote | null
 	) {
 		this.at = new Date(nowMs).toISOString();
 	}
@@ -145,6 +148,11 @@ export class JitDecisionBook {
 						? this.cooldownFor?.(p.node, o.run.repo, o.run.jobName)
 						: null;
 				if (note) r.cooldown = { ...note };
+				const cut =
+					p.node && o.outcome === 'placed' && o.run.jobName
+						? this.cutOffFor?.(p.node, o.run.repo, o.run.jobName)
+						: null;
+				if (cut) r.cutOff = { ...cut };
 				if (p.node) {
 					r.rule = {
 						position: r.candidates.indexOf(p.node),
