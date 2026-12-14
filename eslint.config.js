@@ -1,9 +1,10 @@
-// Split by cost, exactly as hadoku_site does since 2026-08-20.
+// Split by cost: `pnpm lint` runs the cheap syntactic rules only; the
+// type-aware set runs ONLY when ESLINT_TYPE_AWARE=1 (`pnpm run lint:types`).
 //
-// The in-chain pass (`pnpm lint`, and CI's lint job) runs cheap syntactic rules
-// only. The type-aware set runs ONLY when ESLINT_TYPE_AWARE=1 — the nightly
-// vibeCheck, and `pnpm run lint:types` locally. A green `pnpm lint` is therefore
-// NOT evidence that an async change is safe; run lint:types before pushing one.
+// `pnpm run check`, and so CI on every ppe push, runs lint:types (since
+// 2026-12-14, fleet-manager#250). Until then no workflow ran it: two type-aware
+// errors sat on main from 4c94d50 and three from 8c88863 (fleet-manager#295)
+// until a session ran it by hand. On this tree it costs ~6 s over plain lint.
 //
 // No `project:` array: `projectService` resolves each file's owning tsconfig, so
 // adding a directory needs no eslint wiring. `allowDefaultProject` covers the

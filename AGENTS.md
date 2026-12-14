@@ -370,9 +370,11 @@ different things. Read it before naming anything new.
 - **The CI job must stay named `check`.** It is this repo's required status
   context. Rename it and every PR becomes permanently unmergeable waiting on a
   context that never reports.
-- **`pnpm lint` does NOT catch type-aware bugs.** The type-aware set runs only
-  under `ESLINT_TYPE_AWARE=1` (`pnpm run lint:types`). A green `pnpm lint` is not
-  evidence an async change is safe.
+- **`pnpm lint` does NOT catch type-aware bugs; `pnpm check` does.** The
+  type-aware set runs only under `ESLINT_TYPE_AWARE=1` (`pnpm run lint:types`),
+  and `check` runs `lint:types` in place of `lint`, so CI fails a ppe push that
+  breaks it (fleet-manager#250). A green `pnpm lint` alone is not evidence an
+  async change is safe.
 - **Files have a ceiling: 800 lines for source, 1,000 for tests** (operator,
   2026-10-31; wave 5n lane D) — pure-move splits kept stopping at 1,200-1,450
   lines because nothing made SIZE the target. `scripts/lib/file-size-guard.test.mjs`

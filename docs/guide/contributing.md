@@ -9,8 +9,8 @@ silently when broken, each with the measurement that taught it.
 
 ```sh
 pnpm install
-pnpm run check       # format:check + lint + typecheck + build + check:exports + test
-pnpm run lint:types  # type-aware ESLint — NOT covered by plain `lint`
+pnpm run check       # format:check + lint:types + typecheck + build + check:exports + test
+pnpm run lint        # syntactic ESLint only: fast, and blind to type-aware rules
 ```
 
 Read `pnpm run check`'s **exit code**, not its output — a filtered-output
@@ -127,5 +127,6 @@ install that resolves the package downloads that metadata whole.
 ## Trivia
 
 `pnpm lint` runs only the cheap, syntactic ESLint rules; the type-aware set
-that catches real async bugs runs only under `pnpm run lint:types`, a
-separate command a green plain `lint` gives no hint is needed.
+that catches real async bugs runs under `pnpm run lint:types`. For months no
+workflow ran that second command, so its errors reached `main` unseen until
+someone ran it by hand. `pnpm run check` now runs it instead of plain `lint`.
