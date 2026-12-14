@@ -421,9 +421,24 @@ export async function checkDiskWatch(data: TickReport): Promise<void> {
 		.map(([n]) => n);
 	for (const node of new Set([...loadEphemeralNodes(), ...onDemand])) {
 		const reading = readings.get(node);
-		if (reading === undefined) {
+		// A NODE THE FAST LOOP'S PROBE CALLS UNREACHABLE IS NOT A DISK FINDING
+		// (fleet-manager#259). Its space probe gets no answer either, so every
+		// field reads null and the watch posted "could not be read" for what is
+		// only reachability: 23 such posts from 11-14 to 12-10, every one whose
+		// tick is still in the logs alongside "free memory could not be read",
+		// and two of them fleet-wide outages (7 claws in one second). Reachability
+		// is runner-health's offline alert, which runs on this same `claw_state`,
+		// so its clock is running whenever this holds. A node the probe DID reach
+		// whose disk still reads null is a disk finding, as before.
+		const unreachable = data.claw_state?.[node] === 'unreachable';
+		if (reading === undefined || (unreachable && reading.workFreeMb === null)) {
 			// COULD NOT LOOK — see this function's own docblock. Carry the last
 			// known reading forward; do not touch the alert ledger either way.
+			if (reading !== undefined)
+				logger.info(
+					`[runner-health] disk watch: ${node} is unreachable by the fast loop's probe; ` +
+						'its disk is not judged this tick (reachability is the offline alert)'
+				);
 			diskWatch[node] = prevDiskWatch[node] ?? 'ok';
 			if (prevTmpSmall[node] !== undefined) tmpSmall[node] = prevTmpSmall[node];
 			continue;

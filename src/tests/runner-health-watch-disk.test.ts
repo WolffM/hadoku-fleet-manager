@@ -23,6 +23,7 @@ import { __setTmpConsumerProbeForTesting } from '../runner-health-watch.js';
 import { runTmpConsumerProbe, tmpConsumersCmd } from '../runners/tmp-consumers.js';
 import { tempDir } from './tmpdir.js';
 import { __reloadAlertLedgerForTesting } from '../lib/alert-ledger.js';
+import { __setFleetProbeForTesting } from '../fleet-probe-store.js';
 import {
 	__resetDiskReadingsForTesting,
 	__setDiskReadingsForTesting,
@@ -309,6 +310,34 @@ test('disk-watch: an unreadable work-free reading is its own finding, never sile
 
 	await tick('tok');
 	assert.equal(diskPings('unreadable').length, 1, 'not every tick — RE_ALERT_MS dedupes');
+});
+
+// fleet-manager#259. claw-3 went dark 2026-12-09 00:35Z, and at 00:36Z this
+// watch posted that its disk "could not be read": the space probe got no answer
+// because nothing did. A node the fast loop's probe calls unreachable is the
+// offline alert's; one it reached whose disk reads null is still a finding.
+test('disk-watch: a node the fast loop cannot reach is not a disk finding; one it reaches still is', async () => {
+	const probe = (reachable: boolean) =>
+		__setFleetProbeForTesting({
+			at: new Date().toISOString(),
+			nodes: { 'claw-6': { reachable, free: reachable ? 1 : 0, sick: false } },
+		} as never);
+	installFetch({ runners: LIVE_LISTING });
+	__setDiskReadingsForTesting(new Map([['claw-6', { tmpFreeMb: 50_000, workFreeMb: 300 * 1024 }]]));
+	probe(true);
+	await tick('tok');
+	assert.equal(getRunnerHealthSnapshot()?.diskWatch?.['claw-6'], 'ok');
+
+	__setDiskReadingsForTesting(new Map([['claw-6', { tmpFreeMb: null, workFreeMb: null }]]));
+	probe(false);
+	await tick('tok');
+	assert.equal(diskPings('unreadable').length, 0, 'reachability is not a disk finding');
+	assert.equal(getRunnerHealthSnapshot()?.diskWatch?.['claw-6'], 'ok', 'carried forward');
+
+	probe(true);
+	await tick('tok');
+	assert.equal(diskPings('unreadable').length, 1, 'reached, and still no reading: a finding');
+	assert.equal(getRunnerHealthSnapshot()?.diskWatch?.['claw-6'], 'unreadable');
 });
 
 test('disk-watch: a node this tick has NO reading for carries the previous reading forward, and never touches the ledger', async () => {
