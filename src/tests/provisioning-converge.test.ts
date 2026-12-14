@@ -315,6 +315,8 @@ void test('an unreadable node runner-health already has is not a could-not-look;
 
 void test('a pass that is not ok names every node it could not read, converge or wait on, and counts past four', async () => {
 	const ran = freshRan();
+	await convergeProvisioningTick(runner(doc()), ran - 1); // the streak starts from a pass that ran
+	results.length = 0;
 	await convergeProvisioningTick(
 		runner(
 			doc({
@@ -331,12 +333,14 @@ void test('a pass that is not ok names every node it could not read, converge or
 		),
 		ran
 	);
-	// `findings` (something still needs acting on) is a SUCCEEDED job to the
-	// sink, which carries no error; the execution-log row keeps the reason.
+	// Two nodes could not be read, so the pass could not look, findings or not
+	// (fleet-manager#257): a first one is held, and the sink's error carries the
+	// same reason as the execution-log row.
 	assert.deepEqual(
-		results.map((r) => [r.state, r.error]),
-		[['succeeded', undefined]]
+		results.map((r) => r.state),
+		['skipped']
 	);
+	assert.match(results[0].error ?? '', /^could not read claw-2 \(slice\).* — held \(1\/2/);
 	const { rows } = readJobRuns(jobRunDir(testStateDir), { job: 'fleet:converge-provisioning' });
 	const mine = rows.filter((x) => Date.parse(x.startedAt) === ran);
 	assert.equal(mine.length, 1);
@@ -346,5 +350,37 @@ void test('a pass that is not ok names every node it could not read, converge or
 			'timed out waiting on claw-3 (throttle): ssh timed out; ' +
 			'claw-4 throttle did not converge: restart failed; ' +
 			'claw-5 slice deferred: busy: actions-runner-x.service; and 1 more'
+	);
+});
+
+// fleet-manager#257. 2026-12-09 15:16Z: claw-3 still dark, and claw-1's
+// apt-security did not converge in the same pass. The finding outranked the
+// unreadable node, reported `succeeded`, and the sink posted "job recovered"
+// after 28 failed runs while claw-3 was still unread.
+void test('a finding elsewhere never reads a dark node as a recovered job', async () => {
+	const dark = { node: 'claw-3', facet: 'throttle' as const, why: 'No route to host' };
+	const stuck = { node: 'claw-1', facet: 'apt-security' as const, why: 'held back' };
+	const ran = freshRan();
+	await convergeProvisioningTick(runner(doc()), ran - 3); // the streak starts from a pass that ran
+	results.length = 0;
+	await convergeProvisioningTick(runner(doc({ unreadable: [dark] })), ran - 2);
+	await convergeProvisioningTick(runner(doc({ unreadable: [dark] })), ran - 1);
+	await convergeProvisioningTick(runner(doc({ unreadable: [dark], unconverged: [stuck] })), ran);
+	assert.deepEqual(
+		results.map((r) => r.state),
+		['skipped', 'failed', 'failed']
+	);
+	assert.match(results[2].error ?? '', /could not read claw-3 \(throttle\)/);
+	assert.ok(
+		posts.some((p) => p.includes('claw-1')),
+		'the unconverged facet still pages on its own'
+	);
+
+	results.length = 0;
+	await convergeProvisioningTick(runner(doc({ unconverged: [stuck] })), ran + 1);
+	assert.deepEqual(
+		results.map((r) => r.state),
+		['succeeded'],
+		'once every node is read again, the job has recovered'
 	);
 });

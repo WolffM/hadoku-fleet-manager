@@ -305,9 +305,16 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 	 * this job's could-not-look. Orthogonal to the paging decision below, which
 	 * keeps its own timers unchanged.
 	 */
+	/**
+	 * The job sink's verdict. A node nobody else has paged as down and this pass
+	 * could not read is `unavailable` even when another node has findings: a
+	 * finding reports `succeeded` to the sink (its own page is the pager's), so
+	 * ranking it first read a dark node as a recovered job, and the streak began
+	 * again the pass that node's neighbour converged (fleet-manager#257).
+	 */
 	function classify(doc: ConvergeDoc<R>, down: ReadonlyMap<string, KnownDown>): Verdict {
-		if (doc.unconverged.length > 0 || doc.deferred.length > 0) return 'findings';
 		if (doc.unreadable.some((u) => !down.has(u.node))) return 'unavailable';
+		if (doc.unconverged.length > 0 || doc.deferred.length > 0) return 'findings';
 		return 'ok';
 	}
 

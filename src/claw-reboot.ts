@@ -162,20 +162,52 @@ export interface RebootTickSummary {
 /**
  * The job-sink verdict (job-runner.ts's classify step), read from the SAME
  * `doc.findings`/`doc.nodes` the paging loop below reads — a second look at
- * the same report, never a second source of truth. `findings` for anything
- * that pages or holds a node; `unavailable` for a node this pass could not
- * read at all, unless runner-health's offline alert already has that node
- * (`down`, `lib/known-down.ts`); `ok` otherwise (a deferral alone is "busy",
- * not a problem).
+ * the same report, never a second source of truth. `unavailable` for a node
+ * this pass could not read at all, unless runner-health's offline alert
+ * already has that node (`down`, `lib/known-down.ts`), and FIRST: a held node
+ * elsewhere reports `succeeded` (its page is this module's), which would read
+ * the dark node as a recovered job (fleet-manager#257). Then `findings` for
+ * anything that pages or holds a node; `ok` otherwise (a deferral alone is
+ * "busy", not a problem).
  */
 function classifyRebootDoc(doc: RebootDoc, down: ReadonlyMap<string, KnownDown>): Verdict {
+	if (unreadableNodes(doc, down).size > 0) return 'unavailable';
 	const pagingFindings = doc.findings.filter((f) => f.node && PAGED_KINDS.has(f.kind));
 	const held = doc.nodes.some((n) => n.status === 'held');
-	if (pagingFindings.length > 0 || held) return 'findings';
-	const unreadable =
-		doc.nodes.some((n) => n.status === 'unreadable' && !down.has(n.node)) ||
-		doc.findings.some((f) => f.kind === 'unreadable' && !(f.node && down.has(f.node)));
-	return unreadable ? 'unavailable' : 'ok';
+	return pagingFindings.length > 0 || held ? 'findings' : 'ok';
+}
+
+/**
+ * Each node this pass could not read and runner-health has not paged as down,
+ * with the reason the report gives. A whole-cycle unreadable finding with no
+ * node is `*`.
+ */
+function unreadableNodes(
+	doc: RebootDoc,
+	down: ReadonlyMap<string, KnownDown>
+): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const f of doc.findings)
+		if (f.kind === 'unreadable' && !(f.node && down.has(f.node))) out.set(f.node ?? '*', f.reason);
+	for (const n of doc.nodes)
+		if (n.status === 'unreadable' && !down.has(n.node) && !out.has(n.node))
+			out.set(n.node, n.why ?? n.reason ?? 'no reason given');
+	return out;
+}
+
+/**
+ * The job sink's `why`: every node the verdict rests on, by name. Without it
+ * a could-not-look row read `could not look` and nothing else, while the log
+ * named the node each pass (fleet-manager#185).
+ */
+function rebootWhy(doc: RebootDoc, down: ReadonlyMap<string, KnownDown>): string | undefined {
+	const rows = [
+		...[...unreadableNodes(doc, down)].map(([node, why]) => `could not read ${node}: ${why}`),
+		...doc.findings
+			.filter((f) => f.node && PAGED_KINDS.has(f.kind))
+			.map((f) => `${f.node} ${f.kind}: ${f.reason}`),
+	];
+	return rows.length > 0 ? rows.join('; ').slice(0, 500) : undefined;
 }
 
 /** One pass: run it, log and page by the rules in the header. Never throws. */
@@ -286,6 +318,7 @@ export async function clawRebootTick(
 		now,
 		verdict: classifyRebootDoc(doc, down),
 		durationMs: Date.now() - startedAt,
+		why: rebootWhy(doc, down),
 	});
 	return summary;
 }

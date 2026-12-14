@@ -267,3 +267,49 @@ void test('an unreadable claw runner-health already pages is not a could-not-loo
 		rmSync(downPage, { force: true });
 	}
 });
+
+// fleet-manager#185 and #257. 2026-12-09: every could-not-look row of this job
+// read `could not look` and nothing else, while mgmt-api's log named claw-3
+// each pass. And a node held elsewhere outranked the dark one, reporting
+// `succeeded` for a pass that could not read claw-3.
+void test('a dark claw is named in the sink row, and a held node elsewhere does not hide it', async () => {
+	const sink: { jobState: string; error?: string }[] = [];
+	__setHostForTesting({
+		...testHost,
+		logger: { info() {}, warn() {}, error() {} },
+		alerts: { post: async () => ({ posted: true, sinkRecorded: true }), recordQuietly() {} },
+		jobs: {
+			async recordJobResult(_jobName, jobState, _durationMs, opts) {
+				sink.push({ jobState, error: opts?.error });
+			},
+		},
+	});
+	const dark = (extra: Partial<RebootDoc> = {}): RebootDoc =>
+		doc({
+			ok: false,
+			nodes: [{ node: 'claw-3', status: 'unreadable' }, ...(extra.nodes ?? [])],
+			findings: [
+				{ node: 'claw-3', kind: 'unreadable', reason: 'No route to host' },
+				...(extra.findings ?? []),
+			],
+		});
+	const now = Date.now();
+	await clawRebootTick(runner(doc({ nodes: [{ node: 'claw-1', status: 'current' }] })), now - 2);
+	sink.length = 0;
+	await clawRebootTick(runner(dark()), now - 1);
+	await clawRebootTick(
+		runner(
+			dark({
+				nodes: [{ node: 'claw-5', status: 'held' }],
+				findings: [{ node: 'claw-5', kind: 'verify-failed', reason: 'bad kernel' }],
+			})
+		),
+		now
+	);
+	assert.deepEqual(
+		sink.map((s) => s.jobState),
+		['skipped', 'failed']
+	);
+	for (const s of sink) assert.match(s.error ?? '', /could not read claw-3: No route to host/);
+	assert.match(sink[1].error ?? '', /claw-5 verify-failed: bad kernel/);
+});
