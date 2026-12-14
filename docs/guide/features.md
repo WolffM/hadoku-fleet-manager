@@ -139,12 +139,13 @@ due, the most urgent first. When its caller says when it will be killed
 (`HADOKU_KILL_AT_MS`), it starts none it cannot finish before then and leaves
 the rest for a later night. A bootcamp that is killed lifts its own drains and
 records nothing. A workload proof runs the label's real job on the drained
-node and times it against the same job on nodes already proven: jdk21
-(cardtable's forge), avx2 (a vibeCheck scan), cargo-bevy (tsunami-surfer's
-build), ml-cpu (a fixed slice of dataplatform's training, on a bundle
-it keeps for the purpose), and nvenc-h264 and clamav (one made-up episode
-through watchparty's real ingest, each label judged on its own), and docker
-(brave-quartet's image job building the image's base stage, no push).
+node and times it against the same job on nodes already proven. jdk21 runs
+cardtable's forge, avx2 a vibeCheck scan, and cargo-bevy a Bevy project's
+workspace build. ml-cpu runs a fixed slice of dataplatform's training, on a
+bundle it keeps for the purpose. nvenc-h264 and clamav each push one made-up
+episode through watchparty's real ingest, and each label is judged on its own.
+docker runs a server image's publish job, building the image's base stage
+without pushing it.
 service-host routes no CI job, so its proof is a rehearsal instead
 (`fleet prove-service-host`): the hosting door's own scripts place a
 throwaway pm2 tenant in a 256 MiB slice, the tenant serves on loopback, its
