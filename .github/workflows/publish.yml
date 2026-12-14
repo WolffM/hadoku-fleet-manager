@@ -118,10 +118,11 @@ jobs:
       # (below). The service key is the only secret this public repo holds,
       # and mgmt-api rotates it daily.
       # Unconditional: the range below reads the registry with its token.
+      # Exact, and the same as ci.yml's: see the note there (fleet-manager#296).
       - uses: WolffM/hadoku-actions/setup-pnpm@v1
         id: pnpm
         with:
-          node-version: '24'
+          node-version: '24.22.2'
           vault-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
 
       # WHAT IS UNSHIPPED: from the last commit that actually shipped (the
@@ -199,21 +200,41 @@ jobs:
       # the answer here: CI runs on ppe, and a CI run that never starts
       # produces no completion event at all, which is silence, not a refusal.
       # The `ci` job fails at its deadline instead.
+      # `pnpm run check` in three steps, as in ci.yml: everything but the tests
+      # fails the job at once; the two test suites continue on error and the
+      # report step below is their verdict (burn-in, fleet-manager#296).
       - name: Verify (the `check` gate, same as CI)
         id: verify
         if: steps.surface.outputs.changed == 'true'
-        # publish-safety-guard reads its denylist from here; absent, it FAILS.
+        run: pnpm run check:static
+
+      # publish-safety-guard (a scripts test) reads its denylist from here;
+      # absent, it FAILS.
+      - name: Tests (src)
+        id: src
+        if: steps.surface.outputs.changed == 'true'
+        continue-on-error: true
         env:
           PUBLISH_DENYLIST: ${{ secrets.PUBLISH_DENYLIST }}
-        run: pnpm run check
+        run: pnpm run test:src
+
+      - name: Tests (scripts)
+        id: scripts
+        if: steps.surface.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          PUBLISH_DENYLIST: ${{ secrets.PUBLISH_DENYLIST }}
+        run: pnpm run test:scripts
 
       # Every test into the fleet test store (hadoku_site
-      # docs/planning/unified-test-reporting-2026-11-23.md), red runs too.
-      # Not after a skipped verify (nothing ships): no report was written.
-      # Advisory: it never fails the job, which the check step already does.
-      # `pnpm test` writes both reports: the src suite and the scripts' suite.
+      # docs/planning/unified-test-reporting-2026-11-23.md), red runs too, and
+      # the job's verdict on the two test steps (`gate`, hadoku_site#720). This
+      # is the run on `main`, the one ref where the store can keep a run off
+      # (every failure a test still in burn-in); anything else fails the job
+      # here, before a step below can ship. Not after a skipped or failed
+      # verify: no report was written, and nothing ships.
       - name: Report the tests
-        if: always() && steps.verify.outcome != 'skipped'
+        if: always() && steps.verify.outcome == 'success'
         uses: WolffM/hadoku-actions/report-tests@v1
         with:
           suite: publish
@@ -221,6 +242,10 @@ jobs:
             node-test reports/node-test.xml
             node-test reports/node-test-scripts.xml
           key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
+          gate: 'true'
+          outcomes: |
+            ${{ steps.src.outcome }} reports/node-test.xml
+            ${{ steps.scripts.outcome }} reports/node-test-scripts.xml
 
       # THE CONSUMERS' VIEW OF THIS BUILD (fleet-manager#67). `check` proves the
       # package agrees with itself; this proves it still provides everything a

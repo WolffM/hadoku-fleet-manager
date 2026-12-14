@@ -85,10 +85,16 @@ jobs:
       # the whole job, and the registry token from the vault: the shared action
       # (fleet-manager#67), so this job cannot hold the placeholder-token shape
       # hadoku-actions#5 401'd seven repos with.
+      # EXACT, not '24' (fleet-manager#296): '24' resolves to whichever 24.x the
+      # claw's tool cache holds, and Node 24.20.0's JUnit reporter writes a `"`
+      # in a test name as `&amp;quot;` where 24.22 writes `&quot;`. One test then
+      # had two identities in the fleet test store, by host (claw-10 had 24.22.2,
+      # the rest 24.20.0), and burn-in reads a host switch as vanished tests.
+      # Move it in BOTH workflows at once (publish.yml carries the same pin).
       - uses: WolffM/hadoku-actions/setup-pnpm@v1
         id: pnpm
         with:
-          node-version: '24'
+          node-version: '24.22.2'
           vault-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
 
       - name: Install
@@ -96,18 +102,40 @@ jobs:
           NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
         run: pnpm install --frozen-lockfile
 
-      - name: Check
-        # publish-safety-guard reads its denylist from here; absent, it FAILS.
+      # `pnpm run check` in three steps: everything but the tests fails the job
+      # here as it always did; the two test suites continue on error and the
+      # report step below is their verdict (burn-in, fleet-manager#296).
+      - name: Check (format, type-aware lint, typecheck, build, exports)
+        id: static
+        run: pnpm run check:static
+
+      # publish-safety-guard (a scripts test) reads its denylist from here;
+      # absent, it FAILS.
+      - name: Tests (src)
+        id: src
+        continue-on-error: true
         env:
           PUBLISH_DENYLIST: ${{ secrets.PUBLISH_DENYLIST }}
-        run: pnpm run check
+        run: pnpm run test:src
+
+      # After the src suite, never instead of it: it reads the compiled
+      # dist/tests that test:src builds. Its own step so a red src suite still
+      # runs it; a suite left unrun reads as vanished tests, which never clear.
+      - name: Tests (scripts)
+        id: scripts
+        continue-on-error: true
+        env:
+          PUBLISH_DENYLIST: ${{ secrets.PUBLISH_DENYLIST }}
+        run: pnpm run test:scripts
 
       # Every test into the fleet test store (hadoku_site
-      # docs/planning/unified-test-reporting-2026-11-23.md), red runs too.
-      # Advisory: it never fails the job, which the check step already does.
-      # `pnpm test` writes both reports: the src suite and the scripts' suite.
+      # docs/planning/unified-test-reporting-2026-11-23.md), red runs too, and
+      # the job's verdict on the two test steps (`gate`, hadoku_site#720): a
+      # failed one fails the job unless the store cleared the run, and it fails
+      # closed. The store keeps a run off only on `main`, so on `ppe` (where
+      # this workflow runs) every failure still fails the job, as before.
       - name: Report the tests
-        if: always()
+        if: always() && steps.static.outcome == 'success'
         uses: WolffM/hadoku-actions/report-tests@v1
         with:
           suite: unit
@@ -115,6 +143,10 @@ jobs:
             node-test reports/node-test.xml
             node-test reports/node-test-scripts.xml
           key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
+          gate: 'true'
+          outcomes: |
+            ${{ steps.src.outcome }} reports/node-test.xml
+            ${{ steps.scripts.outcome }} reports/node-test-scripts.xml
 
       # A red run is seen by nobody unless it says so itself: nothing polls
       # these repos. `always()` so RECOVERIES report too -- without the success

@@ -13,6 +13,11 @@ pnpm run check       # format:check + lint:types + typecheck + build + check:exp
 pnpm run lint        # syntactic ESLint only: fast, and blind to type-aware rules
 ```
 
+CI runs the same `check` as three steps: `check:static` (everything but the
+tests), then `test:src` and `test:scripts`. The two test steps report to the
+fleet's test store, which judges them with burn-in: on `main`, a failure of a
+test still too new to trust is recorded and does not fail the publish.
+
 Read `pnpm run check`'s **exit code**, not its output — a filtered-output
 check once let a red build publish because two warning lines scrolled past a
 `tail`. `cmd | tail` reports `tail`'s exit code, not `cmd`'s, which is

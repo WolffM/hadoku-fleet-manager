@@ -42,8 +42,11 @@
     "lint:types": "ESLINT_TYPE_AWARE=1 eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "rm -rf dist/tests && tsc && mkdir -p reports && node --disable-warning=ExperimentalWarning --import ./dist/tests/install-test-host.js --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/node-test.xml 'dist/tests/**/*.test.js' && node --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/node-test-scripts.xml 'scripts/**/*.test.mjs'",
-    "check": "pnpm run format:check && pnpm run lint:types && pnpm run typecheck && pnpm run build && pnpm run check:exports && pnpm run test",
+    "test": "pnpm run test:src && pnpm run test:scripts",
+    "test:src": "rm -rf dist/tests && tsc && mkdir -p reports && node --disable-warning=ExperimentalWarning --import ./dist/tests/install-test-host.js --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/node-test.xml 'dist/tests/**/*.test.js'",
+    "test:scripts": "mkdir -p reports && node --disable-warning=ExperimentalWarning --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/node-test-scripts.xml 'scripts/**/*.test.mjs'",
+    "check": "pnpm run check:static && pnpm run test",
+    "check:static": "pnpm run format:check && pnpm run lint:types && pnpm run typecheck && pnpm run build && pnpm run check:exports",
     "check:exports": "node scripts/check-exports.mjs",
     "prepare": "git config core.hooksPath .husky 2>/dev/null || true",
     "check:consumers": "node scripts/check-consumer-imports.mjs --repo WolffM/hadoku_site"
