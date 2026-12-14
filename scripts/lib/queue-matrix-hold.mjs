@@ -1,127 +1,25 @@
 /**
- * A matrix job its OWN RUN is holding back, not the fleet (fleet-manager#268).
+ * queue-health's use of the matrix-cap rule (fleet-manager#268). The rule
+ * itself, `matrixFamily`/`matrixHold`, is src/lib/matrix-hold.ts since #294,
+ * so the dispatcher and job history read the same copy.
  *
- * `strategy.max-parallel` caps how many of a matrix's jobs GitHub runs at
- * once. The rest exist, read `queued` in the jobs API exactly like a job
- * waiting for a runner, and are not assignable: GitHub releases the next one
- * only when a running sibling ends. cardtable's nightly Forge run caps
- * `forge-e2e` at 3 and `forge-jvm` at 1. On 2026-12-13 (run 49096075604) the
- * four forge-jvm shards ran strictly one after another, each starting 1-2 s
- * after the previous ended (10:16:04, 10:46:02, 11:06:29, 11:30:08); forge-jvm
- * (4) read `queued` 10:03:53-11:30:08. Measured from its creation, it paged
- * "the fleet is not serving work" at 10:30 and "the fleet stopped serving" at
- * 11:10, while every job of the run succeeded. The fleet had even offered it
- * runners: the dispatcher minted for it five times, and released three of
- * them as "idle 10m beside its still-queued job — GitHub will not assign it
- * there". Those idle mints also broke isSaturated, and minting only for this
- * run failed admission-full's "minted for some other run": neither exemption
- * could see a cap. The same shape went red on 12-10, 12-11 and 12-12.
- *
- * The workflow's `max-parallel` is not in the jobs API, and is often an
- * expression (`github.event_name == 'push' && 4 || 1`), so the cap is read
- * from what GitHub DID with the matrix, which is observed state:
- *
- *   - a FAMILY is the jobs of one run sharing a matrix name (`forge-jvm (N)`
- *     → `forge-jvm`) and one label set;
- *   - its PEAK is the most of them ever running at once in this run;
- *   - a queued job is HELD while its family has a sibling running, the family
- *     is running at its peak now, and every running sibling started under
- *     WEDGED_JOB_SECONDS ago. Its wait is the run's, not the fleet's.
- *   - Below the peak, a slot is free and the queued jobs are waiting for a
- *     runner. They wait from the moment the family last dropped below its
- *     peak (a sibling ended and GitHub released the next one), or from their
- *     own queueing if that is later.
+ * On 2026-12-13 (cardtable run 49096075604) forge-jvm (4) read `queued`
+ * 10:03:53-11:30:08 behind its own `max-parallel: 1`. Measured from its
+ * creation, it paged "the fleet is not serving work" at 10:30 and "the fleet
+ * stopped serving" at 11:10, while every job of the run succeeded. The idle
+ * mints the dispatcher made for it also broke isSaturated, and minting only
+ * for this run failed admission-full's "minted for some other run": neither
+ * exemption could see a cap. The same shape went red on 12-10, 12-11, 12-12.
  *
  * WHAT THIS CANNOT HIDE. A matrix with no cap, running only as many as the
  * fleet gave it, reads the same as a capped one: that is capacity, which
- * isSaturated already exempts, and the family is being served at the
- * concurrency the fleet has shown it. A fleet that stops serving makes the
- * family drop below its peak (a sibling ends, or GitHub fails it when its
- * runner is lost), and the clock starts there: at most one sibling's run time
- * later than from creation, and only for a run the outage is not delaying. A
- * family with nothing running is never held. A sibling wedged past the job
- * timeout ceiling is never held either, and a partial jobs read (`whole`
- * false) holds nothing: the strict direction, every time.
+ * isSaturated already exempts. A fleet that stops serving makes the family
+ * drop below its peak (a sibling ends, or GitHub fails it when its runner is
+ * lost), and the clock starts there. A family with nothing running is never
+ * held, nor one with a sibling wedged past the job timeout ceiling, and a
+ * partial jobs read (`whole` false) holds nothing: the strict direction.
  */
-import { WEDGED_JOB_SECONDS } from './queue-health.mjs';
-
-/** A matrix job's name: `base (values)`. Only such a name has siblings. */
-const MATRIX_NAME = /^(.+) \([^()]*\)$/;
-
-/** The family a job belongs to, or `undefined` for a job that is not a matrix leg. */
-export function matrixFamily(job) {
-	const m = MATRIX_NAME.exec(String(job?.name ?? ''));
-	if (!m) return undefined;
-	const labels = (job.labels ?? []).map((l) => String(l).toLowerCase()).sort();
-	return `${m[1]}|${labels.join(',')}`;
-}
-
-/**
- * Which queued jobs of one run their own matrix holds, and when each other
- * queued job of a capped family was released. Pure.
- *
- * @param {Array<{id: number, name: string, labels?: string[], status: string,
- *   started_at?: string|null, completed_at?: string|null}>} jobs every job of the run
- * @param {{nowMs?: number, wedgedSeconds?: number, whole?: boolean}} opts `whole`:
- *   the read saw every job of the run; anything else holds nothing
- * @returns {{held: Map<number, {family: string, running: number, peak: number}>,
- *   releasedAt: Map<number, number>}} `releasedAt`: job id → epoch ms the family
- *   last dropped below its peak, for a queued job of a family below it
- */
-export function matrixHold(
-	jobs,
-	{ nowMs = Date.now(), wedgedSeconds = WEDGED_JOB_SECONDS, whole = true } = {}
-) {
-	const held = new Map();
-	const releasedAt = new Map();
-	if (!Array.isArray(jobs) || whole !== true) return { held, releasedAt };
-	const families = new Map();
-	for (const j of jobs) {
-		const key = matrixFamily(j);
-		if (key === undefined) continue;
-		if (!families.has(key)) families.set(key, []);
-		families.get(key).push(j);
-	}
-	for (const [key, members] of families) {
-		const queued = members.filter((j) => j.status === 'queued');
-		if (!queued.length) continue;
-		const events = [];
-		const running = [];
-		for (const j of members) {
-			const start = Date.parse(j.started_at);
-			if (!Number.isFinite(start)) continue;
-			if (j.status === 'in_progress') {
-				running.push(start);
-				events.push([start, 1]);
-			} else if (j.status === 'completed') {
-				const end = Date.parse(j.completed_at);
-				// A job cancelled before it ran can carry start == end: it held no slot.
-				if (Number.isFinite(end) && end > start) events.push([start, 1], [end, -1]);
-			}
-		}
-		if (!running.length) continue;
-		// An end and a start in the same second are a hand-off, not two at once.
-		events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-		let count = 0;
-		let peak = 0;
-		for (const [, d] of events) peak = Math.max(peak, (count += d));
-		const base = key.slice(0, key.indexOf('|'));
-		if (running.length >= peak) {
-			const fresh = running.every((s) => (nowMs - s) / 1000 <= wedgedSeconds);
-			if (!fresh) continue;
-			for (const j of queued) held.set(j.id, { family: base, running: running.length, peak });
-			continue;
-		}
-		let drop;
-		count = 0;
-		for (const [t, d] of events) {
-			if (count === peak && d < 0) drop = t;
-			count += d;
-		}
-		if (drop !== undefined) for (const j of queued) releasedAt.set(j.id, drop);
-	}
-	return { held, releasedAt };
-}
+import { matrixHold } from '../../dist/lib/matrix-hold.js';
 
 /**
  * Apply {@link matrixHold} to one run the checker read (queued or pending).

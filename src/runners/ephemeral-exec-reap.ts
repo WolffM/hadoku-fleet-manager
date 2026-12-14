@@ -107,6 +107,12 @@ export async function reapJitRunners(
 	 * repos it may leave alone, and "I could not look" must not clean a repo.
 	 */
 	observed: { repo: string; heldJit: boolean }[];
+	/**
+	 * Each live unit GitHub reports positively idle (`busy === false`) beside
+	 * the still-queued job it was minted for, kept or released: the evidence
+	 * matrix-cap.ts learns a `max-parallel` cap from (#294).
+	 */
+	idleBeside: { repo: string; jobId: number; mintedAtMs: number }[];
 }> {
 	const graceMs = opts.graceMs ?? JIT_REAP_GRACE_MS;
 	const nowMs = opts.nowMs ?? Date.now();
@@ -128,6 +134,7 @@ export async function reapJitRunners(
 	let reaped = 0;
 	let kept = 0;
 	const observed: { repo: string; heldJit: boolean }[] = [];
+	const idleBeside: { repo: string; jobId: number; mintedAtMs: number }[] = [];
 	// BOUNDED, not sequential and not `Promise.all` — the same shape, and the same
 	// SWEEP_CONCURRENCY, as the queued-runs poll in dispatch-tick.
 	//
@@ -211,6 +218,9 @@ export async function reapJitRunners(
 				liveUnits.has(r.name) && parsed?.jobId != null && opts.queuedJobIds?.has(parsed.jobId)
 					? parsed
 					: null;
+			if (stranded?.jobId != null && r.busy === false) {
+				idleBeside.push({ repo, jobId: stranded.jobId, mintedAtMs: stranded.mintedAtMs });
+			}
 			// IDLE TOO LONG (#116): live, positively idle (`busy === false`, never
 			// an absent field), and older than any listener that was ever going to
 			// get a job. The unit backstop is five days now; this is the bound an
@@ -294,7 +304,7 @@ export async function reapJitRunners(
 				(unreachable.length ? `, skipped nodes ${unreachable.join(',')}` : '')
 		);
 	}
-	return { reaped, kept, unreachable, observed };
+	return { reaped, kept, unreachable, observed, idleBeside };
 }
 
 /**

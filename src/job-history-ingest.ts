@@ -11,6 +11,9 @@ import {
 import { forcedLifted, loadProbeLedger, probeRuns } from './job-history-probe-ledger.js';
 import { WARM_PREFIX, parseJitName } from './lib/jit-naming.js';
 import { jobPhases, stepFailure, type GhJob } from './job-history-phases.js';
+import { matrixReleasedAt } from './lib/matrix-hold.js';
+import { matrixCapKey, readMatrixCaps, type MatrixCapRow } from './runners/matrix-cap-record.js';
+import { logger } from './host.js';
 
 /**
  * The job-phase/step-failure derivation (`jobPhases`/`stepFailure`/`GhJob`)
@@ -194,6 +197,21 @@ export async function ingestRuns(
 	 * never on an ordinary poll.
 	 */
 	let knownJobIds: Set<number> | null = null;
+	/** The dispatcher's learned matrix caps, read once per call and only if a run needs them. */
+	let caps: Map<string, MatrixCapRow> | null = null;
+	const learnedCaps = (): Map<string, MatrixCapRow> => {
+		if (caps) return caps;
+		try {
+			caps = readMatrixCaps(Date.now()).caps;
+		} catch (err) {
+			logger.warn(
+				`[job-history] could not read the learned matrix caps (${(err as Error).message}): ` +
+					'capped legs are aged from their creation this tick'
+			);
+			caps = new Map();
+		}
+		return caps;
+	};
 	// OLDEST FIRST, and this is the difference between deferral and STARVATION.
 	//
 	// The listing arrives newest-first. Spending the budget in that order serves
@@ -293,6 +311,11 @@ export async function ingestRuns(
 			continue;
 		}
 		const origin = probeRuns.get(id);
+		// A capped matrix leg waits from its release, not its creation (#294).
+		const released = matrixReleasedAt(
+			(body.jobs ?? []).filter((j): j is GhJob & { id: number } => typeof j.id === 'number'),
+			(family) => learnedCaps().get(matrixCapKey(repo, id, family))?.cap
+		);
 		for (const j of body?.jobs ?? []) {
 			if (!j.runner_name || !j.started_at || !j.completed_at || typeof j.id !== 'number') continue;
 			if (forced) {
@@ -303,7 +326,14 @@ export async function ingestRuns(
 			const start = Date.parse(j.started_at);
 			const end = Date.parse(j.completed_at);
 			if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
-			const created = j.created_at ? Date.parse(j.created_at) : NaN;
+			const createdAt = j.created_at ? Date.parse(j.created_at) : NaN;
+			const releasedAt = released.get(j.id);
+			const created =
+				releasedAt !== undefined && Number.isFinite(createdAt) && releasedAt > createdAt
+					? releasedAt
+					: createdAt;
+			const matrixHeldSec =
+				created > createdAt ? Math.round((created - createdAt) / 1000) : undefined;
 			// A dependent job (`needs:`) is CREATED only once it is eligible, so this
 			// is genuine runner-wait rather than time spent waiting on an upstream
 			// job — verified against 270 jobs on 2026-08-25, where `deploy` sat at a
@@ -370,6 +400,7 @@ export async function ingestRuns(
 				startedAt: j.started_at,
 				durationSec: Math.round((end - start) / 1000),
 				queueSec,
+				...(matrixHeldSec ? { matrixHeldSec } : {}),
 				...jobPhases(j, start, end),
 				...stepFailure(j, start, end),
 				conclusion: j.conclusion ?? 'unknown',

@@ -212,6 +212,22 @@ test('a live idle JIT past the grace beside its still-queued job is released', a
 	});
 	assert.deepEqual(h.deleted, [1]);
 	assert.equal(r.reaped, 1);
+	// The evidence matrix-cap.ts learns a max-parallel cap from (#294).
+	assert.deepEqual(
+		r.idleBeside.map((e) => [e.repo, e.jobId]),
+		[['WolffM/hadoku-bomberman', 120610233720]]
+	);
+});
+
+test('an idle JIT whose job is no longer queued is no cap evidence', async () => {
+	const unit = jobName('hokon', 120610233720, mins(15));
+	const h = harness({ runners: [{ id: 1, name: unit, busy: false }], liveUnits: [unit] });
+	const r = await reapJitRunners(['WolffM/hadoku-bomberman'], ['hokon'], 'tok', h.gh, h.sh, {
+		nowMs: NOW,
+		queuedJobIds: new Set([999]),
+	});
+	// MUTATION: record every idle unit and this names job 120610233720.
+	assert.deepEqual(r.idleBeside, []);
 });
 
 /**

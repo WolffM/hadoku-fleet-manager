@@ -120,6 +120,13 @@ export interface JobRecord {
 	 */
 	queueSec?: number;
 	/**
+	 * Seconds of the wait the job's OWN RUN imposed, left out of `queueSec`: a
+	 * leg of a matrix family whose `max-parallel` cap the dispatcher learned
+	 * (matrix-cap.ts, #294) waits from its release, not its creation. Absent
+	 * for every other job. `queueSec + matrixHeldSec` is creation -> start.
+	 */
+	matrixHeldSec?: number;
+	/**
 	 * Of `queueSec`, the part the DISPATCHER owns: job created -> runner minted.
 	 *
 	 * Only present for a job served by a `jit-` runner, because the mint time is

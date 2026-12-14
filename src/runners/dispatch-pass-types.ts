@@ -64,6 +64,13 @@ export interface DispatchPassInput {
 	 */
 	runningJobs?: readonly RunningJob[];
 	/**
+	 * Queued matrix legs the producer withheld because their run's
+	 * `max-parallel` is full (matrix-cap.ts, #294). Never minted for, but
+	 * still QUEUED: the reap reads a unit minted for one as beside its
+	 * still-queued job, which is the evidence the cap is learned from.
+	 */
+	capHeldJobIds?: readonly number[];
+	/**
 	 * `placementFingerprint` for one job's labels, from the tick that owns the
 	 * probe backoff — stamped on the decision log's rows (`decision-log.ts`)
 	 * so a row says whether the nodes that could take the job had changed.

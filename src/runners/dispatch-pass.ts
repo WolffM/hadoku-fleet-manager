@@ -34,6 +34,7 @@ import {
 	type LiveJitUnit,
 } from './ephemeral-exec-jit.js';
 import { reapJitRunners, stopFinishedUnits } from './ephemeral-exec-reap.js';
+import { CAP_EVIDENCE_MS, noteIdleBeside } from './matrix-cap.js';
 import { FINISHED_TTL_MS, finishedRunners, forgetFinishedRunner } from './dispatch-hint.js';
 import { readFinishedRunners } from './finished-runner-log.js';
 import { REAP_INTERVAL_MS } from '../lib/jit-reap-cadence.js';
@@ -154,10 +155,13 @@ export async function runDispatchPass(
 					nowMs,
 					// Only jobs READ as queued this tick: a held entry is the last
 					// listing's word, and releasing a unit is not done on hearsay.
-					queuedJobIds: new Set(fresh.map((p) => p.jobId)),
+					queuedJobIds: new Set([...fresh.map((p) => p.jobId), ...(input.capHeldJobIds ?? [])]),
 				})
 			);
 			reaped = res.reaped;
+			for (const e of res.idleBeside) {
+				if (nowMs - e.mintedAtMs >= CAP_EVIDENCE_MS) noteIdleBeside(e.repo, e.jobId, nowMs);
+			}
 			for (const o of res.observed) reapBook.set(o.repo, { listedAtMs: nowMs, heldJit: o.heldJit });
 		} else {
 			reaped = 0;

@@ -53,7 +53,14 @@ node's refusal, rather than as an outage: it is still a finding, and the fix
 is a placement rule or a missing label. A job that waits because every node
 that could take it is already running work is reported as saturated, not as
 an outage, while the dispatcher keeps starting jobs elsewhere. If that wait
-passes the long ceiling, it is a finding again.
+passes the long ceiling, it is a finding again. A matrix job held back by its
+own run's `max-parallel` is the run waiting on itself, not the fleet: once
+GitHub has left one of the fleet's runners idle beside such a job, the
+dispatcher stops minting for the rest of that family until a slot frees, and
+job history counts each one's wait from the moment a sibling finished. A
+queue-health sweep that cannot finish its reads in time, as in a network
+outage, stops reading and reports which repos it could not read, rather than
+being killed with nothing to say.
 
 **When most of the fleet goes dark at once.** If at least three claws, and
 at least half of those in service, stop answering for two fast-loop passes in

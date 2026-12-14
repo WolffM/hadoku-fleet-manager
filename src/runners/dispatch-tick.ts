@@ -29,6 +29,7 @@ import { noteTick } from '../lib/liveness.js';
 import { subCadence } from '../lib/every.js';
 import { withGhCaller } from '../gh-budget.js';
 import { runDispatchPass } from './dispatch-pass.js';
+import { announceCapHeld, capHeldLegs, type CapHeldLeg } from './matrix-cap.js';
 import { type DispatchPassResult, type RunningJob } from './dispatch-pass-types.js';
 import { SWEEP_CONCURRENCY, mapConcurrent } from '../lib/concurrency.js';
 import {
@@ -198,6 +199,8 @@ export async function runDispatchTick(
 	const polledOk = new Set<string>();
 	/** Past the age gate but with no job waiting — held by concurrency or a dependency. */
 	const blockedRuns: string[] = [];
+	/** Queued legs not minted for: their run's `max-parallel` is full (matrix-cap.ts, #294). */
+	const capHeld: ({ repo: string; runId: number } & CapHeldLeg)[] = [];
 	const runningJobs: RunningJob[] = [];
 	/** `repo#runId` of every candidate this tick, probed or backed off. */
 	const candidateKeys = new Set<string>();
@@ -423,7 +426,7 @@ export async function runDispatchTick(
 		// what it asked for. A run's own `queued` answers neither question.
 		await Promise.all(
 			candidates.map(async ({ r, isPending }) => {
-				type JobsResponse = { jobs?: QueuedJob[] } | null;
+				type JobsResponse = { jobs?: QueuedJob[]; total_count?: number } | null;
 				const key = `${repo}#${r.id}`;
 				candidateKeys.add(key);
 				const held = probeBackoff.get(key);
@@ -501,10 +504,19 @@ export async function runDispatchTick(
 						});
 					}
 				}
-				const waiting = waitingJobs(r, jobs.jobs, isPending);
+				// A LEG ITS OWN RUN'S `max-parallel` HOLDS is not minted for (#294).
+				const capped = capHeldLegs(repo, r.id, jobs.jobs, {
+					nowMs,
+					whole: typeof jobs.total_count === 'number' && jobs.jobs.length >= jobs.total_count,
+				});
+				for (const h of capped) capHeld.push({ repo, runId: r.id, ...h });
+				const heldIds = new Set(capped.map((h) => h.id));
+				const allWaiting = waitingJobs(r, jobs.jobs, isPending);
+				const waiting = allWaiting.filter((j) => !heldIds.has(j.id));
 				if (strandedKeys.has(key)) {
+					// Judged on every waiting leg: a held leg is still one a node must carry.
 					strandedVerdicts.set(key, {
-						servable: anyNodeCanTake(input.nodes, repo, waiting),
+						servable: anyNodeCanTake(input.nodes, repo, allWaiting),
 						probedAtMs: nowMs,
 					});
 				}
@@ -520,6 +532,8 @@ export async function runDispatchTick(
 					// nothing waiting means it moved on since. Forget it rather than
 					// re-probe it every tick or call it blocked.
 					if (omitted) forgetUnfiltered(repo, r.id);
+					// Every waiting leg is its own run's to release: not blocked.
+					else if (capped.length) return;
 					// A pending run with nothing waiting is held by its own group or
 					// not old enough yet. Neither is news; queue-health reports both.
 					else if (!isPending) blockedRuns.push(`${repo}#${r.id}`);
@@ -612,6 +626,7 @@ export async function runDispatchTick(
 			// alone, nothing can overtake them and the pass has nothing to do.
 			pending: pending.length ? [...pending, ...heldPending] : pending,
 			runningJobs,
+			capHeldJobIds: capHeld.map((h) => h.id),
 			fingerprintFor: (repo, labels) => placementFingerprint(input.nodes, repo, [labels]),
 			repos: input.repos,
 			labelsFor: input.labelsFor,
@@ -663,6 +678,7 @@ export async function runDispatchTick(
 			);
 		}
 	}
+	announceCapHeld(capHeld);
 	if (blockedRuns.length) {
 		logger.info(
 			`[dispatch-tick] ${blockedRuns.length} queued run(s) have no job waiting for a runner ` +

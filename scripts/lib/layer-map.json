@@ -73,6 +73,11 @@
     "why": "Wave shrink-1 lane B split of decision-log.ts (800-line ceiling): the row types (decision-log-types.ts), the per-path row builders (decision-log-record.ts) and the day-file storage (decision-log-storage.ts). Same state shape as decision-log.ts itself, which re-exports every name here \u2014 explicit, since the directory catch-all below would otherwise place these as ci-scheduling/domain and make decision-log.ts's own import of them a layer violation."
   },
   {
+    "glob": "src/runners/matrix-cap-record.ts",
+    "layer": "state",
+    "why": "One writer (matrix-cap.ts, the dispatcher's learned max-parallel caps), read back by the dispatcher after a restart and by job-history-ingest.ts (#294). State, like job-queued-log.ts; the runners/ catch-all would make job history import ci-scheduling."
+  },
+  {
     "glob": "src/runners/job-queued-log.ts",
     "layer": "state",
     "why": "One-writer day files of each workflow_job queued delivery's receipt (mgmt-api writes, ci:queue-health reads). State, like decision-log-storage.ts; the runners/ catch-all would place it in ci-scheduling and make scripts/check-queue-health.mjs (observation) import a domain."
@@ -702,6 +707,11 @@
     "glob": "src/lib/ci-runner-values.ts",
     "layer": "config",
     "why": "Wave clean-1 lane C/D (cut (iii)): FLEET_VALUE, moved out of ci-runner-fallback.ts (ci-scheduling) because scripts/check-label-floor.mjs (observation) reads the same literal and neither domain can host the other's import legally \u2014 same shape as fleet-vocabulary.ts above."
+  },
+  {
+    "glob": "src/lib/matrix-hold.ts",
+    "layer": "config",
+    "why": "The pure max-parallel family/peak rule (#268, #294), read by queue-health (observation), the dispatcher (ci-scheduling) and job history: moved down so all three read one copy."
   },
   {
     "glob": "src/lib/queue-thresholds.ts",

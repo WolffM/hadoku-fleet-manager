@@ -7,6 +7,7 @@
  * is a rule nobody has tested.
  */
 import { READ_ATTEMPTS, describeReadFailure } from './read-retry-policy.mjs';
+import { WEDGED_JOB_SECONDS } from '../../dist/lib/queue-thresholds.js';
 
 /**
  * Seconds a run may sit queued before the fleet is called broken.
@@ -160,16 +161,8 @@ export function isSaturated(queuedJobs, runners, { isBackstop = () => false } = 
 	});
 }
 
-/**
- * How long a job may hold a claw before the claw counts as WEDGED rather than
- * busy: GitHub's default `timeout-minutes`, 360. A job's own timeout is not in
- * the jobs API (and is often an expression, e.g. cardtable's `45 || 75`), so
- * this is the ceiling every job without a longer one runs under. No claw job
- * in the fleet declares longer: cardtable's longest is 90, and the one job
- * that does (watchparty ingest, 490) runs on the backstop, which saturation
- * already leaves out.
- */
-export const WEDGED_JOB_SECONDS = 360 * 60;
+/** In src/lib/queue-thresholds.ts since the matrix-hold rule moved there (#294). */
+export { WEDGED_JOB_SECONDS };
 
 /**
  * Why a SATURATED run past the stuck ceiling may still be an outage: the busy

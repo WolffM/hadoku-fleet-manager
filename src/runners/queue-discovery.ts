@@ -173,6 +173,9 @@ export interface QueuedJob {
 	created_at?: string;
 	/** The runner GitHub assigned the job to; absent until it is assigned. */
 	runner_name?: string | null;
+	/** When it started and ended: a matrix family's peak is read from these (matrix-hold.ts). */
+	started_at?: string | null;
+	completed_at?: string | null;
 }
 
 /**

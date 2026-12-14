@@ -15,7 +15,8 @@ import { join } from 'node:path';
 
 import { tempDir } from './test-tmpdir.mjs';
 import { BUILT, REPO, stateWithDecisions, sweep } from './queue-health-fixtures.mjs';
-import { applyMatrixHold, matrixFamily, matrixHold } from './queue-matrix-hold.mjs';
+import { applyMatrixHold } from './queue-matrix-hold.mjs';
+import { matrixFamily, matrixHold } from '../../dist/lib/matrix-hold.js';
 import { queuedSinceOf, WEDGED_JOB_SECONDS } from './queue-health.mjs';
 
 const LANE = ['self-hosted', 'hadoku-builder', 'jdk21', 'lane-forge'];
