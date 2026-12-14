@@ -993,32 +993,22 @@ java21_try() {
 # shellcheck disable=SC2046
 say java21 $(java21_try)
 
-# --- docker: BUILD an image, then read a file back out of it ----------------
+# --- docker: BUILD an image, read a file back out of it, and RUN it -----------
 #
 # What brave-quartet's publish-server-image job needs (src/lib/capability-registry-label.ts
-# `docker`): a daemon this user can reach, buildx, and a storage driver that
-# round-trips a layer. `docker info` alone passes on a daemon that cannot
-# build. FROM scratch and a build-context file, so the probe needs no
-# registry and no network. Runs as the ci user, so on a cut-over node it
-# proves the ROOTLESS daemon, through the context a job uses too.
+# `docker`): a daemon this user can reach, buildx, a storage driver that
+# round-trips a layer, and a runtime that STARTS a container. `docker info`
+# alone passes on a daemon that cannot build; build + create + cp passed on
+# claw-1/2, which could start none (#267: /proc hidepid, so runc read no bus
+# owner, took itself for root, and polkit refused its scope). FROM scratch,
+# a build-context file and `--init` (docker's static init is what runs): no
+# registry, no network. Runs as the ci user, through the context a job uses.
 docker_try() {
-	if ! command -v docker >/dev/null 2>&1; then
-		printf 'no no-cli'
-		return
-	fi
-	if ! docker info >/dev/null 2>&1; then
-		printf 'no no-daemon'
-		return
-	fi
-	if ! docker buildx version >/dev/null 2>&1; then
-		printf 'no no-buildx'
-		return
-	fi
+	command -v docker >/dev/null 2>&1 || { printf 'no no-cli' && return; }
+	docker info >/dev/null 2>&1 || { printf 'no no-daemon' && return; }
+	docker buildx version >/dev/null 2>&1 || { printf 'no no-buildx' && return; }
 	dk_d=$(mktemp -d 2>/dev/null) || dk_d=""
-	if [ -z "$dk_d" ]; then
-		printf 'no no-tmpdir'
-		return
-	fi
+	[ -n "$dk_d" ] || { printf 'no no-tmpdir' && return; }
 	dk_tag="cap-probe-docker:$$"
 	printf 'DOCKER-PROBE-OK\n' >"$dk_d/probe"
 	printf 'FROM scratch\nCOPY probe /probe\n' >"$dk_d/Dockerfile"
@@ -1029,14 +1019,17 @@ docker_try() {
 	fi
 	dk_c=$(docker create "$dk_tag" /probe 2>/dev/null)
 	dk_out=""
-	[ -n "$dk_c" ] && dk_out=$(docker cp "$dk_c:/probe" - 2>/dev/null | tar -xO 2>/dev/null)
-	[ -n "$dk_c" ] && docker rm -f "$dk_c" >/dev/null 2>&1
+	if [ -n "$dk_c" ]; then
+		dk_out=$(docker cp "$dk_c:/probe" - 2>/dev/null | tar -xO 2>/dev/null)
+		docker rm -f "$dk_c" >/dev/null 2>&1
+	fi
+	dk_why=""
+	dk_run=$(docker run --rm --init --network none "$dk_tag" /sbin/docker-init --version 2>&1) || dk_why=run-failed
+	case "$dk_why:$dk_run" in run-failed:*cgroup*) dk_why=run-cgroup ;; esac
 	docker image rm -f "$dk_tag" >/dev/null 2>&1
 	rm -rf "$dk_d"
-	if [ "$dk_out" != "DOCKER-PROBE-OK" ]; then
-		printf 'no layer-unreadable'
-		return
-	fi
+	[ "$dk_out" = "DOCKER-PROBE-OK" ] || { printf 'no layer-unreadable' && return; }
+	[ -z "$dk_why" ] || { printf 'no %s' "$dk_why" && return; }
 	dk_mode=rootful
 	docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless && dk_mode=rootless
 	# One word: `say` keeps only the first word of the detail.

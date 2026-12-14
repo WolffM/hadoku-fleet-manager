@@ -504,8 +504,12 @@ export const DOCKER_CAPABILITY: Capability = {
 	 * sudo; only the claws given a rootless daemon (`containers: "docker"`,
 	 * claw-8 and claw-5) can build, so this differentiates claws now.
 	 *
-	 * EARNED, never declared: the probe builds FROM scratch with buildx and
-	 * reads the layer back, as the ci user, the way the job does.
+	 * EARNED, never declared: the probe builds FROM scratch with buildx,
+	 * reads the layer back, and STARTS a container from it, as the ci user,
+	 * the way the job does. The start was added 2026-12-14 (fleet-manager#267):
+	 * claw-1 and claw-2 built and copied but could start no container (/proc
+	 * hidepid, so runc's rootless check reads no bus owner and asks the system
+	 * bus, which polkit refuses), and earned docker anyway.
 	 *
 	 * THE CANARY (2026-12-10). The probe's build has no base image, no network
 	 * and no builder container; the job's has all three. publish-server-image
@@ -528,7 +532,7 @@ export const DOCKER_CAPABILITY: Capability = {
 	surface: 'label',
 	verify: 'probe',
 	description:
-		'The CI user can build a docker image with buildx and read it back: rootless on a ' +
+		'The CI user can build a docker image with buildx, read it back and run it: rootless on a ' +
 		'cut-over claw, the system daemon through the docker group before that.',
 	jobProof: {
 		repo: qualifyRepo('brave-quartet'),

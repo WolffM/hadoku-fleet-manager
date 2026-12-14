@@ -1,5 +1,5 @@
 {
-  "scripts/capability-probe.sh": 1189,
+  "scripts/capability-probe.sh": 1182,
   "scripts/check-egress-slices.mjs": 1030,
   "scripts/ci-throttle.sh": 1036,
   "scripts/clean-runner-debris.sh": 821,
