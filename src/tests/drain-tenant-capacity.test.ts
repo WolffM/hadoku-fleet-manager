@@ -8,8 +8,10 @@ import { test } from 'node:test';
 
 import {
 	TENANT_NOTICE_HORIZON_MS,
+	TENANT_REFUSAL,
 	tenantCapacityRefusal,
 	tenantOutWindows,
+	tenantRefusalLine,
 	type DrainDoc,
 	type DrainRecord,
 } from '../runners/drain.js';
@@ -206,4 +208,14 @@ test("a lease's windows: the horizon before its start and its end, never its bod
 		{ from: s, to: Infinity },
 	]);
 	assert.deepEqual(tenantOutWindows(s, s + MIN, 'hosting'), []);
+});
+
+test('the refusal line is found in a string, an Error, or a plain object, never in [object Object]', () => {
+	const line = `${TENANT_REFUSAL} cardtable already has claw-4 out`;
+	const stderr = `\x1b[31m${line}\x1b[0m\nmore detail`;
+	assert.equal(tenantRefusalLine(stderr), line);
+	assert.equal(tenantRefusalLine(new Error(`Command failed: fleet drain\n${line}`)), line);
+	assert.equal(tenantRefusalLine({ reason: line })?.startsWith(TENANT_REFUSAL), true);
+	assert.equal(tenantRefusalLine({ reason: 'disk full' }), null);
+	assert.equal(tenantRefusalLine(undefined), null);
 });

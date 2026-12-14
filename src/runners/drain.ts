@@ -361,8 +361,8 @@ function primariesByTenant(
 }
 
 /** Every drain on `node`, current and planned, as the windows its tenant is kept off it. */
-function heldWindows(node: string, doc: DrainDoc, nowMs: number): Array<Window & { what: string }> {
-	const recs: Array<{ start: number; rec: DrainRecord }> = [];
+function heldWindows(node: string, doc: DrainDoc, nowMs: number): (Window & { what: string })[] {
+	const recs: { start: number; rec: DrainRecord }[] = [];
 	const cur = doc.nodes[node];
 	if (cur && !lapsed(cur, nowMs)) {
 		const since = Date.parse(cur.since);
@@ -392,12 +392,24 @@ function heldWindows(node: string, doc: DrainDoc, nowMs: number): Array<Window &
 export const TENANT_REFUSAL = 'drain: tenant-capacity:';
 
 /**
+ * An error's text as the drain wrote it: a string as is, an Error by its
+ * message, anything else as JSON, never `[object Object]` (which could not
+ * carry the refusal and so would read as some other failure).
+ */
+function errorText(text: unknown): string {
+	if (text == null) return '';
+	if (typeof text === 'string') return text;
+	if (text instanceof Error) return text.message;
+	return JSON.stringify(text) ?? '';
+}
+
+/**
  * The refusal's own line when this error text is `fleet drain`'s tenant
  * refusal, without terminal colour; null for any other failure.
  */
 export function tenantRefusalLine(text: unknown): string | null {
 	// eslint-disable-next-line no-control-regex
-	const plain = String(text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+	const plain = errorText(text).replace(/\x1b\[[0-9;]*m/g, '');
 	const at = plain.indexOf(TENANT_REFUSAL);
 	return at < 0 ? null : plain.slice(at).split('\n')[0];
 }
