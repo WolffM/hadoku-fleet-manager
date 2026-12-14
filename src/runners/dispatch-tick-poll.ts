@@ -21,7 +21,8 @@ import {
 	pendingDisk,
 } from '../lib/dispatch-poll-cache.js';
 import { reasonOf } from './stuck-runs.js';
-import { ZOMBIE_MS, queuedSinceMs } from './queue-discovery.js';
+import { queuedSinceMs } from './queue-discovery.js';
+import { ZOMBIE_MS } from '../lib/queue-thresholds.js';
 import type { QueuedJob, QueuedRun } from './queue-discovery.js';
 
 let pollCacheHydrated = false;

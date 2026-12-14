@@ -6,7 +6,8 @@
  */
 import { ghGet } from '../lib/github-client.js';
 import { SATURATION_QUEUE_SECONDS } from './backstop.js';
-import { jobQueuedSinceMs, runnableJobs, ZOMBIE_MS, type QueuedJob } from './queue-discovery.js';
+import { jobQueuedSinceMs, runnableJobs, type QueuedJob } from './queue-discovery.js';
+import { ZOMBIE_MS } from '../lib/queue-thresholds.js';
 
 /**
  * Past this, a queued run is a ZOMBIE and is NOT queue pressure.

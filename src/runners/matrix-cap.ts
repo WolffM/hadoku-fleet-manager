@@ -37,7 +37,7 @@ import {
 	readMatrixCaps,
 	MATRIX_CAPS_FILE,
 } from './matrix-cap-record.js';
-import { ZOMBIE_MS } from './queue-discovery.js';
+import { ZOMBIE_MS } from '../lib/queue-thresholds.js';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 

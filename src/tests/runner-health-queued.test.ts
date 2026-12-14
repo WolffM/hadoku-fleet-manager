@@ -452,6 +452,32 @@ test('queued: a run with NO jobs at all pings — it was never scheduled', async
 	assert.equal(discordPosts.filter((m) => m.includes('QUEUED')).length, 1);
 });
 
+test('queued: a never-scheduled run past the zombie horizon goes to the ledger, not the channel (#263)', async () => {
+	// vibecheck 47900440357: born in GitHub's 2026-12-07 19:25Z scheduling stall,
+	// zero jobs ever, posted again every day 12-07..12-11. MUTATION: drop the
+	// zombie branch and this posts.
+	installFetch({
+		runners: {
+			runners: [{ id: 1, name: 'hokon', status: 'online', busy: false, labels: hokonLabels() }],
+		},
+		runs: {
+			workflow_runs: [
+				{
+					id: 81,
+					display_title: 'vibeCheck',
+					created_at: minutesAgo(25 * 60),
+					status: 'queued',
+					html_url: 'https://gh/run/81',
+				},
+			],
+		},
+		jobs: { jobs: [] },
+	});
+	await tick('tok');
+	assert.equal(discordPosts.filter((m) => m.includes('QUEUED')).length, 0);
+	assert.ok(quietRecords.some((m) => m.includes('has NO jobs at all')));
+});
+
 test('queued: a job whose labels cannot be read is NOT treated as covered', async () => {
 	// Same rule as assert_region's "rows with no readable ZIP FAIL rather than
 	// pass": silence is what this check exists to end, so an unreadable answer

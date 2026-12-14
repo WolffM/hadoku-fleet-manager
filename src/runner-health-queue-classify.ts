@@ -50,6 +50,8 @@ export interface QueueVerdict {
 	 * otherwise, and the caller falls back to the run's age.
 	 */
 	waitedMin?: number;
+	/** The run has NO jobs: GitHub never scheduled it. */
+	unscheduled?: true;
 }
 
 /**
@@ -150,6 +152,7 @@ export async function classifyQueuedRun(
 		return {
 			covered: false,
 			reason: 'the run has NO jobs at all — GitHub has not scheduled it.',
+			unscheduled: true,
 		};
 	const waiting = detail.jobs.filter((j) => j.status === 'queued' || !j.started_at);
 	// Jobs exist and every one has been picked up. The run listing lags job state

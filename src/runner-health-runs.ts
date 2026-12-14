@@ -17,6 +17,7 @@ import { selfHostname } from './lib/runner-health-shared.js';
 import { getFleetProbeSnapshot } from './fleet-probe-store.js';
 import type { TickReport } from './runner-health-snapshot.js';
 import { STUCK_MINUTES, stepAllowance } from './runner-health-step-allowance.js';
+import { ZOMBIE_MS } from './lib/queue-thresholds.js';
 
 /**
  * Minutes a job may sit queued before it counts toward `queuedStale`.
@@ -304,7 +305,14 @@ export async function checkRunsAndFailover(
 					`⏱ **runners** on \`${selfHostname()}\`: \`${short}\` — ${wf}\`${title}\` has been ` +
 					`${queuedFor} — ${verdict.reason}` +
 					`\n${run.html_url}`;
-				if (verdict.covered) quietRecorder(line, 'runner-health');
+				// A NEVER-SCHEDULED run past the zombie horizon is a zombie here too
+				// (#263). vibecheck 47900440357, born in GitHub's 12-07 19:25Z
+				// scheduling stall, stayed `queued` with zero jobs and was posted
+				// again every day (12-07..12-11) until newer runs pushed it off the
+				// listing. It was posted loud once, at the warn threshold; past
+				// ZOMBIE_MS nothing will ever schedule it and the ledger keeps it.
+				const zombie = verdict.unscheduled === true && ageMin * 60_000 > ZOMBIE_MS;
+				if (verdict.covered || zombie) quietRecorder(line, 'runner-health');
 				else await alertOnce(`queued:${run.html_url}`, line, ADVISORY_REPAGE_MS);
 				continue;
 			}

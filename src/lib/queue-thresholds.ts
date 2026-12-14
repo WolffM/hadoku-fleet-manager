@@ -30,3 +30,34 @@ export const MAX_QUEUED_MS = 3_600_000;
  * already leaves out.
  */
 export const WEDGED_JOB_SECONDS = 360 * 60;
+
+/**
+ * Past THIS, a stuck run is a ZOMBIE rather than merely stranded.
+ *
+ * ONE BOUNDARY, ONE NAME. `scripts/lib/queue-health.mjs` splits the same
+ * population with `ZOMBIE_SECONDS`, and the two must agree or the gate reports
+ * a run as recoverable that the dispatcher will never mint for —
+ * `queue-discovery.test.ts` asserts the equality rather than trusting it.
+ *
+ * `MAX_QUEUED_MS` answers "is this still waiting for capacity". It is not the
+ * same question as "could this ever run again", and conflating them is what
+ * left six serviceable runs orphaned by the egress outage of 2026-09-07: the
+ * control plane was down 2h04m, everything queued during it aged past the
+ * one-hour ceiling, and the dispatcher then refused them FOREVER. They were not
+ * stuck in the sense that constant means — nothing was wrong with them at all,
+ * and each ran green the moment it was re-queued by hand.
+ *
+ * So a stuck run inside this window is offered the SAME jobs probe a mintable
+ * run gets, and the answer decides it: a run with a queued job is STARVED and
+ * gets minted for; a run with none is UNSERVABLE and is left alone. That is not
+ * a new judgement, it is the one `runnableJobs` already makes for every
+ * candidate — the bug was never asking.
+ *
+ * 24 hours, and the ceiling is what keeps the pilot's treadmill dead. The two
+ * runs `MAX_QUEUED_MS` was written for (2026-08-17, 2026-08-19) are 488 h and
+ * 457 h old, so they are excluded by AGE before any call is made for them —
+ * they cost nothing to keep refusing. They are also excluded a second time on
+ * the merits: both report `total_count: 0` jobs, which is why nothing was ever
+ * going to pick them up and why minting for them burned a slot an hour.
+ */
+export const ZOMBIE_MS = 86_400_000;

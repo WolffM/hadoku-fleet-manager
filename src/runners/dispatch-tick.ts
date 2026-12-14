@@ -37,12 +37,12 @@ import {
 	deriveHotRepos,
 	observedQueuedSinceMs,
 	MIN_QUEUED_MS,
-	ZOMBIE_MS,
 	mintableRuns,
 	reposDue,
 	runnableJobs,
 } from './queue-discovery.js';
 import type { QueuedJob, QueuedRun } from './queue-discovery.js';
+import { ZOMBIE_MS } from '../lib/queue-thresholds.js';
 import { runnerTarballUrl } from './ephemeral-exec-jit.js';
 import {
 	omittedByFilter,

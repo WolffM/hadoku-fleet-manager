@@ -12,7 +12,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
  * TWO LAYERS, ONE BOUNDARY.
  *
  * The dispatcher decides what to MINT for (`ZOMBIE_MS` in
- * `src/runners/queue-discovery.ts`); this gate decides what to REPORT as
+ * `src/lib/queue-thresholds.ts`, which runner-health reads too since #263); this gate decides what to REPORT as
  * stranded rather than as a permanent zombie (`ZOMBIE_SECONDS`, beside this
  * file). Both were written on 2026-09-07, independently, and agreed at 24 h by
  * luck rather than by construction.
@@ -28,9 +28,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
  * node-identity guard reads the tree instead of linking against it.
  */
 test('the mint ceiling and the report ceiling are the same instant', () => {
-	const src = readFileSync(resolve(ROOT, 'src', 'runners', 'queue-discovery.ts'), 'utf8');
+	const src = readFileSync(resolve(ROOT, 'src', 'lib', 'queue-thresholds.ts'), 'utf8');
 	const m = /export const ZOMBIE_MS = ([0-9_]+);/.exec(src);
-	assert.ok(m, 'ZOMBIE_MS must stay a literal in queue-discovery.ts for this guard to read');
+	assert.ok(m, 'ZOMBIE_MS must stay a literal in queue-thresholds.ts for this guard to read');
 	const zombieMs = Number(m[1].replace(/_/g, ''));
 	assert.equal(
 		zombieMs,
