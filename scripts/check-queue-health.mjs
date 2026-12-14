@@ -90,11 +90,10 @@ import {
 	readRuns,
 	readUnfiltered,
 } from './lib/queue-run-reads.mjs';
-import { createReadGuard } from './lib/queue-read-guard.mjs';
+import { couldNotLook, createReadGuard } from './lib/queue-read-guard.mjs';
 import { describeUnplaceable, markUnplaceable } from './lib/queue-unplaceable.mjs';
 import { markAdmissionFull } from './lib/queue-admission-full.mjs';
 import { applyMatrixHold, describeMatrixHeld } from './lib/queue-matrix-hold.mjs';
-import { isRateLimitFailure } from './lib/gh-reserve.mjs';
 
 const JSON_OUT = process.argv.includes('--json');
 // One stdout discipline, shared — see lib/emit.mjs. `emit` is the ONLY write
@@ -112,11 +111,20 @@ function sleepSync(ms) {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Every read's retry and the sweep-wide rate-limit stop: lib/queue-read-guard.mjs. */
+/**
+ * No read STARTS past this, counted from the process's start. The cron's cap is
+ * 120 s and a read in flight may still take 2 x READ_TIMEOUT_MS + RETRY_DELAY_MS
+ * (41 s), so 55 s leaves ~24 s for start-up and the verdict. A healthy sweep
+ * takes ~20 s (fleet-manager#215).
+ */
+const SWEEP_DEADLINE_MS = 55_000;
+
+/** Every read's retry, the sweep-wide rate-limit stop and the deadline: lib/queue-read-guard.mjs. */
 const guard = createReadGuard({
 	timeoutMs: READ_TIMEOUT_MS,
 	retryDelayMs: RETRY_DELAY_MS,
 	sleepSync,
+	deadlineAt: performance.timeOrigin + SWEEP_DEADLINE_MS,
 });
 const guardedRead = guard.read;
 
@@ -197,7 +205,7 @@ async function readJobsOnce(repo, id) {
 async function readJobs(repo, id) {
 	const read = await guard.readAsync(repo, `jobs for run ${id}`, () => readJobsOnce(repo, id));
 	if (read.ok) return read.created;
-	if (isRateLimitFailure(read.reason)) {
+	if (couldNotLook(read)) {
 		unreadable.push({ repo, reason: `jobs for run ${id}: ${read.reason}` });
 	} else {
 		log(`  could not read jobs for ${repo} run ${id}: ${read.reason} — counted as fleet work`);
@@ -241,7 +249,7 @@ function repoRunners(repo) {
 	let runners;
 	if (read.ok) {
 		runners = read.created;
-	} else if (isRateLimitFailure(read.reason)) {
+	} else if (couldNotLook(read)) {
 		unreadable.push({ repo, reason: `runners: ${read.reason}` });
 		runners = undefined;
 	} else {
@@ -269,7 +277,7 @@ function repoRunningJobs(repo) {
 	if (read.ok) {
 		jobs = read.created;
 	} else {
-		if (isRateLimitFailure(read.reason)) {
+		if (couldNotLook(read)) {
 			unreadable.push({ repo, reason: `in-progress jobs: ${read.reason}` });
 		} else {
 			log(`  could not read in-progress jobs for ${repo}: ${read.reason} — counted as wedged`);

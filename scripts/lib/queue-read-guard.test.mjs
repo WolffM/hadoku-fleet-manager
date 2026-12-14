@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { createReadGuard } from './queue-read-guard.mjs';
+import { couldNotLook, createReadGuard } from './queue-read-guard.mjs';
 import { readQueuedWithRetryAsync } from './queue-health.mjs';
 import { ghApi } from './queue-run-reads.mjs';
 import { tempDir } from './test-tmpdir.mjs';
@@ -78,4 +78,35 @@ test('a gh that fails rejects with its exit status and stderr, so the reason nam
 	} finally {
 		process.env.PATH = path;
 	}
+});
+
+test('no read starts past the deadline, and each skipped one is could-not-look with the reason', async () => {
+	// 2026-12-08 22:02:24Z: a controller network outage made every read cost its
+	// full timeout twice and the cron killed the sweep at 120 s with EMPTY stdout.
+	let clock = 1_000;
+	const guard = createReadGuard({
+		timeoutMs: 1000,
+		retryDelayMs: 0,
+		sleepSync: () => {},
+		deadlineAt: 2_000,
+		now: () => clock,
+	});
+	let asked = 0;
+	const before = await guard.readAsync('WolffM/a', 'queued listing', async () => ++asked);
+	assert.deepEqual(before, { ok: true, created: 1 });
+	assert.equal(couldNotLook(before), false);
+	clock = 2_000;
+	const late = await guard.readAsync('WolffM/b', 'queued listing', async () => ++asked);
+	const lateSync = guard.read('WolffM/c', 'runners listing', () => ++asked);
+	// MUTATION: drop the deadline check and `asked` is 3.
+	assert.equal(asked, 1);
+	assert.match(late.reason, /deadline passed .* queued listing not attempted/);
+	assert.match(lateSync.reason, /runners listing not attempted/);
+	assert.equal(couldNotLook(late), true);
+	assert.equal(couldNotLook(lateSync), true);
+});
+
+test('a blip is not could-not-look, a rate limit is', () => {
+	assert.equal(couldNotLook({ ok: false, reason: 'exit 1: HTTP 502 (attempt 2/2)' }), false);
+	assert.equal(couldNotLook({ ok: false, reason: RATE_LIMIT.stderr }), true);
 });
