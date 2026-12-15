@@ -460,3 +460,34 @@ test('a declared node that grows a witness sensor is told to drop the declaratio
 	);
 	assert.match(fs[0].why, /hwmon\.1\.k10temp\.Tccd1/);
 });
+
+void test('a STORED record judged with its manifest entry re-derives the bootcamp pointer (node-status, 2026-12-14)', async () => {
+	// node-status judged the stored record (which never carries the pointer)
+	// and reported "no $capabilities record" on all eight claws, each of which
+	// had one. Given `machine`, the pointer now comes from its $capabilities.
+	const { CLAW1, facetOf } = await import('./doctor-fixtures.mjs');
+	const { healthRecord } = await import('./doctor-facet.mjs');
+	const stored = healthRecord(facetOf(CLAW1));
+	assert.equal(stored.bootcamp, undefined, 'the stored record carries no pointer');
+	const bootcamp = (machine) =>
+		find(doctorFindings(stored, { nowMs: NOW, machine }), 'bootcamp-record').map((f) => f.status);
+	const daysBefore = (d) => new Date(NOW - d * 86_400_000).toISOString();
+	const fresh = { $capabilities: { at: daysBefore(1), earned: ['node'], unearned: [] } };
+	const stale = { $capabilities: { at: daysBefore(400), earned: [] } };
+	assert.deepEqual(bootcamp(fresh), []);
+	// What must still fire: a node with no record, and one whose record is stale.
+	assert.deepEqual(bootcamp({}), ['missing']);
+	assert.equal(bootcamp(stale).length, 1);
+	assert.notDeepEqual(bootcamp(stale), ['missing']);
+	// No manifest entry at all (provision-plan's case) is judged as before: missing.
+	assert.deepEqual(bootcamp(undefined), ['missing']);
+	// A pointer the caller attached wins over the manifest.
+	const attached = {
+		...stored,
+		bootcamp: { from: '$capabilities', at: null, why: 'caller said so' },
+	};
+	assert.match(
+		find(doctorFindings(attached, { nowMs: NOW, machine: fresh }), 'bootcamp-record')[0].why,
+		/caller said so/
+	);
+});

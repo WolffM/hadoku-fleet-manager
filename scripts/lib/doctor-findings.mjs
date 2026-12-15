@@ -70,6 +70,7 @@
 import { BLOCKING } from './preflight.mjs';
 
 import { f } from './doctor-findings-record.mjs';
+import { bootcampPointer } from './doctor-facet.mjs';
 import { thermalFindings } from './doctor-findings-thermal.mjs';
 import { watchdogFindings } from './doctor-findings-watchdog.mjs';
 import { storageFindings } from './doctor-findings-storage.mjs';
@@ -127,12 +128,21 @@ import { qualifyFindings } from './doctor-findings-qualify.mjs';
  * inline.
  *
  * `machine` is the node's manifest entry, for the few judgements that take a
- * DECLARED fact as well as an observed one (only `thermal.noDieTemperature`
- * today). Absent, every judge is as strict as it ever was, which is right for
- * `provision-plan`, whose node is not in the manifest yet.
+ * DECLARED fact as well as an observed one: `thermal.noDieTemperature`, and
+ * `$capabilities` for the bootcamp pointer. Absent, every judge is as strict as
+ * it ever was, which is right for `provision-plan`, whose node is not in the
+ * manifest yet.
+ *
+ * THE BOOTCAMP POINTER IS DERIVED HERE when the record has none. A STORED
+ * record never carries it (`healthRecord` strips it, see `bootcampPointer`),
+ * so a reader that judged the stored record without re-attaching it reported
+ * "no $capabilities record" for every node: `fleet node-status` did, for all
+ * eight claws on 2026-12-14, while every one of them had a record dated that
+ * day or the day before. Given `machine`, the pointer comes from its
+ * `$capabilities`; a pointer the caller already attached wins.
  *
  * @param {ReturnType<healthFacet>} health
- * @param {{nowMs?: number, machine?: {thermal?: {noDieTemperature?: boolean}}}} [opts]
+ * @param {{nowMs?: number, machine?: {thermal?: {noDieTemperature?: boolean}, $capabilities?: object | null}}} [opts]
  */
 export function doctorFindings(health, { nowMs = Date.now(), machine } = {}) {
 	if (!health || health.reachable === false) {
@@ -147,6 +157,8 @@ export function doctorFindings(health, { nowMs = Date.now(), machine } = {}) {
 		];
 	}
 
+	if (machine && health.bootcamp === undefined)
+		health = { ...health, bootcamp: bootcampPointer(machine.$capabilities ?? null) };
 	return [
 		...thermalFindings(health, machine?.thermal),
 		...clockFindings(health),
