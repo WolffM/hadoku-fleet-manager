@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { mintEphemeralRunner } from '../runners/ephemeral-exec-jit.js';
 import { buildSpawnPlan, buildWarmSpawnPlan } from '../runners/ephemeral-mint.js';
 import { JIT_UNIT_MAX_SEC } from '../runners/ephemeral-slice.js';
+import { SLOT_NS_HELPER } from '../lib/node-users.js';
 import {
-	SLOT_NS_HELPER,
 	slotNsAssignment,
 	slotNsName,
 	slotNsProvisioned,

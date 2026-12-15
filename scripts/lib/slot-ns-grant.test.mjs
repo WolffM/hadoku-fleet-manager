@@ -22,7 +22,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HELPER = join(ROOT, 'deploy', 'slot-ns', 'fleet-slot-ns');
 const INSTALL = join(ROOT, 'deploy', 'slot-ns', 'install.sh');
-const { SLOT_NS_HELPER, SHARED_CARGO_HOME } = await import('../../dist/runners/slot-ns.js');
+const { SHARED_CARGO_HOME } = await import('../../dist/runners/slot-ns.js');
+const { SLOT_NS_HELPER } = await import('../../dist/lib/node-users.js');
 const { nodeScriptText } = await import('../../dist/runners/node-script.js');
 
 const cleanups = [];

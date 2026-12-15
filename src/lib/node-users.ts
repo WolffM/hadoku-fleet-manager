@@ -134,6 +134,22 @@ export const DEV_CLAUDE_BIN = '.local/bin/claude';
  */
 export const DEV_LEASE_BIN = '.local/bin/claude-lease';
 
+/**
+ * The ONE root command the ci role may run: the slot-namespace helper
+ * (fleet-manager#206) that `deploy/slot-ns/install.sh` grants through
+ * `/etc/sudoers.d/fleet-slot-ns`. It lives here, beside the roles, because two
+ * layers read it: `runners/slot-ns.ts` calls it, and the node-users facet must
+ * tell this grant from real sudo (fleet-manager#298).
+ */
+export const SLOT_NS_HELPER = '/usr/local/sbin/fleet-slot-ns';
+
+/**
+ * The rule `sudo -l -U <ci>` lists for that grant, and the only one a ci user
+ * may hold. Anything else, the helper with arguments pinned, another runas or
+ * a second command, is real sudo.
+ */
+export const CI_SUDO_RULE = `(root) NOPASSWD: ${SLOT_NS_HELPER}`;
+
 /** The dev user's edge key file (mode 0600), which `claude-lease` reads as `CLAUDE_LEASE_KEY_FILE`. */
 export const DEV_LEASE_KEY = '.config/claude-lease/key.json';
 

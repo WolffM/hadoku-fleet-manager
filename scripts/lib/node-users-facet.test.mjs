@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
-import { SESSION_WEIGHT } from '../../dist/lib/node-users.js';
+import { SESSION_WEIGHT, SLOT_NS_HELPER } from '../../dist/lib/node-users.js';
 import {
 	judgeNodeAccounts,
 	judgeNodeSessions,
@@ -65,6 +65,28 @@ test('every guarantee of a declared ci user is BLOCKING when it does not hold', 
 		why(judge({ runnersNotCi: 2 }))[0],
 		/2 of 4 runner process\(es\) do not run as hadoku-ci/
 	);
+});
+
+test("the slot-ns helper grant is ci's one allowed sudo rule; any other rule is still drift (#298)", () => {
+	// claw-8 on 2026-12-14, as `sudo -l -U hadoku-ci` listed it after #206's install.
+	const grant = `(root) NOPASSWD: ${SLOT_NS_HELPER}`;
+	assert.deepEqual(judge({ ciSudo: 1, ciSudoRules: `${grant}|` }), { state: 'ok', findings: [] });
+	assert.deepEqual(why(judge({ ciSudo: 1, ciSudoRules: `${grant}|(ALL : ALL) ALL|` })), [
+		'hadoku-ci may run sudo: (ALL : ALL) ALL',
+	]);
+	// The helper with arguments pinned, or under another runas, is not the grant.
+	assert.match(why(judge({ ciSudo: 1, ciSudoRules: `${grant} --x|` }))[0], /may run sudo: .*--x/);
+	assert.match(
+		why(judge({ ciSudo: 1, ciSudoRules: `(ALL) NOPASSWD: ${SLOT_NS_HELPER}|` }))[0],
+		/may run sudo/
+	);
+	// sudo granted but no rule listed (or an older probe that never listed them) blocks.
+	assert.match(why(judge({ ciSudo: 1, ciSudoRules: '' }))[0], /rules could not be listed/);
+	assert.match(why(judge({ ciSudo: 1 }))[0], /rules could not be listed/);
+});
+
+test('the probe lists the ci rules from sudo -l', () => {
+	assert.match(usersObserveScript(CUT), /echo "ciSudoRules=\$\(sudo -n -l -U "\$CI"/);
 });
 
 test('could not look is never a pass', () => {

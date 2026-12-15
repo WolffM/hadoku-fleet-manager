@@ -28,6 +28,7 @@
  * true, and worth seeing, but not drift from a declaration nobody made yet.
  */
 import {
+	CI_SUDO_RULE,
 	DEV_CLAUDE_BIN,
 	DEV_LEASE_BIN,
 	DEV_LEASE_KEY,
@@ -102,6 +103,7 @@ ${dev ? devObserve(dev, nodeHome(machine, 'dev')) : ''}if pw=$(getent passwd "$C
 	echo "ciHomeStat=$(stat -c '%U:%a' "$CI_HOME" 2>/dev/null)"
 	echo "ciLinger=$([ -e "/var/lib/systemd/linger/$CI" ] && echo yes || echo no)"
 	echo "ciSudo=$(sudo -n -l -U "$CI" 2>/dev/null | grep -c 'may run' || true)"
+	echo "ciSudoRules=$(sudo -n -l -U "$CI" 2>/dev/null | awk '/may run the following/ {on = 1; next} on && NF {sub(/^[[:space:]]+/, ""); printf "%s|", $0}')"
 	echo "sudoReadable=$(sudo -n true 2>/dev/null && echo yes || echo no)"
 	keys=$(sudo -n cat "$CI_HOME/.ssh/authorized_keys" 2>/dev/null)
 	echo "keysRead=$([ $? -eq 0 ] && echo yes || echo no)"
@@ -179,6 +181,8 @@ export function parseUsersObservation(stdout) {
 		homeStat: kv.ciHomeStat || null,
 		linger: kv.ciLinger === 'yes',
 		sudo: num('ciSudo'),
+		/** Each rule `sudo -l` lists for ci; null when the probe did not say (an older probe). */
+		sudoRules: kv.ciSudoRules === undefined ? null : kv.ciSudoRules.split('|').filter(Boolean),
 		sudoReadable: kv.sudoReadable === 'yes',
 		keysRead: kv.keysRead === 'yes',
 		keyLines: num('keyLines'),
@@ -274,7 +278,17 @@ export function judgeNodeUsers(machine, obs) {
 			);
 	}
 	if (!obs.sudoReadable || obs.sudo === null) block(`could not read ${ci}'s sudo rights`);
-	else if (obs.sudo > 0) block(`${ci} may run sudo`);
+	else if (obs.sudo > 0) {
+		// THE SLOT-NS GRANT IS NOT SUDO DRIFT (fleet-manager#298). #206 gives ci one
+		// root command, the slot-namespace helper, by design; counting it as sudo
+		// BLOCKED every node the grant reached (claw-8, 2026-12-14). Exactly that
+		// one rule passes. Anything else, or rules the probe could not list, is
+		// still drift.
+		const other = obs.sudoRules?.filter((r) => r !== CI_SUDO_RULE) ?? null;
+		if (other === null || !obs.sudoRules?.length)
+			block(`${ci} may run sudo, and its rules could not be listed`);
+		else if (other.length) block(`${ci} may run sudo: ${other.join('; ')}`);
+	}
 	if (!obs.keysRead)
 		block(`could not read ${ci}'s authorized_keys, so who may log in as it is unknown`);
 	else if (!(obs.keyLines > 0))

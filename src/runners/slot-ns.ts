@@ -24,9 +24,7 @@
  * shared path on a unit started without the namespace would hand every job a
  * root-owned, empty `CARGO_HOME`.
  */
-
-/** The helper `deploy/slot-ns/install.sh` installs. Its sudoers line names this path. */
-export const SLOT_NS_HELPER = '/usr/local/sbin/fleet-slot-ns';
+import { SLOT_NS_HELPER } from '../lib/node-users.js';
 
 /**
  * The one `CARGO_HOME` path. It is hashed into every cargo fingerprint and
