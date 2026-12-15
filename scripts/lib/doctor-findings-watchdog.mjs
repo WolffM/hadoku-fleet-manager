@@ -60,22 +60,74 @@ export function watchdogFindings(health) {
 			)
 		);
 	}
-	if (w.sensorPath && t.sensor && w.sensorC !== null && t.idleC !== null) {
-		const mismatch = Math.abs(w.sensorC - t.idleC) >= SENSOR_DISAGREE_C;
-		if (mismatch) {
+	// WRONG SENSOR IS JUDGED INSIDE ONE SNAPSHOT (fleet-manager#297). The thermal
+	// probe reads every sensor at idle and again under load, so the watched zone
+	// and the die are compared at the same instant, twice. `w.sensorC` is read at
+	// doctor time, a different moment: on 2026-12-14 claw-4 was running CI then
+	// and its correct package sensor read 69 °C against a 29 °C IDLE die, which
+	// read as BLOCKING. And idle alone cannot tell either: claw-4's ambient
+	// `acpitz` idles at 28 °C beside that 29 °C die; only under load (28 vs 68)
+	// does a wrong sensor show.
+	if (w.sensorPath && t.sensor) {
+		const key = snapshotKey(w.sensorPath, t.idleSensors);
+		const pairs = key
+			? [
+					['idle', t.idleSensors?.[key], t.idleC],
+					['load', t.loadSensors?.[key], t.loadC],
+				].filter(([, z, d]) => typeof z === 'number' && typeof d === 'number')
+			: [];
+		const apart = pairs.filter(([, z, d]) => Math.abs(z - d) >= SENSOR_DISAGREE_C);
+		if (apart.length) {
+			const said = apart
+				.map(([when, z, d]) => `${z} °C ${when} while the die read ${d} °C`)
+				.join(', ');
 			out.push(
 				f(
 					health,
 					'watchdog',
 					BLOCKING,
 					'wrong-sensor',
-					`watchdog.conf watches ${w.sensorPath}, which reads ${w.sensorC} °C while the die ` +
-						`reads ${t.idleC} °C. It cannot protect this box from a thermal fault it is not ` +
-						'looking at.',
-					{ sensorPath: w.sensorPath, sensorC: w.sensorC, dieC: t.idleC }
+					`watchdog.conf watches ${w.sensorPath} (${key}), which read ${said}. It cannot ` +
+						'protect this box from a thermal fault it is not looking at.',
+					{
+						sensorPath: w.sensorPath,
+						sensorKey: key,
+						readings: Object.fromEntries(
+							pairs.map(([when, z, d]) => [when, { sensorC: z, dieC: d }])
+						),
+					}
+				)
+			);
+		} else if (!pairs.length) {
+			out.push(
+				f(
+					health,
+					'watchdog',
+					ADVISORY,
+					'sensor-unjudged',
+					`watchdog.conf watches ${w.sensorPath}, which ` +
+						(key
+							? `the thermal snapshot (${key}) holds no reading beside the die's for`
+							: 'is not a sensor in the thermal snapshot') +
+						', so whether it tracks the die could not be judged.',
+					{ sensorPath: w.sensorPath, sensorKey: key, sensorC: w.sensorC }
 				)
 			);
 		}
 	}
 	return out;
+}
+
+/**
+ * The thermal snapshot's key for a watched sysfs path: `thermal_zoneN` is
+ * `zone.N.<type>`. An hwmon path has no key derivable from the path alone
+ * (the snapshot names it by label), so it is null: unjudged, never a pass.
+ * @param {string} path
+ * @param {Record<string, number> | null | undefined} sensors
+ * @returns {string | null}
+ */
+export function snapshotKey(path, sensors) {
+	const m = /^\/sys\/class\/thermal\/thermal_zone(\d+)\/temp$/.exec(path);
+	if (!m) return null;
+	return Object.keys(sensors ?? {}).find((k) => k.startsWith(`zone.${m[1]}.`)) ?? null;
 }

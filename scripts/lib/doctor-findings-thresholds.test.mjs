@@ -366,7 +366,13 @@ void test('a drive that answered but reported no age is BLOCKING, not assumed yo
 void test('a watchdog aimed at a sensor that disagrees with the die cannot protect the box', () => {
 	// The 2026-08-17 failure mode, stated as a test: the guard was watching an
 	// ambient sensor and could not see the fault that was rebooting the machine.
-	const aimed = CLAW1.replace('D watchdog.sensorMilliC 62000', 'D watchdog.sensorMilliC 29800');
+	// Aimed by PATH at claw-1's ambient acpitz zone (28 °C idle beside a 61 °C
+	// die): the snapshot judges the zone, not one reading taken at another
+	// moment (fleet-manager#297).
+	const aimed = CLAW1.replace(
+		'D watchdog.sensorPath /sys/class/thermal/thermal_zone3/temp',
+		'D watchdog.sensorPath /sys/class/thermal/thermal_zone0/temp'
+	);
 	const fs = find(doctorFindings(facetOf(aimed), { nowMs: NOW }), 'watchdog');
 	assert.equal(fs[0].class, BLOCKING);
 	assert.equal(fs[0].status, 'wrong-sensor');
