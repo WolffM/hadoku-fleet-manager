@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +16,7 @@ import {
 	aptSecurityPolicy,
 	judgeProbe,
 	parseProbe,
+	probeScript,
 	renderUnattendedConf,
 } from './apt-security.mjs';
 import { loadNodeProfiles } from './node-profiles.mjs';
@@ -224,6 +225,110 @@ test('#258: every candidate selected by name is converged; an answer without nam
 	const legacy = parseProbe(probe({ origins: PINNED, selected: 'containerd', candidates: '7' }));
 	assert.equal(legacy.candidatePkgs, null);
 	assert.deepEqual(judgeProbe(legacy), []);
+});
+
+/**
+ * The probe script, RUN, against stub apt tools on PATH. `dryRun` is what the
+ * stub `unattended-upgrade --dry-run -d` prints and `sim` what `apt-get -s
+ * dist-upgrade` prints; the log records every `apt-get -s install` the probe
+ * makes for candidates it believes were refused.
+ */
+function runProbe(dryRun, sim) {
+	const dir = tempDir('apt-probe-');
+	const log = join(dir, 'calls.log');
+	const stub = (name, body) => {
+		writeFileSync(join(dir, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n${body}\n`);
+		chmodSync(join(dir, name), 0o755);
+	};
+	writeFileSync(join(dir, 'dryrun.txt'), dryRun);
+	writeFileSync(join(dir, 'sim.txt'), sim);
+	writeFileSync(log, '');
+	stub('sudo', '[ "$1" = -n ] && shift; exec "$@"');
+	stub('unattended-upgrade', `cat "${dir}/dryrun.txt"`);
+	stub('apt-get', `case "$*" in *dist-upgrade*) cat "${dir}/sim.txt" ;; esac`);
+	stub('apt-mark', ':');
+	stub('apt-config', `echo "UPL='1'"; echo "UU='1'"`);
+	stub('systemctl', 'echo enabled');
+	const out = execFileSync('bash', ['-c', probeScript()], {
+		encoding: 'utf8',
+		env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+	});
+	return { p: parseProbe(out), calls: readFileSync(log, 'utf8').trim().split('\n') };
+}
+
+const ALLOWED = `Allowed origins are: ${PINNED}`;
+
+// claw-4's dry run and simulation on 2026-12-17 18:45Z, the lines the probe
+// reads, verbatim. linux-image-amd64 is upgraded; the 6.12.122 image is a NEW
+// package it depends on, so it is named only in an `applying set`.
+const CLAW4_DRYRUN = `${ALLOWED}
+pkgs that look like they should be upgraded: libtdb1
+Packages that will be upgraded: libtdb1 linux-image-amd64 linux-libc-dev
+applying set ['linux-image-6.12.122+deb13-amd64', 'linux-image-amd64']
+applying set ['libtdb1']
+applying set ['linux-libc-dev']
+`;
+const CLAW4_SIM = `Inst linux-image-6.12.122+deb13-amd64 (6.12.122-1 Debian-Security:13/stable-security [amd64])
+Inst libtdb1 [2:1.4.13+samba4.22.11+dfsg-0+deb13u2] (2:1.4.13+samba4.22.11+dfsg-0+deb13u3 Debian-Security:13/stable-security [amd64])
+Inst linux-image-amd64 [6.12.121-1] (6.12.122-1 Debian-Security:13/stable-security [amd64])
+Inst linux-libc-dev [6.12.121-1] (6.12.122-1 Debian-Security:13/stable-security [all])
+`;
+
+test('#258, claw-4 12-17: a new package an upgrade pulls in is selected, not refused', () => {
+	const { p, calls } = runProbe(CLAW4_DRYRUN, CLAW4_SIM);
+	assert.equal(p.ok, true);
+	assert.deepEqual(p.selected, [
+		'libtdb1',
+		'linux-image-6.12.122+deb13-amd64',
+		'linux-image-amd64',
+		'linux-libc-dev',
+	]);
+	assert.equal(p.candidates, 4);
+	assert.deepEqual(judgeProbe(p), []);
+	// Nothing was missed, so the probe never asks apt what a refusal would need.
+	assert.deepEqual(
+		calls.filter((c) => c.includes('--only-upgrade')),
+		[]
+	);
+});
+
+test('#258: a refused set is in no applying set, so the union still reads it as refused', () => {
+	// claw-1 12-10: containerd applied, the glibc set refused by the sanity check.
+	const glibc = GLIBC.split(' ');
+	const { p, calls } = runProbe(
+		`${ALLOWED}
+sanity check failed for: {'libc6=2.41-12+deb13u6', 'dpkg-dev=1.22.21'} : pkg build-essential is marked to be deleted
+Packages that will be upgraded: containerd
+applying set ['containerd']
+`,
+		[...glibc, 'containerd']
+			.map((n) => `Inst ${n} [1] (2 Debian-Security:13/stable-security [amd64])`)
+			.join('\n') + '\n'
+	);
+	assert.deepEqual(p.selected, ['containerd']);
+	const drift = judgeProbe(p);
+	assert.equal(drift.length, 1, drift.join('\n'));
+	assert.match(
+		drift[0],
+		/^6 of 7 pending security update\(s\) are not selected by the dry run: libc6-dev/
+	);
+	assert.match(drift[0], /refused them \(pkg build-essential is marked to be deleted\)/);
+	// The refused six, and only those, are what the probe asks apt about.
+	const asked = calls.filter((c) => c.includes('--only-upgrade'));
+	assert.equal(asked.length, 1, calls.join('\n'));
+	assert.match(asked[0], new RegExp(`--only-upgrade ${glibc.join(' ')}$`));
+});
+
+test('#258: a dry run that selects nothing prints an empty SELECTED, and pending updates are drift', () => {
+	const { p } = runProbe(
+		`${ALLOWED}\npkgs that look like they should be upgraded: \n`,
+		'Inst libtdb1 [1] (2 Debian-Security:13/stable-security [amd64])\n'
+	);
+	assert.deepEqual(p.selected, []);
+	assert.match(
+		judgeProbe(p)[0],
+		/^1 security update\(s\) are pending and the dry run selects none/
+	);
 });
 
 test('a disabled timer or periodic switch is drift, named', () => {

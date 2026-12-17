@@ -119,6 +119,19 @@ const END = 'END apt-security';
  * does: it downloads what it would install into apt's cache and appends to its
  * own log, which is what the daily timer does too.
  *
+ * WHAT THE DRY RUN SELECTS is two things it prints, and `SELECTED` is their
+ * union (fleet-manager#258, 2026-12-17). `Packages that will be upgraded:`
+ * names only packages that are already installed. A package the upgrade
+ * installs NEW, as a dependency of one of those, is named only in the
+ * `applying set [...]` lines that follow: the sets unattended-upgrades
+ * installs, one at a time. Every kernel ABI bump is that shape:
+ * `linux-image-amd64` is upgraded and `linux-image-6.12.122+deb13-amd64` is
+ * new. Reading the first line alone called the new kernel refused on five
+ * claws in two days, while each dry run said
+ * `applying set ['linux-image-6.12.122+deb13-amd64', 'linux-image-amd64']`.
+ * A refused set is in neither place: it fails the sanity check before either
+ * line is printed.
+ *
  * The dry run takes apt's lock. When apt-daily holds it the dry run exits
  * non-zero, and that is reported as "could not look" with the dry run's last
  * words, never as drift and never as clean.
@@ -129,14 +142,14 @@ echo "BEGIN apt-security"
 out=$(sudo -n unattended-upgrade --dry-run -d 2>&1); rc=$?
 echo "DRYRUN-EXIT $rc"
 printf '%s\\n' "$out" | grep -m1 'Allowed origins are:' | sed 's/^.*Allowed origins are:[[:space:]]*/ORIGINS /'
-printf '%s\\n' "$out" | grep -m1 'Packages that will be upgraded:' | sed 's/^.*Packages that will be upgraded:[[:space:]]*/SELECTED /'
+sel=$(printf '%s\\n' "$out" | sed -n -e 's/^.*Packages that will be upgraded:[[:space:]]*//p' -e 's/^.*applying set \\[\\(.*\\)\\][[:space:]]*$/\\1/p' | tr -d "',[]" | tr -s ' ' '\\n' | sort -u | tr '\\n' ' ')
+echo "SELECTED $sel"
 [ "$rc" = 0 ] || printf '%s\\n' "$out" | tail -n 2 | sed 's/^/DRYRUN-TAIL /'
 printf '%s\\n' "$out" | sed -n 's/^sanity check failed for: .* : //p' | sort -u | head -n 3 | sed 's/^/REFUSED /'
 if sim=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>&1); then
 	cand=$(printf '%s\\n' "$sim" | grep '^Inst ' | grep '${SECURITY_LABEL}' | awk '{print $2}' | tr '\\n' ' ')
 	echo "CANDIDATES $(printf '%s\\n' "$sim" | grep '^Inst ' | grep -c '${SECURITY_LABEL}')"
 	echo "CANDIDATE-PKGS $cand"
-	sel=$(printf '%s\\n' "$out" | sed -n 's/^.*Packages that will be upgraded:[[:space:]]*//p' | head -n 1)
 	missed=
 	for p in $cand; do case " $sel " in *" $p "*) ;; *) missed="$missed $p" ;; esac; done
 	# What installing the refused ones would take: their Breaks/Depends, as apt
