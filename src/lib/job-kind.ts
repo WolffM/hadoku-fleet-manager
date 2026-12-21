@@ -13,7 +13,7 @@
  * and `unit (2/2)` are two halves of one suite. Until 2026-10-29 they were two
  * kinds, so each model met them with half the history they had between them.
  *
- * A shard written as `part INDEX/TOTAL` folds too. tsunami-surfer names its
+ * A shard written as `part INDEX/TOTAL` folds too. wasm-game names its
  * nightly legs `nightly ppe part 3/6`; on 2026-11-23 it went from three parts
  * to six, every leg arrived under a name with no history, the heavy model
  * read 40-90 minute browser legs as light, and four of them landed on claw-9
@@ -35,7 +35,7 @@ export function jobKind(name: string): string {
  *
  * A model that compares RUNTIMES keys on the kind AND its split, because a
  * shard of a six-way split does a sixth of the work of the whole job.
- * tsunami-surfer ran `browser` five ways on 2026-11-23, six ways until 11-25
+ * wasm-game ran `browser` five ways on 2026-11-23, six ways until 11-25
  * and unsharded from 11-26: 900-4,500 s a leg, then about 300 s a run. The
  * speed model folded all three, so claw-9, 25 of whose 26 `browser` runs
  * were legs, read 3.25x slower than the claws that ran the new 300-second

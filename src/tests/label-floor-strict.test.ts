@@ -68,8 +68,8 @@ const RECORDS = [
 		startedAt: '2026-11-30T23:30:00Z',
 	},
 	{
-		repo: 'WolffM/tsunami-surfer',
-		runner: 'jit-claw-9-tsunami-surfer-j2-r2-1',
+		repo: 'WolffM/wasm-game',
+		runner: 'jit-claw-9-wasm-game-j2-r2-1',
 		labels: ['self-hosted', 'hadoku-builder', 'cargo-bevy'],
 		startedAt: '2026-11-30T23:31:00Z',
 	},
@@ -91,7 +91,7 @@ function shapesOf(): DemandShapes {
 void test('observedDemandShapes: per label, per repo, the whole label set, implicit labels dropped', () => {
 	const s = shapesOf();
 	assert.deepEqual(s.get('jdk21')?.get(CARDTABLE), [['hadoku-builder', 'jdk21', 'lane-forge']]);
-	assert.deepEqual(s.get('cargo-bevy')?.get('WolffM/tsunami-surfer'), [
+	assert.deepEqual(s.get('cargo-bevy')?.get('WolffM/wasm-game'), [
 		['cargo-bevy', 'hadoku-builder'],
 	]);
 	assert.equal(s.has('lane-forge'), false, 'a lane label is never floor demand');

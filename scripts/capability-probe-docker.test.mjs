@@ -7,7 +7,7 @@
  * `docker` that way while their rootless daemon could start no container at
  * all: /proc is `hidepid` there, so `busctl --user status` has no OwnerUID,
  * runc takes itself for root, asks the SYSTEM bus for the container's scope,
- * and polkit refuses ("Interactive authentication required"). brave-quartet's
+ * and polkit refuses ("Interactive authentication required"). bevy-crate's
  * publish job boots a buildx builder container and failed there on 12-11.
  */
 import { test } from 'node:test';

@@ -54,7 +54,7 @@ export interface AdmissionInput {
 	 *
 	 * A RESERVATION FROM CAPPED RUNS IS A LOWER BOUND, never the whole truth
 	 * (#76, CLAUDE.md). `demand-derive.mjs`'s `deriveJobReserves` already raises
-	 * `requiredMb` to the highest cap the repo's own runs hit — brave-quartet's
+	 * `requiredMb` to the highest cap the repo's own runs hit — bevy-crate's
 	 * three runs were all capped, two at claw-2/claw-4's 6,313 MB slice ceiling —
 	 * but a number is not its own provenance: nothing downstream of that raise
 	 * can tell "this is the most we've ever measured and the true need may be
@@ -181,7 +181,7 @@ export function admitMint(i: AdmissionInput): AdmissionResult {
 	// ever hold it, completely alone" is no. A slice a few megabytes over the
 	// floor is still gambling that the uncapped need lands in that gap (claw-2
 	// measured at 6,336 MB against a 6,313 MB floor — a 23 MB margin, found and
-	// corrected 2026-10-02): that is the brave-quartet shape (#26) with extra
+	// corrected 2026-10-02): that is the bevy-crate shape (#26) with extra
 	// digits, not a cleared floor.
 	if (i.requiredIsLowerBound && typeof i.sliceCeilingMb === 'number') {
 		const needMb = floorWithHeadroom(i.requiredMb);

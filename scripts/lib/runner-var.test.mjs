@@ -290,7 +290,7 @@ test('#125: one transient failure is retried, and the second answer stands', () 
 	let calls = 0;
 	let slept = 0;
 	const r = readRunnerVar(
-		'WolffM/brave-quartet',
+		'WolffM/bevy-crate',
 		() => {
 			calls++;
 			if (calls === 1) throw ghError('gh: Server Error (HTTP 502)');

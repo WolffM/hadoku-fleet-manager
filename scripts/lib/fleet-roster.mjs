@@ -12,13 +12,13 @@
  *
  * header and tier disagreed on SEVEN repos in both directions, and nine repos
  * with live CI coverage — vibecheck, hadoku-task-mobile, hadoku-registry,
- * hadoku-privatebin, hadoku-filetransfer, brave-quartet among them — were
+ * hadoku-privatebin, hadoku-filetransfer, bevy-crate among them — were
  * inspected by neither. `hadoku-filetransfer` is the worked example: it declares
  * `@wolffm/task-ui-components` in `packages/ui/package.json` and had simply
  * never been added to the header list, so every header rule silently skipped it.
  *
  * The lists are NOT interchangeable, which is why one flat roster would be
- * wrong: brave-quartet is a Rust/Bevy crate and auditing it for a React
+ * wrong: bevy-crate is a Rust/Bevy crate and auditing it for a React
  * `AppHeader` is permanent noise. So membership is per FACET — derived from
  * evidence by `reconcile-fleet-runners.mjs --write-coverage` and committed into
  * `fleet-runner-coverage.json` — and each checker filters the facet it cares

@@ -146,6 +146,8 @@ bundle it keeps for the purpose. nvenc-h264 and clamav each push one made-up
 episode through watchparty's real ingest, and each label is judged on its own.
 docker runs a server image's publish job, building the image's base stage
 without pushing it.
+A proof whose job lives in a private repo names that repo in the operator's
+manifest (`proofRepos`), not in this package.
 service-host routes no CI job, so its proof is a rehearsal instead
 (`fleet prove-service-host`): the hosting door's own scripts place a
 throwaway pm2 tenant in a 256 MiB slice, the tenant serves on loopback, its

@@ -216,7 +216,7 @@ test('#92: a cancel unreadable past the give-up is passed, and the failure behin
 
 /**
  * fleet-manager#213: GitHub rewrites a run's `updated_at` when its logs
- * expire. brave-quartet run 28491553304 failed 2026-07-01 (job completed
+ * expire. bevy-crate run 28491553304 failed 2026-07-01 (job completed
  * 04:06Z, attempt 1) and read `updated_at` 2026-12-07T12:42:54Z.
  */
 const DAY = 24 * HOUR;

@@ -81,7 +81,7 @@ TMP_KEEP_MIN="${TMP_KEEP_MIN:-60}"
 # A JIT slot's `_work/<repo>` tree untouched for this many days is stale — sized
 # well past the fleet's dispatch cadence (every covered repo sees a tick inside
 # a day), so a tree this old belongs to a repo that has gone dormant on this
-# slot, not one waiting on its next job. claw-4's brave-quartet (11 GB, last
+# slot, not one waiting on its next job. claw-4's bevy-crate (11 GB, last
 # touched 09-24, 12 days before this was measured) is the case this catches.
 WORK_STALE_DAYS="${WORK_STALE_DAYS:-7}"
 # The backstop sweep (`sweep_unclassified`) removes an entry no rule above

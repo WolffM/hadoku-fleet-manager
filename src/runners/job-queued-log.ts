@@ -10,7 +10,7 @@
  * the release.
  *
  * `ci:queue-health` aged jobs from `created_at`, so a job the fleet received
- * seconds ago read as however long its group held it. tsunami-surfer's browser
+ * seconds ago read as however long its group held it. wasm-game's browser
  * parts wait on the previous push's parts (`check-browser-<n>-<ref>`, since
  * 2026-11-20): on 11-22 they were held 304-1,673 s, the fleet started each
  * within ~10 s-4.7 min of its delivery, and the gate reported them as runs

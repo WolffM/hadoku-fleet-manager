@@ -430,7 +430,7 @@ export function buildSpeedModel(
 
 	// What a question about `kk` reads: `kk` once any run of its split is on
 	// record, else the split the kind ran in last. A reshard's first legs
-	// (forge-e2e 2026-10-08, tsunami nightly 11-23) have no history of their
+	// (forge-e2e 2026-10-08, wasm-game nightly 11-23) have no history of their
 	// own, and the old split is the same job; a sibling job is not. A split
 	// that HAS run is never mixed with another.
 	function readKey(kk: string): string {
@@ -504,7 +504,7 @@ export function buildSpeedModel(
 	 * MIN_KIND_SAMPLES). The same rule for the node asked about and for every
 	 * other claw in its baseline, so a kind that runs long and fails on every
 	 * claw compares like with like. Counted on the asked node alone,
-	 * tsunami-surfer's nightly ppe read 8.1-23.8x on claw-1, 4, 6, 9 and 10 on
+	 * wasm-game's nightly ppe read 8.1-23.8x on claw-1, 4, 6, 9 and 10 on
 	 * 2026-12-06 and was held off all five: all but one of its successes took
 	 * 176-296 s, and its long runs failed or hit the 90-minute cap on six claws.
 	 */
@@ -538,14 +538,14 @@ export function buildSpeedModel(
 	 * lower bound.
 	 *
 	 * Read by expectedExtraSec level 1 and by kindSlowness. 2026-12-06:
-	 * - level 1: claw-6's tsunami-surfer nightly ppe successes, 176 s and
+	 * - level 1: claw-6's wasm-game nightly ppe successes, 176 s and
 	 *   4,534 s against the others' 227 s, read +2,114 s and sorted claw-6
 	 *   last. Backtested 11-23..12-05 (each day's model against that day's
 	 *   runs), mean error at two successes 54 -> 52 s and at four 36 -> 31 s,
 	 *   lower in each half. Answering from the node's pace instead was worse
 	 *   at every count (two: 54 -> 92 s).
 	 * - kindSlowness: claw-6 read 7.4x on hadoku-jobplatform update from 17 s
-	 *   and 398 s (others 21-42 s), claw-8 3.2x on tsunami-surfer browser push
+	 *   and 398 s (others 21-42 s), claw-8 3.2x on wasm-game browser push
 	 *   from one 699 s success and one 5,161 s hang. Over 11-23..12-05, ten
 	 *   holds changed: nine released, one added (claw-5, the slow claw). Every
 	 *   released hold whose node ran the kind again in the next 7 days was
@@ -748,7 +748,7 @@ export function buildSpeedModel(
 	}
 
 	// Only the split a kind runs in now is listed: `slowReposOn` evicts a warm
-	// listener for anything listed, and tsunami's five-way `browser` legs
+	// listener for anything listed, and wasm-game's five-way `browser` legs
 	// (claw-9 2.83x, last run 11-23) would have kept claw-9 off the repo.
 	function kindsOn(node: string): KindSlowness[] {
 		const out: KindSlowness[] = [];

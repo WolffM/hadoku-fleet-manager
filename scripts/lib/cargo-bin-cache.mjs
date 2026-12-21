@@ -8,7 +8,7 @@
  * directory is thrown away with the image. On a fleet node it is the node's
  * toolchain: rustup itself, and whatever `cargo install` put beside it.
  *
- *   2026-09-14  claw-3 lost rustup (brave-quartet `check`, run 34543150470).
+ *   2026-09-14  claw-3 lost rustup (bevy-crate `check`, run 34543150470).
  *   2026-11-18  hokon lost fnm, cargo-ndk, wasm-bindgen, wasm-opt,
  *               wasm-server-runner and rustup (vibecheck run 44427533624; its
  *               log reads `... Cleaning cargo/bin ...`).

@@ -9,7 +9,7 @@
  * nothing; `node-profiles.json` declares the package set but only IMAGES a box,
  * at enrollment, once. Everything in between was a human with ssh in a for-loop.
  *
- * That gap is not theoretical. On 2026-09-10 moving brave-quartet and
+ * That gap is not theoretical. On 2026-09-10 moving bevy-crate and
  * kate-plugin onto the fleet needed rustup, Bevy's -dev libs and the KF6/Qt6
  * headers on seven machines, and every one of those went on by hand. A node
  * enrolled the next day would have had none of it, and nothing would have said

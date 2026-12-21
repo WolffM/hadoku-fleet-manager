@@ -211,12 +211,12 @@ test('(a5) boundary: exactly the floor admits, one MB under refuses', () => {
 
 // --- a lower-bound reservation is placement, not contention (#76, #67) -----
 //
-// brave-quartet (#76): three capped runs — one OOM-killed at hokon's 4,096 MB,
+// bevy-crate (#76): three capped runs — one OOM-killed at hokon's 4,096 MB,
 // two pinned at claw-2/claw-4's 6,313 MB slice ceiling — reserve at 6,313 MB,
 // lowerBound: true. Admissible only where the slice clears that floor:
 // claw-9 (27.9 GB), claw-8 (13.9 GB), claw-1 (9.8 GB); not claw-2/4/5/6 (6.3 GB).
 
-const BRAVE_QUARTET_MB = 6313;
+const BEVY_CRATE_MB = 6313;
 
 test('#76: a lower-bound floor refuses a node whose own slice does not clear it, EVEN IDLE', () => {
 	// claw-2/claw-4 themselves: an idle node, free memory comfortably above the
@@ -224,7 +224,7 @@ test('#76: a lower-bound floor refuses a node whose own slice does not clear it,
 	const r = admitMint({
 		...BASE,
 		freeMb: 7849, // sliceCeilingMb (6313) + minFreeMb (1536): a fully idle node
-		requiredMb: BRAVE_QUARTET_MB,
+		requiredMb: BEVY_CRATE_MB,
 		requiredIsLowerBound: true,
 		sliceCeilingMb: 6313,
 	});
@@ -239,7 +239,7 @@ test('#76: the SAME floor, NOT flagged as a lower bound, is an ordinary memory r
 	const r = admitMint({
 		...BASE,
 		freeMb: 7849,
-		requiredMb: BRAVE_QUARTET_MB,
+		requiredMb: BEVY_CRATE_MB,
 		sliceCeilingMb: 6313,
 	});
 	assert.equal(r.ok, true, 'an unflagged estimate is trusted at face value, same as before #76');
@@ -254,7 +254,7 @@ test('#76: a slice that clears the floor admits — claw-1 (9.8 GB), claw-8 (13.
 		const r = admitMint({
 			...BASE,
 			freeMb: sliceCeilingMb + 1536,
-			requiredMb: BRAVE_QUARTET_MB,
+			requiredMb: BEVY_CRATE_MB,
 			requiredIsLowerBound: true,
 			sliceCeilingMb,
 		});
@@ -265,27 +265,27 @@ test('#76: a slice that clears the floor admits — claw-1 (9.8 GB), claw-8 (13.
 test('#76: a slice EXACTLY at the floor still refuses — zero margin for the part the cap never let through', () => {
 	const r = admitMint({
 		...BASE,
-		freeMb: BRAVE_QUARTET_MB + 1536,
-		requiredMb: BRAVE_QUARTET_MB,
+		freeMb: BEVY_CRATE_MB + 1536,
+		requiredMb: BEVY_CRATE_MB,
 		requiredIsLowerBound: true,
-		sliceCeilingMb: BRAVE_QUARTET_MB,
+		sliceCeilingMb: BEVY_CRATE_MB,
 	});
 	assert.equal(r.ok, false);
 });
 
 test('#76: the headroom boundary — one MB under refuses, exactly at it admits', () => {
-	// claw-2 measured 6,336 MB against brave-quartet's 6,313 MB floor: a 23 MB
+	// claw-2 measured 6,336 MB against bevy-crate's 6,313 MB floor: a 23 MB
 	// margin that admitted before this correction. That floor is the CAP the
 	// job was killed at, so its true need is strictly above it — a few
 	// megabytes of slack is still the "start and kill" shape (#26), not a
 	// cleared floor. Manager correction, 2026-10-02.
-	const floorWithHeadroom = Math.ceil(BRAVE_QUARTET_MB * (1 + LOWER_BOUND_HEADROOM));
+	const floorWithHeadroom = Math.ceil(BEVY_CRATE_MB * (1 + LOWER_BOUND_HEADROOM));
 	assert.equal(floorWithHeadroom, 6945, '10% over a 6,313 MB floor, rounded up');
 	const admitsAt = (sliceCeilingMb: number) =>
 		admitMint({
 			...BASE,
 			freeMb: sliceCeilingMb + 1536,
-			requiredMb: BRAVE_QUARTET_MB,
+			requiredMb: BEVY_CRATE_MB,
 			requiredIsLowerBound: true,
 			sliceCeilingMb,
 		}).ok;
@@ -302,7 +302,7 @@ test('#76: a lower-bound job that IS currently contended (freeMb short, slice fi
 	const r = admitMint({
 		...BASE,
 		freeMb: 3000,
-		requiredMb: BRAVE_QUARTET_MB,
+		requiredMb: BEVY_CRATE_MB,
 		requiredIsLowerBound: true,
 		sliceCeilingMb: 27_900,
 	});
@@ -315,7 +315,7 @@ test('#76: no sliceCeilingMb measured (older caller, or an unreadable node) neve
 	const r = admitMint({
 		...BASE,
 		freeMb: 20_000,
-		requiredMb: BRAVE_QUARTET_MB,
+		requiredMb: BEVY_CRATE_MB,
 		requiredIsLowerBound: true,
 		// sliceCeilingMb absent
 	});

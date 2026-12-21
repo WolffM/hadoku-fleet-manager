@@ -147,7 +147,7 @@ test('a non-success conclusion that is not "failure" still counts as broken', ()
  * constant equals itself. The two directions pull against each other and both
  * are alerting safety controls:
  *
- *   must page      #20: brave-quartet/ci, red since 2026-09-09, and a NEW
+ *   must page      #20: bevy-crate/ci, red since 2026-09-09, and a NEW
  *                  commit's failure on 09-10 swallowed as "no transition".
  *   must NOT page  a push storm inside one debugging session. Re-paging each of
  *                  those is the double-paging the ci-alerts / job-alerts
@@ -158,7 +158,7 @@ test('a non-success conclusion that is not "failure" still counts as broken', ()
  */
 
 test('#20: a new commit that fails on an already-red target re-pages', () => {
-	// brave-quartet/ci, exactly as it happened. Run 34391097443 paged on 09-09.
+	// bevy-crate/ci, exactly as it happened. Run 34391097443 paged on 09-09.
 	// The repo never went green, so the 09-10 push — a different commit
 	// (b2ad33e9), a different run — was read as "red is still red, nothing to
 	// say". It reached the operator 23 h later through the daily digest.

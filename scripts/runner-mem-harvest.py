@@ -253,7 +253,7 @@ def close_record(name, w, end, closed_by, **extra):
     #
     # A cgroup kill at `memory.max` truncates the window: the peak can never
     # exceed the cap that killed it, so the number is a FLOOR and not a
-    # requirement. brave-quartet's only two windows were its two killed runs
+    # requirement. bevy-crate's only two windows were its two killed runs
     # (2026-09-19 10:55 and 11:26, CONSTRAINT_MEMCG, anon-rss 3830164kB) and it
     # reported 3,739 MiB — one hair under the 4 GiB that stopped it, which is
     # what a clipped distribution always looks like. Unmarked, that number would

@@ -351,7 +351,7 @@ export const RESERVE_DRIFT_PCT = 25;
  * peak among them — reserving less than a ceiling the job is KNOWN to have hit
  * is not a floor, it is a guess wearing a measurement's clothes — and carries
  * `lowerBound: true` so `reconcile-fleet-runners.mjs` and admission can both
- * see it. This fires on EITHER basis: brave-quartet's 3 runs are all clipped
+ * see it. This fires on EITHER basis: bevy-crate's 3 runs are all clipped
  * and all under `minRuns`, so its basis stays `fleet-p95` (3 runs is too few to
  * trust as its OWN percentile) while its `mb` is still raised past the fleet
  * figure to the floor its own capped runs proved. A repo whose clipped runs sit
@@ -366,7 +366,7 @@ export const RESERVE_DRIFT_PCT = 25;
  * function's callers asked for. The per-repo floor above is the targeted fix:
  * it only raises a repo's OWN number, from its OWN clipped rows.
  *
- * "I COULD NOT LOOK" MUST NEVER READ AS "NEEDS THE DEFAULT" (#88). brave-quartet
+ * "I COULD NOT LOOK" MUST NEVER READ AS "NEEDS THE DEFAULT" (#88). bevy-crate
  * ran 0 times in 14 days, so `own.length` fell under `minRuns` — and the OLD
  * code answered with `fleetP95Mb`, discarding the 6,313 MB floor #76 measured
  * from its own capped runs the moment the window rolled past them. A repo that
@@ -633,7 +633,7 @@ export const NEAR_CAP_FRACTION = 0.98;
  *     outright kill, which looks identical to "it fitted exactly" unless the
  *     ceiling itself is read alongside the peak.
  *
- * Either way `peakBytes` on this row is a FLOOR — brave-quartet's `wasm-size`
+ * Either way `peakBytes` on this row is a FLOOR — bevy-crate's `wasm-size`
  * was measured this way three times running (#26, #76): one OOM-killed at
  * hokon's 4,096 MB, two pinned at claw-2's and claw-4's 6,313 MB slice
  * ceiling. None of the three is "the job needed exactly this much."
@@ -718,7 +718,7 @@ function underMinFloor(entry) {
  * result MEANS; this function only finds disagreement.
  *
  * `disk` and `live` are `{ [repo]: {mb, basis, runs} }`. A repo under the
- * min-runs floor on BOTH sides is skipped entirely — brave-quartet moving
+ * min-runs floor on BOTH sides is skipped entirely — bevy-crate moving
  * `fleet-p95` (stale) -> `kept-last-measured` (today) is not drift, it is the
  * fix (#88) doing its job, and a 0-run repo's fallback basis moving is never
  * worth a line. A repo that is measured on at least one side still compares,

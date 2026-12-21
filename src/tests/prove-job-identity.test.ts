@@ -10,7 +10,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { capability } from '../lib/capability-registry.js';
+import { readFileSync } from 'node:fs';
+
+import { CAPABILITIES, capability } from '../lib/capability-registry.js';
+import { jobProofRepo } from '../lib/workload-gate.js';
 import { parseJitName, isProofRunnerName } from '../lib/jit-naming.js';
 import { reapJitRunners } from '../runners/ephemeral-exec-reap.js';
 import {
@@ -142,4 +145,44 @@ test('taskauto declares its proof as data, and the subcommand resolves it from t
 		'no jobProof declared'
 	);
 	assert.equal(specFromCapability('nope', { node: 'claw-8' }).ok, false);
+});
+
+// ── a proof whose repo the manifest names (cargo-bevy, docker) ──────────────
+
+test('a proof with no repo of its own takes the manifest’s, qualified; a literal one ignores the manifest', () => {
+	const s = specFromCapability('docker', { node: 'claw-8' }, { docker: 'bevy-crate' });
+	assert.ok(s.ok);
+	assert.equal(s.spec.repo, 'WolffM/bevy-crate');
+	const full = specFromCapability('cargo-bevy', { node: 'claw-8' }, { 'cargo-bevy': 'other/x' });
+	assert.ok(full.ok && full.spec.repo === 'other/x', 'an owner already given is kept');
+	const fixed = specFromCapability('jdk21', { node: 'claw-8' }, { jdk21: 'nope' });
+	assert.ok(fixed.ok && fixed.spec.repo === 'WolffM/hadoku-cardtable');
+});
+
+test('a proof the manifest does not name is refused with the missing key, never dispatched', () => {
+	const unnamed: (Record<string, string> | null | undefined)[] = [
+		undefined,
+		null,
+		{},
+		{ docker: '  ' },
+		{ 'cargo-bevy': 'x' },
+	];
+	for (const repos of unnamed) {
+		const s = specFromCapability('docker', { node: 'claw-8' }, repos);
+		assert.equal(s.ok, false);
+		assert.match(s.ok ? '' : s.reason, /no proofRepos\["docker"\]/);
+	}
+	const over = specFromCapability('docker', { node: 'claw-8', repo: 'a/b' });
+	assert.ok(over.ok && over.spec.repo === 'a/b', 'an operator --repo needs no manifest entry');
+});
+
+test('every registered jobProof resolves a repo from the fixture manifest', () => {
+	const doc = JSON.parse(readFileSync('manifests/fleet-runner-manifest.json', 'utf8')) as {
+		proofRepos?: Record<string, string>;
+	};
+	for (const cap of CAPABILITIES) {
+		if (!cap.jobProof) continue;
+		const named = jobProofRepo(cap.id, doc.proofRepos);
+		assert.ok(named.ok, named.ok ? '' : named.reason);
+	}
 });

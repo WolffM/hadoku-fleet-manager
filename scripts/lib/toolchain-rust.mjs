@@ -19,7 +19,7 @@ export const AS_CI = [
 export const RUST_REPAIRS = {
 	rust: {
 		why:
-			'brave-quartet builds on the general pool, so rustc is a requirement of every ' +
+			'bevy-crate builds on the general pool, so rustc is a requirement of every ' +
 			'managed node rather than a differentiator between them.',
 		// THE STOCK PATH, deliberately. On 2026-09-10 all seven claws were given
 		// rustup and a hand-check over ssh passed on all seven — because the check
@@ -56,7 +56,7 @@ export const RUST_REPAIRS = {
 		].join('\n'),
 	},
 	'rust-wasm32': {
-		why: 'brave-quartet’s wasm-size job builds for wasm32-unknown-unknown.',
+		why: 'bevy-crate’s wasm-size job builds for wasm32-unknown-unknown.',
 		detect:
 			'command -v rustup >/dev/null 2>&1 && ' +
 			'rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown && echo OK',

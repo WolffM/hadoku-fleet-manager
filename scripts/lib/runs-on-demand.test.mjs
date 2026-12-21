@@ -3,7 +3,7 @@
  * the old three-regex reader went blind on (#98).
  *
  * The live strings below are copied from the checkouts on 2026-10-10, not
- * paraphrased: hadoku-cardtable's `forge.yml` and brave-quartet's `ci.yml` are
+ * paraphrased: hadoku-cardtable's `forge.yml` and bevy-crate's `ci.yml` are
  * where `jdk21` and `cargo-bevy` were invisible to the label floor.
  *
  * Pure — nothing here touches disk.
@@ -24,7 +24,7 @@ test('the cardtable forge shape: the fromJSON literal default is demand (jdk21)'
 	assert.deepEqual(labelsOf(raw), ['hadoku-builder', 'jdk21', 'self-hosted']);
 });
 
-test('the brave-quartet format() shape: cargo-bevy, the fleet set, no {0} placeholder', () => {
+test('the bevy-crate format() shape: cargo-bevy, the fleet set, no {0} placeholder', () => {
 	const raw =
 		'${{ fromJSON(format(\'["{0}","cargo-bevy"]\', join(fromJSON(vars.CI_RUNNER), \'","\'))) }}';
 	assert.deepEqual(labelsOf(raw), ['cargo-bevy', 'hadoku-builder', 'self-hosted']);

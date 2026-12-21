@@ -185,6 +185,12 @@ export interface FleetManifest {
 	 * against every claw that has EVER existed").
 	 */
 	retired?: string[];
+	/**
+	 * The repo each workload proof dispatches to, by capability id, for a proof
+	 * whose registry entry names none (`jobProofRepo`, workload-gate.ts). The
+	 * registry ships in a public package; these repos are private.
+	 */
+	proofRepos?: Record<string, string>;
 }
 
 /** `{ok:true, doc}` on a successful read+parse, `{ok:false, why}` otherwise. */

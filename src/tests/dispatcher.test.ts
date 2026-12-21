@@ -211,11 +211,11 @@ test('a mint with no warm node for its repo carries neither', () => {
 // --- node's flat requiredMb, or a lower-bound job double-books its node. ----
 
 test('#77: a lower-bound job plus an ordinary job in ONE tick — only the first may mint', () => {
-	// The real wave 3t lane C shape: brave-quartet (a proven 6,313 MB floor) and
+	// The real wave 3t lane C shape: bevy-crate (a proven 6,313 MB floor) and
 	// an ordinary 3,400 MB job both queued for the same node in one tick.
 	// claw-1's slice is 9,800 MB total, nothing else running.
 	//
-	// FIXED arithmetic: brave-quartet mints and the tick decrements claw-1's
+	// FIXED arithmetic: bevy-crate mints and the tick decrements claw-1's
 	// freeMb by its reserve ADMISSION (6,313), leaving 3,487 free. The ordinary
 	// job then needs 3,400, which would leave only 87 against a 1,536 floor —
 	// refused, correctly queued rather than overfilling the slice.
@@ -225,17 +225,17 @@ test('#77: a lower-bound job plus an ordinary job in ONE tick — only the first
 		requiredMb: 3400, // the flat/ordinary per-job figure on this node
 		sliceCeilingMb: 9800,
 		minFreeMb: 1536,
-		requiredMbByRepo: new Map([['WolffM/brave-quartet', { mb: 6313, lowerBound: true }]]),
+		requiredMbByRepo: new Map([['WolffM/bevy-crate', { mb: 6313, lowerBound: true }]]),
 	});
 	const p = planTick(
-		[run(1, { repo: 'WolffM/brave-quartet' }), run(2, { repo: 'WolffM/ordinary-repo' })],
+		[run(1, { repo: 'WolffM/bevy-crate' }), run(2, { repo: 'WolffM/ordinary-repo' })],
 		[claw1],
 		['claw-1'],
 		NONE,
 		NOW
 	);
-	assert.equal(p.mint.length, 1, 'only brave-quartet may mint this tick');
-	assert.equal(p.mint[0].repo, 'WolffM/brave-quartet');
+	assert.equal(p.mint.length, 1, 'only bevy-crate may mint this tick');
+	assert.equal(p.mint[0].repo, 'WolffM/bevy-crate');
 	assert.equal(p.skipped.length, 1, 'the ordinary job queues rather than overfilling the slice');
 	assert.equal(p.skipped[0].repo, 'WolffM/ordinary-repo');
 	// `choosePlacement`'s per-node memory reason lives in `passed`, not the

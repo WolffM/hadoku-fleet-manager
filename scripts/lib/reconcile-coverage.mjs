@@ -143,7 +143,7 @@ export function buildCoverageDoc(ctx) {
 		// raised `mb` to the highest cap the repo's own runs hit and set
 		// `lowerBound: true`, but that number still LOOKS like an ordinary measured
 		// figure in the roster unless a reader is told it is a floor, not a
-		// ceiling — which is exactly how brave-quartet's 3,091 MB read as exact
+		// ceiling — which is exactly how bevy-crate's 3,091 MB read as exact
 		// before this.
 		const lowered = reserveEntries
 			.filter(([, r]) => r.lowerBound === true)

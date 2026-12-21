@@ -300,8 +300,13 @@ export interface JobProofBudget {
  * stale, or ran over budget; see {@link workloadGateStatus}.
  */
 export interface JobProof {
-	/** `owner/name` of the repo whose workflow carries the job. */
-	repo: string;
+	/**
+	 * `owner/name` of the repo whose workflow carries the job. Absent when the
+	 * operator's manifest names it (`proofRepos[<capability id>]`): a repo this
+	 * public package does not name. Read it through `jobProofRepo`
+	 * (workload-gate.ts), never from here.
+	 */
+	repo?: string;
 	/** Workflow FILE under `.github/workflows/`, which must be `workflow_dispatch`-able. */
 	workflow: string;
 	/** The job's `name:` (what the Checks UI and the jobs API call it). */

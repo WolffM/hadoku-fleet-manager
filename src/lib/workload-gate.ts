@@ -6,6 +6,7 @@ import {
 	type ManifestNode,
 } from './capability-registry.js';
 import { provenCapabilities } from './bootcamp-proof.js';
+import { qualifyRepo } from './fleet-config.js';
 
 /**
  * One (node, capability) workload-proof result.
@@ -69,6 +70,29 @@ export function workloadProofOf(
 	cap: Capability | undefined
 ): { budget?: JobProofBudget; evidence: string } | undefined {
 	return cap?.jobProof ?? cap?.nodeProof;
+}
+
+/**
+ * The repo a capability's `jobProof` dispatches to: the registry's own, else
+ * the one the operator's manifest names under `proofRepos[<capability id>]`.
+ * A proof with neither cannot run, and says which key is missing: an unnamed
+ * repo is "could not look", never a pass and never a skip.
+ */
+export function jobProofRepo(
+	id: string,
+	proofRepos: Record<string, string> | null | undefined
+): { ok: true; repo: string } | { ok: false; reason: string } {
+	const proof = capability(id)?.jobProof;
+	if (!proof) return { ok: false, reason: `capability "${id}" declares no jobProof` };
+	if (proof.repo) return { ok: true, repo: proof.repo };
+	const named = proofRepos?.[id]?.trim();
+	if (named) return { ok: true, repo: qualifyRepo(named) };
+	return {
+		ok: false,
+		reason:
+			`capability "${id}" is proved by a job in a repo the manifest names, and ` +
+			`fleet-runner-manifest.json has no proofRepos["${id}"]`,
+	};
 }
 
 /**

@@ -242,7 +242,7 @@ export function* walk(dir) {
  * DERIVED from `fleet-runner-coverage.json` via lib/fleet-roster.mjs, never from
  * a directory listing. The filter used to be `name.startsWith('hadoku')`,
  * which is a naming convention doing the job of a membership list — and the
- * convention is not universal: `brave-quartet` and `ArchiveBot` are both in the
+ * convention is not universal: `bevy-crate` and `ArchiveBot` are both in the
  * roster and neither would ever have been scanned. Nothing would have reported
  * that, because a repo the sweep never looks at produces no findings and no
  * findings reads as clean. Same defect class as check-header-fleet's

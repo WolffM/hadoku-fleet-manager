@@ -7,6 +7,7 @@
 import { capability, type JobProof } from '../lib/capability-registry.js';
 
 import { type ProveSpec } from './prove-job-types.js';
+import { jobProofRepo } from '../lib/workload-gate.js';
 import { jitRunnerName } from '../lib/jit-naming.js';
 
 /** `owner/repo` -> `repo`, narrowed to what a unit name admits. */
@@ -188,7 +189,8 @@ export function extractEvidence(log: string, pattern: string, max = 40): string[
 /** Resolve the job a capability declares, with an explicit operator override winning per field. */
 export function specFromCapability(
 	capabilityId: string,
-	over: Partial<ProveSpec> & { node: string }
+	over: Partial<ProveSpec> & { node: string },
+	proofRepos?: Record<string, string> | null
 ): { ok: true; spec: ProveSpec } | { ok: false; reason: string } {
 	const cap = capability(capabilityId);
 	if (!cap) return { ok: false, reason: `"${capabilityId}" is not a registered capability` };
@@ -199,10 +201,16 @@ export function specFromCapability(
 			reason: `capability "${capabilityId}" declares no jobProof — name the job with --repo/--workflow/--job`,
 		};
 	}
+	let repo = over.repo;
+	if (!repo) {
+		const named = jobProofRepo(capabilityId, proofRepos);
+		if (!named.ok) return named;
+		repo = named.repo;
+	}
 	return {
 		ok: true,
 		spec: {
-			repo: over.repo ?? p.repo,
+			repo,
 			workflow: over.workflow ?? p.workflow,
 			job: over.job ?? p.job,
 			ref: over.ref ?? p.ref ?? 'main',

@@ -119,7 +119,7 @@ export const STALE_RUN_MS = 6 * 60 * 60 * 1000;
  * an ALREADY-RED target says something instead of nothing (#20).
  *
  * The bug it fixes: red -> red was "no transition", so once a target had paged
- * it could never page again until it went green. brave-quartet/ci paged on run
+ * it could never page again until it went green. bevy-crate/ci paged on run
  * 34391097443 (2026-09-09 19:37Z) and stayed red; run 34543150470 finished at
  * 2026-09-11 00:40Z — a new commit, b2ad33e9, a genuinely new failure — and was
  * swallowed by the equality test. It reached the operator 23 h later, via the
@@ -238,13 +238,13 @@ export function runEndedAt(run: CiRun): number {
  *
  * GitHub rewrites a completed run's `updated_at` when its log retention
  * expires: `GET /actions/runs/28491553304/logs` answered 410 Gone, and that
- * brave-quartet run, created and failed 2026-07-01 (job completed 04:06Z,
+ * bevy-crate run, created and failed 2026-07-01 (job completed 04:06Z,
  * attempt 1, never re-run), read `updated_at` 2026-12-07T12:42:54Z. 38
- * brave-quartet runs from before August were bumped in waves from 12-01. Read
+ * bevy-crate runs from before August were bumped in waves from 12-01. Read
  * as an end time, each one is a run that "just concluded", so every rarely-run
  * workflow with an old red run turned red again as its logs aged out:
  * task-mobile/build-apk on 12-03 (a May queue expiry) and again on 12-05 (a
- * June one), brave-quartet/ci on 12-07. An old GREEN run bumped onto a red row
+ * June one), bevy-crate/ci on 12-07. An old GREEN run bumped onto a red row
  * would announce a recovery that never happened, the same way.
  *
  * The threshold only decides who pays one jobs read; the jobs' `completed_at`
@@ -377,10 +377,10 @@ export async function cancelledByTimeout(
  * bootcamp proves a workload by dispatching the workflow that does it with a
  * canary input, on a proof runner of its own (`jit-<node>-proof-<repo>-j0-r0-…`,
  * prove-job.ts). Since 549d648 (2026-12-10) `docker` is proved by
- * brave-quartet's `publish-server-image.yml`. Those runs carry the workflow's
+ * bevy-crate's `publish-server-image.yml`. Those runs carry the workflow's
  * name and are `workflow_dispatch` on `main`, so the proofs that failed on
  * claw-1 and claw-2 on 12-11 (48786847947, 48788101263) were recorded as
- * "CI broken — brave-quartet / publish-server-image" while no real publish
+ * "CI broken — bevy-crate / publish-server-image" while no real publish
  * had run since a green v0.1.8. A failing proof is the proof doing its job;
  * bootcamp records its verdict.
  *

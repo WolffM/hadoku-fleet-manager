@@ -35,6 +35,13 @@ tracked file carries a private address, MAC, tailnet name or a
 `.publish-denylist` entry. That list is gitignored here and mirrored in the
 `PUBLISH_DENYLIST` secret. Keep the two in sync.
 
+**A private repo is never named here**, in code, a comment, a test or a doc.
+The denylist carries their names. Two appear under stand-in names, `bevy-crate`
+and `wasm-game`, wherever an incident note or a fixture needs to say which
+repo. Code that must reach a private repo reads its name from the operator's
+manifest: a workload proof's target is `proofRepos[<capability id>]`
+(`jobProofRepo`, `src/lib/workload-gate.ts`).
+
 **A branch begun before the cut: REBASE it, never merge it.** The graft makes
 old and new history look like one, so `git merge` succeeds and the result
 looks clean. But `git push` ignores grafts, and that merge commit's private

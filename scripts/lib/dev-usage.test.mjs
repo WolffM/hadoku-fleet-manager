@@ -12,22 +12,22 @@ import {
 
 const ctx = {
 	home: '/home/u',
-	repos: ['tsunami', 'tsunami-surfer', 'hadoku_site', 'hadoku-fleet-manager'],
+	repos: ['wasm-game', 'wasm-game', 'hadoku_site', 'hadoku-fleet-manager'],
 };
 
 test('repoOfPath: a repo checkout, a worktree inside it, and ~/srv name the repo', () => {
-	assert.equal(repoOfPath('/home/u/repos/tsunami-surfer', ctx), 'tsunami-surfer');
+	assert.equal(repoOfPath('/home/u/repos/wasm-game', ctx), 'wasm-game');
 	assert.equal(
-		repoOfPath('/home/u/repos/tsunami-surfer/.claude/worktrees/w9/e2e (deleted)', ctx),
-		'tsunami-surfer'
+		repoOfPath('/home/u/repos/wasm-game/.claude/worktrees/w9/e2e (deleted)', ctx),
+		'wasm-game'
 	);
 	assert.equal(repoOfPath('/home/u/srv/hadoku_site/services', ctx), 'hadoku_site');
 });
 
 test('repoOfPath: a scratchpad picks the LONGEST known repo its encoded path starts with', () => {
-	const pad = '/tmp/claude-1000/-home-u-repos-tsunami-surfer--claude-worktrees-w13/abc/scratchpad';
-	assert.equal(repoOfPath(pad, ctx), 'tsunami-surfer');
-	assert.equal(repoOfPath('/tmp/claude-1000/-home-u-repos-tsunami/abc', ctx), 'tsunami');
+	const pad = '/tmp/claude-1000/-home-u-repos-wasm-game--claude-worktrees-w13/abc/scratchpad';
+	assert.equal(repoOfPath(pad, ctx), 'wasm-game');
+	assert.equal(repoOfPath('/tmp/claude-1000/-home-u-repos-wasm-game/abc', ctx), 'wasm-game');
 	assert.equal(
 		repoOfPath('/tmp/claude-1000/-home-u-repos-hadoku-site-x/abc', ctx),
 		OTHER,

@@ -777,7 +777,7 @@ test('unlisted runs are ADVISORY: they never become a finding while the signal i
 	assert.deepEqual(findings, []);
 });
 
-// tsunami-surfer run 45030742428, 2026-11-22: three browser parts created
+// wasm-game run 45030742428, 2026-11-22: three browser parts created
 // 14:15:35, held by their job-level concurrency group, then queued (by the
 // webhook) 14:33:25, 14:39:43 and 14:43:28. At 14:40:52 the gate read the run
 // as 1,517 s old, against ~70 s since GitHub queued the oldest part still waiting.
@@ -802,7 +802,7 @@ test('queuedSinceOf: a job a concurrency group held is aged from its queued deli
 	// The same jobs read through summarisePending: invisible before, not after.
 	const at = Date.parse('2026-11-22T14:40:52Z');
 	const base = {
-		repo: 'WolffM/tsunami-surfer',
+		repo: 'WolffM/wasm-game',
 		id: '45030742428',
 		createdAt: '2026-11-22T14:03:39Z',
 		jobless: false,
@@ -848,7 +848,7 @@ test('queuedSinceOf: the run waits from its EARLIEST queued job, held or not', (
 
 // --- fleet-manager#133: a job a JOB-level concurrency group holds ---------
 //
-// tsunami-surfer 2026-11-23. Run 45226287468's browser parts were created
+// wasm-game 2026-11-23. Run 45226287468's browser parts were created
 // 17:39:41 while run 45223198488's same parts held check-browser-N-<ref>.
 
 const T = (iso) => Date.parse(iso);
@@ -866,7 +866,7 @@ test('#133: held with nothing delivered, while the twin runs, is group-held', ()
 	const p = summarisePending(
 		[
 			{
-				repo: 'WolffM/tsunami-surfer',
+				repo: 'WolffM/wasm-game',
 				id: 45226287468,
 				createdAt: '2026-11-23T17:39:41Z',
 				groupHeld: true,

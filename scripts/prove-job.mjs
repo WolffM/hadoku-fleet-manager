@@ -191,7 +191,11 @@ for (const k of Object.keys(over)) if (over[k] === undefined) delete over[k];
 const capabilityId = readFlag('--capability');
 let spec;
 if (capabilityId) {
-	const s = specFromCapability(capabilityId, { node: nodeName, ...over });
+	const s = specFromCapability(
+		capabilityId,
+		{ node: nodeName, ...over },
+		loadManifest().proofRepos
+	);
 	if (!s.ok) usage(s.reason);
 	spec = s.spec;
 } else {

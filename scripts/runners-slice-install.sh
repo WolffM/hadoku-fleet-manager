@@ -50,7 +50,7 @@
 # peak ANON per window was p50 433, p95 2663, p99 2906, max 2954 MB. The tail
 # was tight and 4096 killed zero of them, so the number looked safe.
 #
-# IT WAS NOT. Issue #26: brave-quartet's `wasm-size` job was OOM-killed on
+# IT WAS NOT. Issue #26: bevy-crate's `wasm-size` job was OOM-killed on
 # claw-2 against this unit's own 4 GiB — eight parallel `rustc` processes, and
 # a sample that contained no such build cannot bound one. GitHub recorded the
 # step as CANCELLED, so nothing in CI said "out of memory" either.
@@ -443,7 +443,7 @@ place() { # $1=unit $2=scope(system|user)
 	# says a unit may reach everything the slice is allowed to hold, because the
 	# floor that protects the box is the node's minFreeMb and the ceiling
 	# already carries it. A cap BELOW that ceiling is a second, tighter limit nobody declared —
-	# which is what killed brave-quartet's build (#26).
+	# which is what killed bevy-crate's build (#26).
 	unit_cap=""
 	[ "$UNIT_MB" -gt 0 ] && unit_cap="MemoryMax=${UNIT_MB}M
 "

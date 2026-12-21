@@ -260,8 +260,8 @@ test('_work staleness is depth<=3, not the top dir mtime; _actions is never a ca
 	age(warmGit, 60); // 1h — fresh relative to WORK_STALE_DAYS=7
 
 	// Fully dormant checkout: nothing anywhere inside touched in 7 days.
-	const stale = join(work, 'brave-quartet');
-	const staleGit = join(stale, 'brave-quartet', '.git');
+	const stale = join(work, 'bevy-crate');
+	const staleGit = join(stale, 'bevy-crate', '.git');
 	mkdirSync(staleGit, { recursive: true });
 	ageAll(stale, 10 * 1440);
 

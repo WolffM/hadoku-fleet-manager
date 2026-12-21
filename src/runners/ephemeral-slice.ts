@@ -39,7 +39,7 @@ export const GITHUB_JOB_CEILING_SEC = 5 * 24 * 60 * 60;
  * "bounds an orphaned listener that lost the race to a warm runner". systemd
  * does not know the difference. It stops the unit at 3600 s whether that unit
  * is an idle orphan or a job at minute 59 of a build, and on 2026-09-10
- * brave-quartet's `check` (run 34543150470) died at **3,601 s** in
+ * bevy-crate's `check` (run 34543150470) died at **3,601 s** in
  * `Post Run Swatinem/rust-cache@v2` with every substantive step green —
  * `The runner has received a shutdown signal`. Every gate was green through it,
  * because no gate moves a byte for an hour.

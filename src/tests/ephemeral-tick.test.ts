@@ -120,7 +120,7 @@ test('seam: an unreadable free-memory figure still declines to mint', async () =
 /**
  * ISSUE #26 — the flat 4 GiB per-unit cap killed real work.
  *
- * brave-quartet's `wasm-size` job of run 34543150470 was OOM-killed on claw-2:
+ * bevy-crate's `wasm-size` job of run 34543150470 was OOM-killed on claw-2:
  * `oom-kill:constraint=CONSTRAINT_MEMCG` against the unit's own 4 GiB, eight
  * parallel `rustc` processes resident, the largest ~830 MB RSS. GitHub recorded
  * the step as CANCELLED rather than failed — the shape you get when the runner
@@ -225,7 +225,7 @@ test('admission reserves the MEASURED p95, not the per-unit cap', async () => {
 	// THE HARD CAP IS THE SLICE CEILING NOW (issue #26), not `unitMaxMb`. The rig's
 	// node measures 16,000 MB installed with a 2,048 MB floor, so CI may have
 	// 13,952 MB of it and one unit may reach all of that — the slice still bounds
-	// the SUM. It read 4096 until 2026-09-14, and brave-quartet's `wasm-size` was
+	// the SUM. It read 4096 until 2026-09-14, and bevy-crate's `wasm-size` was
 	// OOM-killed against exactly that on claw-2 with 13.8 GB of budget unspent.
 	assert.equal(r.seen[0].cap, 16_000 - 2048, 'the HARD CAP is MemTotal − minFreeMb');
 });
@@ -296,7 +296,7 @@ test('the estimate can never silently exceed the cap it is reserving against', a
 // The memory axis is the repo: 3d J measured a 35 % cross-node spread against
 // 423 % across repos on one node. The node's hand-set `jobP95Mb` was 3,400 on
 // claw-1/2/3 for every job, while the measured per-repo p95 ran from 423 MB
-// (hadoku-registry) to 6,313 MB (brave-quartet) on 2026-09-18.
+// (hadoku-registry) to 6,313 MB (bevy-crate) on 2026-09-18.
 
 const CAP = 13_952;
 const PYGMALION = { mb: 975, basis: 'measured', runs: 156 } as const;
@@ -429,7 +429,7 @@ test('dispatchEphemeral: an ORDINARY repo reserve never enters requiredMbByRepo 
 test('dispatchEphemeral: a LOWER-BOUND repo reserve DOES enter requiredMbByRepo, as the raw floor', async () => {
 	const r = nodeRig(
 		{ labels: ['hadoku-builder'], maxConcurrent: 3, minFreeMb: 2048, jobP95Mb: 2970 },
-		['WolffM/brave-quartet']
+		['WolffM/bevy-crate']
 	);
 	await dispatchEphemeral(
 		r.input as never,
@@ -437,9 +437,9 @@ test('dispatchEphemeral: a LOWER-BOUND repo reserve DOES enter requiredMbByRepo,
 		GH,
 		r.sh as never,
 		r.run as never,
-		new Map([['WolffM/brave-quartet', { mb: 6313, basis: 'fleet-p95', runs: 3, lowerBound: true }]])
+		new Map([['WolffM/bevy-crate', { mb: 6313, basis: 'fleet-p95', runs: 3, lowerBound: true }]])
 	);
-	const entry = r.seen[0].nodes?.[0].requiredMbByRepo?.get('WolffM/brave-quartet');
+	const entry = r.seen[0].nodes?.[0].requiredMbByRepo?.get('WolffM/bevy-crate');
 	assert.deepEqual(entry, { mb: 6313, lowerBound: true });
 });
 
@@ -512,9 +512,9 @@ test('#76: loadRepoReserves reads lowerBound, and false is explicit rather than 
 		writeFileSync(
 			path,
 			JSON.stringify({
-				repos: ['WolffM/brave-quartet', 'WolffM/plain'],
+				repos: ['WolffM/bevy-crate', 'WolffM/plain'],
 				facets: {
-					'WolffM/brave-quartet': {
+					'WolffM/bevy-crate': {
 						jobP95Mb: { mb: 6313, basis: 'fleet-p95', runs: 3, lowerBound: true },
 					},
 					'WolffM/plain': { jobP95Mb: { mb: 1000, basis: 'measured', runs: 40 } },
@@ -522,7 +522,7 @@ test('#76: loadRepoReserves reads lowerBound, and false is explicit rather than 
 			})
 		);
 		const m = loadRepoReserves(path);
-		assert.equal(m.get('WolffM/brave-quartet')?.lowerBound, true);
+		assert.equal(m.get('WolffM/bevy-crate')?.lowerBound, true);
 		assert.equal(
 			m.get('WolffM/plain')?.lowerBound,
 			false,

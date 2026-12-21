@@ -70,7 +70,7 @@ const jobProgress = new Map<number, { done: number; since: number }>();
  *
  * Separate from `INPROGRESS_WARN_MINUTES`, which bounds total runtime. The two
  * measure different things and conflating them is what paged on 2026-09-10:
- * brave-quartet's Bevy compile takes 8-9 minutes on a hosted runner and 40+ on
+ * bevy-crate's Bevy compile takes 8-9 minutes on a hosted runner and 40+ on
  * a claw, so moving it onto the fleet put a perfectly healthy job past a
  * 30-minute ceiling that predated any fleet job running that long. It was
  * advancing through its steps the whole time.
@@ -340,7 +340,7 @@ export async function checkRunsAndFailover(
 					//
 					// LONG IS NOT HUNG, and that is the whole difference. Runtime alone
 					// says a job is slow; only a job that has stopped FINISHING STEPS is
-					// stuck. brave-quartet's Bevy compile runs 8-9 minutes hosted and
+					// stuck. bevy-crate's Bevy compile runs 8-9 minutes hosted and
 					// 40+ on a claw, so moving it onto the fleet on 2026-09-10 put a
 					// healthy job past this ceiling within the hour — it was advancing
 					// through its steps the entire time it was being called hung.

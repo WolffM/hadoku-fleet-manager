@@ -68,7 +68,7 @@ test('the spawn plan is a transient unit with a backstop and its own memory cap'
  *
  * `ttlSeconds: 3600` was minted onto every JIT unit as `RuntimeMaxSec`, and the
  * comment beside it called it an ORPHAN timeout. systemd cannot tell an orphan
- * from a build at minute 59: brave-quartet's `check` (run 34543150470) died at
+ * from a build at minute 59: bevy-crate's `check` (run 34543150470) died at
  * 3,601 s in `Post Run Swatinem/rust-cache@v2` with every substantive step
  * green.
  *
@@ -86,7 +86,7 @@ test('no ttlSeconds can put RuntimeMaxSec below GitHub’s own job ceiling', () 
 	);
 	for (const ttlSeconds of [0, 1, 300, 900, 3600, GITHUB_JOB_CEILING_SEC - 1]) {
 		const p = buildSpawnPlan({
-			unit: 'jit-claw-3-brave-quartet-1787797008',
+			unit: 'jit-claw-3-bevy-crate-1787797008',
 			slot: '/home/hadoku/.hadoku/jit/slot0',
 			jitConfig: 'CFG',
 			memoryMaxMb: 3000,
@@ -130,7 +130,7 @@ test('the backstop outlives a self-hosted job’s largest legal timeout-minutes,
  * Measured, not inferred. On claw-3 2026-09-14 20:20Z every live unit — two
  * `jit-*` and one `warm-*` — read `Slice=app.slice`, while `runners.slice` was
  * loaded at 14,543,749,120 bytes and held nothing. The kernel side is #26: the
- * `wasm-size` job of brave-quartet run 34543150470 was OOM-killed on claw-2 with
+ * `wasm-size` job of bevy-crate run 34543150470 was OOM-killed on claw-2 with
  * `oom_memcg=/user.slice/user-1000.slice/user@1000.service/app.slice/jit-claw-2-…`
  * — the unit's own cgroup, one level below `app.slice`, never `runners.slice`.
  *
@@ -142,7 +142,7 @@ test('no input can mint a unit without a Slice= — JIT and warm alike', () => {
 	const bases = {
 		jit: (sliceName?: string | null) =>
 			buildSpawnPlan({
-				unit: 'jit-claw-3-brave-quartet-1787797008',
+				unit: 'jit-claw-3-bevy-crate-1787797008',
 				slot: '/home/hadoku/.hadoku/jit/slot0',
 				jitConfig: 'CFG',
 				memoryMaxMb: 3000,
@@ -208,7 +208,7 @@ test('a ttlSeconds ABOVE the floor is honoured — the floor widens, it does not
 	// a repo that legitimately raised its own `timeout-minutes`.
 	const wide = JIT_UNIT_MAX_SEC * 2;
 	const p = buildSpawnPlan({
-		unit: 'jit-claw-3-brave-quartet-1787797008',
+		unit: 'jit-claw-3-bevy-crate-1787797008',
 		slot: '/home/hadoku/.hadoku/jit/slot0',
 		jitConfig: 'CFG',
 		memoryMaxMb: 3000,

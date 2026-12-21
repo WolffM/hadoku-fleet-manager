@@ -307,7 +307,7 @@ together. The claws were healthy. hokon was frozen: load 70 to 314 on 12
 cores, swap 25 GB on the dm-crypt root, I/O pressure 40 to 76% at the alert
 minutes. The coordinator's CPU weight (1000) and memory floor held. Its I/O
 weight is inert (#158). Since boot (11-18), agent sessions had used 256
-CPU-hours, 219 of them tsunami-surfer's, against 283 for all CI.
+CPU-hours, 219 of them wasm-game's, against 283 for all CI.
 
 The pane drop-in above is **per pane**: 50 panes at weight 20 outweigh Firefox
 ten to one, and nothing caps their memory. The plan:

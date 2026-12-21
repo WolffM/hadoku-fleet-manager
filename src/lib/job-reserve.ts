@@ -42,7 +42,7 @@ export const JOB_RESERVE_DEFAULT_MB = 4096;
  * above it — "lower bound" means exactly that, not "approximately this". A
  * slice that merely exceeds the floor by a few megabytes is still gambling
  * that the uncapped need happens to land in that gap: claw-2 measured at
- * 6,336 MB against brave-quartet's 6,313 MB floor admitted on a 23 MB
+ * 6,336 MB against bevy-crate's 6,313 MB floor admitted on a 23 MB
  * margin — a coin flip away from the exact "start and kill" shape (#26) this
  * lane exists to stop, not a cleared floor.
  *
@@ -274,7 +274,7 @@ export function jobReserve(i: {
  * The per-unit `MemoryMax` for a minted runner: the slice's own ceiling, never
  * a number below it.
  *
- * THE FLAT 4096 KILLED REAL WORK (issue #26). brave-quartet's `wasm-size` job of
+ * THE FLAT 4096 KILLED REAL WORK (issue #26). bevy-crate's `wasm-size` job of
  * run 34543150470 was OOM-killed on claw-2 — `oom-kill:constraint=CONSTRAINT_MEMCG`
  * against the unit's own 4 GiB, eight parallel `rustc` processes resident, the
  * largest ~830 MB RSS. GitHub recorded the step as CANCELLED rather than failed,

@@ -294,10 +294,10 @@ test('(e2) falls back to (repo) when the exact job is missing on the node — PE
 });
 
 test('(e1) two runs are not averaged into one that never happened — a typical run breaks the tie', () => {
-	// claw-6 on 2026-12-06: tsunami-surfer nightly ppe succeeded there in 176 s
+	// claw-6 on 2026-12-06: wasm-game nightly ppe succeeded there in 176 s
 	// and 4,534 s; the others' successes centre on 227 s. Their mean read
 	// +2,114 s and sorted claw-6 last.
-	const repo = 'WolffM/tsunami-surfer';
+	const repo = 'WolffM/wasm-game';
 	const others = [200, 220, 227, 240, 250].map((runSec, i) =>
 		rec({ repo, name: 'nightly', runner: i % 2 ? 'claw-2' : 'claw-4', runSec })
 	);
@@ -805,18 +805,18 @@ test('#8: kindsOn lists every readable kind on a node, matrix shards folded', ()
 	assert.deepEqual(kinds, ['e2e:3', 'lint:1']);
 });
 
-// tsunami-surfer's `browser`, as job history held it on 2026-12-06: run six
+// wasm-game's `browser`, as job history held it on 2026-12-06: run six
 // ways from 11-23 to 11-25 (legs of 1,300-5,400 s), unsharded from 11-26
 // (~300 s). claw-9 ran nearly all of its runs as legs, the other claws ran
 // both. Folded into one kind, claw-9 read 3.25x slower on a 300-second job
 // it had barely run, and was held off it.
-const TSUNAMI = 'WolffM/tsunami-surfer';
+const GAME = 'WolffM/wasm-game';
 const OLDER_ISO = new Date(NOW - 5 * 24 * 60 * 60 * 1000).toISOString();
 
 function browserReshard(): JobRecord[] {
 	const leg = (i: number, runner: string, runSec: number): JobRecord =>
 		rec({
-			repo: TSUNAMI,
+			repo: GAME,
 			name: `browser (${(i % 6) + 1}/6)`,
 			runner,
 			runSec,
@@ -826,20 +826,20 @@ function browserReshard(): JobRecord[] {
 		...Array.from({ length: 5 }, (_, i) => leg(i, 'claw-9', 4000)),
 		...Array.from({ length: 5 }, (_, i) => leg(i, 'claw-2', 3600)),
 		...Array.from({ length: 5 }, (_, i) => leg(i, 'claw-4', 3600)),
-		...kindSamples(TSUNAMI, 'browser', 'claw-2', 300, 8),
-		...kindSamples(TSUNAMI, 'browser', 'claw-4', 300, 8),
+		...kindSamples(GAME, 'browser', 'claw-2', 300, 8),
+		...kindSamples(GAME, 'browser', 'claw-4', 300, 8),
 	];
 }
 
-test('a shard is timed only against shards of its own split — tsunami-surfer browser, 2026-12-06', () => {
+test('a shard is timed only against shards of its own split — wasm-game browser, 2026-12-06', () => {
 	const model = buildSpeedModel(browserReshard(), { nowMs: NOW, nodes: FLEET_NODES });
 	assert.equal(
-		model.kindSlowness?.('claw-9', TSUNAMI, 'browser'),
+		model.kindSlowness?.('claw-9', GAME, 'browser'),
 		null,
 		'claw-9 has never run the unsharded job'
 	);
-	assert.deepEqual(model.kindSlowness?.('claw-9', TSUNAMI, 'browser (3/6)'), {
-		repo: TSUNAMI,
+	assert.deepEqual(model.kindSlowness?.('claw-9', GAME, 'browser (3/6)'), {
+		repo: GAME,
 		job: 'browser',
 		split: '/6',
 		ratio: 4000 / 3600,
@@ -847,19 +847,19 @@ test('a shard is timed only against shards of its own split — tsunami-surfer b
 		samples: 5,
 		lowerBounds: 0,
 	});
-	assert.equal(model.expectedExtraSec('claw-9', TSUNAMI, 'browser (2/6)'), 400);
-	assert.equal(model.expectedExtraSec('claw-2', TSUNAMI, 'browser'), 0);
+	assert.equal(model.expectedExtraSec('claw-9', GAME, 'browser (2/6)'), 400);
+	assert.equal(model.expectedExtraSec('claw-2', GAME, 'browser'), 0);
 	assert.equal(
-		model.kindSlowness?.('claw-9', TSUNAMI, 'browser (1/4)'),
+		model.kindSlowness?.('claw-9', GAME, 'browser (1/4)'),
 		null,
 		'a split with no runs yet reads the one the job ran in last, unsharded, not every split'
 	);
 });
 
 test('kindsOn lists a kind in the split it runs in now — a split it left holds no warm listener off', () => {
-	const records = [...browserReshard(), ...kindSamples(TSUNAMI, 'browser', 'claw-9', 330, 2)];
+	const records = [...browserReshard(), ...kindSamples(GAME, 'browser', 'claw-9', 330, 2)];
 	const model = buildSpeedModel(records, { nowMs: NOW, nodes: FLEET_NODES });
-	assert.ok(model.kindSlowness?.('claw-9', TSUNAMI, 'browser (1/6)'), 'the old split still reads');
+	assert.ok(model.kindSlowness?.('claw-9', GAME, 'browser (1/6)'), 'the old split still reads');
 	assert.deepEqual(
 		(model.kindsOn?.('claw-9') ?? []).map((k) => `${k.job}${k.split ?? ''}:${k.ratio}`),
 		['browser:1.1']
@@ -903,9 +903,9 @@ test('#8: a node with enough successes is read from them — long failures of a 
 	assert.equal(k?.ratio, 1600 / 1500);
 });
 
-const NIGHTLY_REPO = 'WolffM/tsunami-surfer';
+const NIGHTLY_REPO = 'WolffM/wasm-game';
 
-/** tsunami-surfer's nightly ppe on 2026-12-06, cut down: a few short
+/** wasm-game's nightly ppe on 2026-12-06, cut down: a few short
  * successes on each claw, and long runs that failed or hit the 90-minute cap
  * on every one of them. */
 function nightlyOthers(): JobRecord[] {

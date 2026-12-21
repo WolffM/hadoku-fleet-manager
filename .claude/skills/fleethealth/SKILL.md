@@ -130,9 +130,9 @@ the state still matches the reason, then move on.
   self-hosted fleet. A security control. Present in hadoku-aggregator,
   hadoku-contact-ui, hadoku-craft, hadoku-jobplatform, hadoku-resume-bot,
   hadoku-task, hadoku-task-mobile, vibecheck.
-- **Plain `ubuntu-latest` in brave-quartet (ci, publish-bundle,
+- **Plain `ubuntu-latest` in bevy-crate (ci, publish-bundle,
   publish-server-image) and hadoku-tenhands (test.yml, pages.yml).** All five
-  are in `allowHosted` with reasons: brave-quartet needs a Rust toolchain and
+  are in `allowHosted` with reasons: bevy-crate needs a Rust toolchain and
   password-free sudo the claws do not have; tenhands' hosted jobs are the
   zero-secret fork fallback and a public Pages build. These are what the
   dashboard's ~2% github-hosted slice is made of.

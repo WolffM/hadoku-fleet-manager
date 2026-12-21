@@ -56,7 +56,7 @@ import { ROOT } from './capability-fixtures.js';
  *
  * `proxy` is what `capability-probe.sh`'s cargo-bevy block printed on that node;
  * `buildMinutes` is the cold `cargo build --workspace --locked` of
- * brave-quartet's 12-crate Bevy 0.18 workspace on real disk; `earns` is the
+ * bevy-crate's 12-crate Bevy 0.18 workspace on real disk; `earns` is the
  * routing decision §6 argued for.
  *
  * Kept here rather than only in prose because a bar with no data beside it is
@@ -234,7 +234,7 @@ test('cargo-bevy is a LABEL identity capability', () => {
 	const cap = capability('cargo-bevy');
 	assert.ok(cap, 'cargo-bevy must be registered');
 	// Each of these is load-bearing somewhere else:
-	//   surface 'label'   — routable by brave-quartet's runs-on at all
+	//   surface 'label'   — routable by bevy-crate's runs-on at all
 	//   kind 'identity'   — `nodeOffer` promotes only identity labels out of the
 	//                       bootcamp record; an 'eligibility' one is the tier
 	//                       ladder's to write and bootcamp NEVER_WRITTEN would

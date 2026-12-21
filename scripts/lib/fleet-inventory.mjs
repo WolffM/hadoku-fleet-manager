@@ -94,7 +94,7 @@ export function runsOnValues(body) {
 /**
  * Labels named inside a QUOTED JSON ARRAY in the expression.
  *
- * brave-quartet's `format('["{0}","cargo-bevy"]', join(fromJSON(vars.CI_RUNNER),
+ * bevy-crate's `format('["{0}","cargo-bevy"]', join(fromJSON(vars.CI_RUNNER),
  * '","'))` is the case this exists for: `cargo-bevy` is real routing, it is
  * ANDed onto whatever the variable holds, and it is invisible to
  * `deriveLabels`, which reads bare bracket lists only.
@@ -116,7 +116,7 @@ function arrayLabels(raw) {
 	// exclude BOTH quote characters from the array body, and the array that
 	// matters most — `'["{0}","cargo-bevy"]'` — is single-quoted with
 	// double-quoted members, so it would never match. It did not, and
-	// `cargo-bevy` vanished from brave-quartet's row.
+	// `cargo-bevy` vanished from bevy-crate's row.
 	for (const re of [/'(\[[^']*?\])'/g, /"(\[[^"]*?\])"/g]) {
 		for (const arr of raw.matchAll(re)) {
 			for (const m of arr[1].matchAll(/["']([a-z][a-z0-9._-]*)["']/g)) found.push(m[1]);

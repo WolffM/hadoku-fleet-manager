@@ -65,7 +65,7 @@ const GUARDED_ONELINE =
 	'github.event.pull_request.author_association) && \'["ubuntu-latest"]\') || ' +
 	'vars.CI_RUNNER) }}\n';
 
-/** brave-quartet's folded form, which ANDs an extra label onto the variable. */
+/** bevy-crate's folded form, which ANDs an extra label onto the variable. */
 const FOLDED_WITH_EXTRA = [
 	'jobs:',
 	'  a:',

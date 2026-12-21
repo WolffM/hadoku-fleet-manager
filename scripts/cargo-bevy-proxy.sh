@@ -1,5 +1,5 @@
 #!/bin/sh
-# cargo-bevy-proxy — the CHEAP stand-in for brave-quartet's Bevy workspace build.
+# cargo-bevy-proxy — the CHEAP stand-in for bevy-crate's Bevy workspace build.
 #
 # NOT YET WIRED. Committed with `payload-routing-2026-09-14.md` so the calibrated
 # artifact survives the session that measured it; the registry entry and the

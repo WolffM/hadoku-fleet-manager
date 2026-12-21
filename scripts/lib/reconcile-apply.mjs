@@ -418,12 +418,12 @@ export async function ciRunnerVarCheck(
  * header list held 14 repos, tier 15, mf-externals 9, against 24 with live CI
  * coverage. header and tier disagreed on SEVEN repos in both directions, and
  * nine covered repos — vibecheck, hadoku-task-mobile, hadoku-registry,
- * hadoku-privatebin, hadoku-filetransfer, brave-quartet among them — were
+ * hadoku-privatebin, hadoku-filetransfer, bevy-crate among them — were
  * inspected by neither. A new child app was not hypothetically left behind; it
  * already had been, several times.
  *
  * The lists are not interchangeable, which is why one flat roster would be
- * wrong: brave-quartet is a Rust/Bevy crate and checking it for a React
+ * wrong: bevy-crate is a Rust/Bevy crate and checking it for a React
  * `AppHeader` is permanent noise. So membership is derived per FACET and each
  * checker filters on the facet it cares about — a new repo is in scope
  * everywhere by default, and exclusions become explicit entries in that

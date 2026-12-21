@@ -24,7 +24,7 @@ function proofResult(over: Partial<ProofResult> = {}): ProofResult {
 		ok: true,
 		verdict: 'pass',
 		node: 'claw-4',
-		repo: JDK21.jobProof!.repo,
+		repo: JDK21.jobProof!.repo!,
 		workflow: JDK21.jobProof!.workflow,
 		job: JDK21.jobProof!.job,
 		ref: 'main',

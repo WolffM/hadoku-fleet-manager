@@ -13,7 +13,7 @@
  *   - hadoku-cardtable's `forge.yml` routes on
  *     `inputs.runs_on != '' && fromJSON(inputs.runs_on) ||
  *      fromJSON('["self-hosted","hadoku-builder","jdk21"]')` — `jdk21` gone.
- *   - brave-quartet's `fromJSON(format('["{0}","cargo-bevy"]', join(...)))`
+ *   - bevy-crate's `fromJSON(format('["{0}","cargo-bevy"]', join(...)))`
  *     — `cargo-bevy` gone.
  *
  * and a comment that MENTIONED a bracket list was counted as demand, while

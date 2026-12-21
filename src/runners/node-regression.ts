@@ -108,10 +108,12 @@
  * (failing) side is restricted.
  */
 
+import { logger } from '../host.js';
 import { nodeOf } from './census.js';
 import type { JobRecord } from '../job-history-store.js';
 import { capability } from '../lib/capability-registry.js';
-import { workloadGatedCapabilities } from '../lib/workload-gate.js';
+import { jobProofRepo, workloadGatedCapabilities } from '../lib/workload-gate.js';
+import { readFleetManifest } from '../lib/manifest.js';
 import { type WriteFacetResult } from '../lib/measured.js';
 import { markProofStale, readProof } from '../lib/measured-proof.js';
 import { jobKind } from '../lib/job-kind.js';
@@ -340,13 +342,21 @@ export function filterDivergencesByFreshProof(
  * for {@link checkNodeRegressions}, derived from lane A's registry so a new
  * gated label needs no edit here.
  */
-export function defaultGatedKinds(): GatedKind[] {
+export function defaultGatedKinds(
+	proofRepos: () => Record<string, string> | null | undefined = () =>
+		readFleetManifest()?.proofRepos
+): GatedKind[] {
 	const out: GatedKind[] = [];
 	for (const id of workloadGatedCapabilities()) {
 		const cap = capability(id);
 		// A shadow proof gates nothing, so a regression has no label to withdraw.
 		if (!cap?.jobProof || cap.jobProof.budget?.shadow) continue;
-		out.push({ capability: id, repo: cap.jobProof.repo, job: cap.jobProof.job });
+		const named = jobProofRepo(id, proofRepos());
+		if (!named.ok) {
+			logger.warn(`[node-regression] ${id} is not watched this tick: ${named.reason}`);
+			continue;
+		}
+		out.push({ capability: id, repo: named.repo, job: cap.jobProof.job });
 	}
 	return out;
 }

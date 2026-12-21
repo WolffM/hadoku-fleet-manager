@@ -24,7 +24,7 @@ test('jobKind: an INDEX/TOTAL suffix is a shard of the same job', () => {
 	assert.equal(jobKind('unit (10/12)'), 'unit');
 });
 
-test('jobKind: a `part INDEX/TOTAL` suffix is a shard of the same job — tsunami-surfer, 2026-11-23', () => {
+test('jobKind: a `part INDEX/TOTAL` suffix is a shard of the same job — wasm-game, 2026-11-23', () => {
 	assert.equal(jobKind('nightly ppe part 3/6'), 'nightly ppe');
 	assert.equal(jobKind('nightly ppe part 1/3'), 'nightly ppe');
 	assert.equal(jobKind('nightly prod part 2/6'), 'nightly prod');
@@ -42,7 +42,7 @@ test('jobKind: a non-numeric matrix value is a different job and is kept', () =>
 	assert.equal(jobKind('test (ubuntu/20)'), 'test (ubuntu/20)');
 });
 
-test('jobSplit: the split jobKind folds away — tsunami-surfer browser, 2026-11-23..26', () => {
+test('jobSplit: the split jobKind folds away — wasm-game browser, 2026-11-23..26', () => {
 	assert.equal(jobSplit('browser (2/6)'), '/6');
 	assert.equal(jobSplit('browser (5/5)'), '/5');
 	assert.equal(jobSplit('nightly ppe part 3/6'), '/6');
@@ -117,12 +117,12 @@ test('heavy model: a repo whose heavy kinds are a real share stays a heavy repo 
 	assert.equal(buildHeavyModel(history).isHeavyRepo(CARDTABLE), true);
 });
 
-// tsunami-surfer's ppe nightly, 2026-11-23, as the job history held it: legs
+// wasm-game's ppe nightly, 2026-11-23, as the job history held it: legs
 // renamed from `part N/3` to `part N/6` that morning, most of them failed or
 // cancelled at the 90-minute timeout, a handful of successes. Four landed on
 // claw-9 at once because the model called them light.
-test('heavy model: long legs that fail or time out still make their kind heavy — tsunami-surfer, 2026-11-23', () => {
-	const ts = 'WolffM/tsunami-surfer';
+test('heavy model: long legs that fail or time out still make their kind heavy — wasm-game, 2026-11-23', () => {
+	const ts = 'WolffM/wasm-game';
 	const history = [
 		rec('nightly ppe part 1/3', 4571, 1, 'failure'),
 		rec('nightly ppe part 1/3', 1578, 2),

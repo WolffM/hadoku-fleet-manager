@@ -97,7 +97,7 @@ test('$comment keys are not profiles', () => {
  * On 2026-09-10 every claw was given rustup and a hand-check over ssh passed on
  * all seven, because the check exported ~/.cargo/bin first the way a login
  * shell does. A workflow `run:` step gets the stock PATH and sources no
- * profile, so brave-quartet's first fleet run died on `rustup: command not
+ * profile, so bevy-crate's first fleet run died on `rustup: command not
  * found` against seven boxes that all "had" rustup. A detector that reaches
  * into ~/.cargo/bin asks a question no CI step ever asks, and would go green on
  * exactly the state that was broken.

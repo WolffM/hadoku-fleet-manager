@@ -81,6 +81,11 @@ scripts/lib/job-registry-guard.test.mjs` is the WRONG test for this step —
 3. **Declare a `jobProof`, if this is a differentiator.** Where: the same
    `Capability` entry, `jobProof: { repo, workflow, job, evidence, budget? }`.
    As: code author.
+   If the job lives in a PRIVATE repo, leave `repo` out and name the repo in
+   the manifest instead, as `proofRepos["<capability id>"]`
+   (hadoku_site `scripts/admin/fleet-runner-manifest.json`), in a commit that
+   lands before this one publishes. This package is public; without the
+   manifest entry `fleet prove-job` refuses the proof and names the key.
    Pick the SMALLEST real spec pair that exercises the capability's actual
    work end to end — `jdk21`'s own entry picked two specs covering both
    match-start paths in the suite rather than the full 27-spec job, so the

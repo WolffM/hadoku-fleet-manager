@@ -140,7 +140,7 @@ test('runner-health: a job that queued for hours but is now running is NOT hung'
 /**
  * LONG IS NOT HUNG.
  *
- * brave-quartet's Bevy compile runs 8-9 minutes on a hosted runner and 40+ on a
+ * bevy-crate's Bevy compile runs 8-9 minutes on a hosted runner and 40+ on a
  * claw, so moving it onto the fleet on 2026-09-10 put a perfectly healthy job
  * past the 30-minute ceiling within the hour and paged "possible hung job
  * pinning a runner". It was advancing through its steps the whole time. A

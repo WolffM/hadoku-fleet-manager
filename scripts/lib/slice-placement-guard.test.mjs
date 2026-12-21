@@ -1316,7 +1316,7 @@ test('driving on observed state does not re-exec a converged node every tick', (
  *
  * The deployer passed the DECLARED `slice.unitMaxMb` flat; the minter computes
  * it with `unitMemoryMaxMb()` from the node's measured ceiling and may only
- * widen. Issue #26 had already ruled the flat one wrong — brave-quartet's
+ * widen. Issue #26 had already ruled the flat one wrong — bevy-crate's
  * `wasm-size` job OOM-killed against its own 4 GiB, recorded by GitHub as
  * CANCELLED so nothing in CI said "out of memory" — and the ruling reached only
  * the path that asked.
@@ -1462,7 +1462,7 @@ test('MUTATION: an installer that defaults UNIT_MB fails the guard, and stops re
  * the cap that killed it — so the number is a FLOOR, and a percentile over
  * floors sizes the next cap from the last cap.
  *
- * brave-quartet is the case: its only two windows are its two killed runs
+ * bevy-crate is the case: its only two windows are its two killed runs
  * (2026-09-19 10:55 and 11:26, `CONSTRAINT_MEMCG`, anon-rss 3830164kB) and it
  * reported 3,739 MiB — one hair under the 4 GiB that stopped it.
  *

@@ -250,7 +250,7 @@ export const REPAIRS = {
 	docker: {
 		when: dockerHost,
 		why:
-			'brave-quartet’s publish-server-image job builds an image with buildx, routed by the ' +
+			'bevy-crate’s publish-server-image job builds an image with buildx, routed by the ' +
 			'`docker` label. Before a cutover CI is admin, already in the `docker` group, so the ' +
 			'group grants nothing new. After it the ci user gets a ROOTLESS daemon in its own ' +
 			'manager instead: no group, no root, and no way into the system daemon.',

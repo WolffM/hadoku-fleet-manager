@@ -17,7 +17,7 @@ all (written by a harvester old enough to predate the field) is UNMARKED — it
 still sizes, because throwing it away would be the opposite error, but every
 number drawn from a population that contains one is a LOWER BOUND rather than a
 plain measurement (`lowerBound`/`unmarkedInStat` in `--json`, a `≥` prefix in
-text): brave-quartet's only two windows on the live fleet are both unmarked
+text): bevy-crate's only two windows on the live fleet are both unmarked
 (its original 2026-09-19 OOM kills) and must read `≥3739`, never a bare 3739.
 `--json`'s top-level `findings` additionally names every explicitly CLIPPED
 window's repo, job (unit), cap and kill — additive, never a bare count.
@@ -218,7 +218,7 @@ def manifest_path():
 # a FLOOR — "this job wanted at least this much" — and feeding it to a
 # percentile makes the sizing input bounded by the limit it exists to set.
 #
-# brave-quartet is the case that named it. Its only two windows ARE its two
+# bevy-crate is the case that named it. Its only two windows ARE its two
 # killed runs (2026-09-19 10:55 and 11:26, `oom-kill:constraint=CONSTRAINT_MEMCG`,
 # anon-rss 3830164kB), and it reported p95/max 3,739 MiB — one hair under the
 # 4 GiB unit cap, which is what a clipped distribution always looks like. Read
@@ -239,8 +239,8 @@ def manifest_path():
 # prefix in text) carry that caveat forward instead of discarding the data or
 # passing it off as confirmed-clean.
 #
-# brave-quartet is the live case: its only two windows on the fleet today are
-# its original 2026-09-19 kills (`actions-runner-brave-quartet.service`, host
+# bevy-crate is the live case: its only two windows on the fleet today are
+# its original 2026-09-19 kills (`actions-runner-bevy-crate.service`, host
 # hokon, peak_unreclaimable_mb 3739.3 / 3444.4), written by a harvester old
 # enough to carry no `clipped` key at all. They still size — dropping them
 # would be the opposite error — but they must read `≥3739`, never a bare 3739.

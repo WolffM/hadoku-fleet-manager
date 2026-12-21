@@ -240,7 +240,7 @@ added to the header list, and so every header rule skipped it — including
 the repo had no `update-wolffm.yml` at all.
 
 **One flat list would be wrong**, which is why this is **facets** rather than
-a single roster — brave-quartet is a Rust/Bevy crate and auditing it for a
+a single roster — bevy-crate is a Rust/Bevy crate and auditing it for a
 React `AppHeader` is permanent noise:
 
 | facet            | derived from                                                | consumer            |

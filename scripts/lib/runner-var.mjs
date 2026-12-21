@@ -73,7 +73,7 @@ export function runnerVarForm(body) {
  * answer "not set" — the case this check is FOR — so it is returned at once and
  * never retried. Anything else is tried READ_ATTEMPTS times, the same rule and
  * the same diagnosis check-queue-health uses: on 2026-10-20 a single blip on
- * brave-quartet paged @here as "could not read CI_RUNNER" with no reason, and a
+ * bevy-crate paged @here as "could not read CI_RUNNER" with no reason, and a
  * re-run hours later was clean. Retrying is not tolerating — a repo that fails
  * every attempt is still `undefined`, and still a finding.
  *

@@ -643,7 +643,7 @@ fi
 # the way an interactive login does. A workflow `run:` step gets none of that:
 # it is a non-interactive shell whose PATH is the stock
 # /usr/local/bin:/usr/local/sbin:/usr/bin:... and nothing sources a profile. So
-# brave-quartet's first fleet run died on `rustup: command not found` against
+# bevy-crate's first fleet run died on `rustup: command not found` against
 # seven boxes that all "had" rustup. The fix was symlinking the rustup proxies
 # into /usr/local/bin; this probe is what keeps that true, and it deliberately
 # does NOT widen PATH before looking.
@@ -995,7 +995,7 @@ say java21 $(java21_try)
 
 # --- docker: BUILD an image, read a file back out of it, and RUN it -----------
 #
-# What brave-quartet's publish-server-image job needs (src/lib/capability-registry-label.ts
+# What bevy-crate's publish-server-image job needs (src/lib/capability-registry-label.ts
 # `docker`): a daemon this user can reach, buildx, a storage driver that
 # round-trips a layer, and a runtime that STARTS a container. `docker info`
 # alone passes on a daemon that cannot build; build + create + cp passed on

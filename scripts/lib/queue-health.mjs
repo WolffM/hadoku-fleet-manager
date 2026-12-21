@@ -688,7 +688,7 @@ export function queueFindings(summary, unreadable = [], failSeconds = FAIL_SECON
  * `queued` delivery (`queuedAt`, job id → epoch ms); the run's wait is the
  * earliest of those. A job with no recorded delivery, or one that does not
  * postdate its creation, is measured from `created_at`: the strict direction.
- * tsunami-surfer's browser parts, 2026-11-22: held 304-1,673 s behind the
+ * wasm-game's browser parts, 2026-11-22: held 304-1,673 s behind the
  * previous push's parts, started 10 s-4.7 min after GitHub queued them, and
  * read as that whole hold.
  *
@@ -715,7 +715,7 @@ export function queuedSinceOf(queuedJobs, queuedAt) {
  *
  * GitHub sends `workflow_job: queued` only when a job's group releases it. A
  * job behind another run's job in the same group exists in the jobs API as
- * `queued` with no delivery at all. tsunami-surfer, 2026-11-23: run
+ * `queued` with no delivery at all. wasm-game, 2026-11-23: run
  * 45226287468's browser parts 1,3,4,5,6 sat `queued` 17:39:41 -> 18:13:30
  * with no delivery while run 45223198488's same parts held
  * `check-browser-N-<ref>`; part 2 was delivered at 17:43:16, 65 s after its

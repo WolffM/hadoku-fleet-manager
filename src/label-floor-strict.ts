@@ -11,7 +11,7 @@
  *   - it is registered to hadoku_site (the listing is SELF_REPO's), and a
  *     repo-level runner takes only its own repo's jobs. Over the 14 days to
  *     2026-12-01 every job asking for a capability label came from another
- *     repo (cardtable 1,928 on jdk21, tsunami-surfer 1,330 on cargo-bevy, ...),
+ *     repo (cardtable 1,928 on jdk21, wasm-game 1,330 on cargo-bevy, ...),
  *     none from hadoku_site;
  *   - those jobs ask for `[self-hosted, hadoku-builder, jdk21, lane-forge]`,
  *     and hokon's standing runner carries no `hadoku-builder`. GitHub places a

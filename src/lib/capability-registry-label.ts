@@ -342,7 +342,7 @@ export const CARGO_BEVY_CAPABILITY: Capability = {
 		'This node compiles a large Bevy workspace FAST ENOUGH to be worth routing there. ' +
 		'THE FIRST MEASURED CAPABILITY — `rust` answers whether the node can build at all ' +
 		'and every managed node must, so it is a toolchain entry; this answers how fast, ' +
-		'which only some nodes clear, so it is a LABEL. The payload is brave-quartet, a ' +
+		'which only some nodes clear, so it is a LABEL. The payload is bevy-crate, a ' +
 		'12-member Bevy 0.18 workspace: measured cold on all seven nodes 2026-09-14, ' +
 		'`cargo build --workspace --locked` on real disk ran 6.9 min on claw-7 and 47.0 min ' +
 		'on claw-3 — a 6.8x spread on identical source, which is why a general "heavy" tier ' +
@@ -375,7 +375,7 @@ export const CARGO_BEVY_CAPABILITY: Capability = {
 	},
 	/*
 	 * THE CANARY (2026-12-10). The benchmark above says the box compiles fast;
-	 * it has never run the job the label routes. tsunami-surfer's `build` (the
+	 * it has never run the job the label routes. wasm-game's `build` (the
 	 * wasm release build and its size gate) is that job, dispatched with
 	 * `only: build` so nothing else in check.yml runs, from a scratch branch so
 	 * it never queues with a real push's build or deploys. Its successful runs
@@ -385,9 +385,11 @@ export const CARGO_BEVY_CAPABILITY: Capability = {
 	 *
 	 * SHADOW until the operator turns it on: seven claws serve cargo-bevy, and
 	 * an active budget would withhold it from every one without a pass.
+	 *
+	 * NO `repo`: the manifest names it (`proofRepos['cargo-bevy']`), because the
+	 * repo is private and this package is not.
 	 */
 	jobProof: {
-		repo: qualifyRepo('tsunami-surfer'),
 		workflow: 'check.yml',
 		job: 'build',
 		ref: 'main',
@@ -495,7 +497,7 @@ export const JDK21_CAPABILITY: Capability = {
 export const DOCKER_CAPABILITY: Capability = {
 	/*
 	 * docker (2026-10-27, node-users §5.2): a daemon the CI user can BUILD
-	 * an image with. brave-quartet's publish-server-image is the one job that
+	 * an image with. bevy-crate's publish-server-image is the one job that
 	 * needs it, and it appends this label to the fleet array.
 	 *
 	 * A LABEL, NOT TOOLCHAIN, since the CI user moved off admin. Before that
@@ -513,14 +515,14 @@ export const DOCKER_CAPABILITY: Capability = {
 	 *
 	 * THE CANARY (2026-12-10). The probe's build has no base image, no network
 	 * and no builder container; the job's has all three. publish-server-image
-	 * with `canary` set (brave-quartet bf0457c) runs the job's own path:
+	 * with `canary` set (bevy-crate bf0457c) runs the job's own path:
 	 * setup-buildx's docker-container builder, the GHA cache (its own scope;
 	 * a failed cache write is GitHub's outage and is ignored, 2f53ff1), the
 	 * GHCR login, and deploy/Dockerfile's `runtime-base` stage (debian slim,
 	 * apt, a user), then loads the image and runs it. The release itself takes
 	 * 10.5 min, nearly all of it the Bevy build inside, which is cargo-bevy's
 	 * canary; the canary job took 36 s on claw-9 (2026-12-11, 45 s with the
-	 * mint and teardown). No scratch branch: brave-quartet's ci.yml
+	 * mint and teardown). No scratch branch: bevy-crate's ci.yml
 	 * fires on a push to any branch. On main it reads as nothing, since the
 	 * canary sends no job report and nothing else judges this workflow.
 	 *
@@ -534,8 +536,8 @@ export const DOCKER_CAPABILITY: Capability = {
 	description:
 		'The CI user can build a docker image with buildx, read it back and run it: rootless on a ' +
 		'cut-over claw, the system daemon through the docker group before that.',
+	// No `repo`: the manifest names it (`proofRepos.docker`), as for cargo-bevy.
 	jobProof: {
-		repo: qualifyRepo('brave-quartet'),
 		workflow: 'publish-server-image.yml',
 		job: 'image',
 		ref: 'main',

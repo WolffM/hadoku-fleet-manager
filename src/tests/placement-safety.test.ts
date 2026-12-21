@@ -125,17 +125,17 @@ test('memory pressure alone can push a job to the next node', () => {
 // --- requiredMbByRepo: the repo's own (possibly lower-bound) reserve (#76) --
 
 test('requiredMbByRepo overrides the node-level requiredMb for the repo it names', () => {
-	// claw-2's node-level requiredMb (900) would admit; brave-quartet's own
+	// claw-2's node-level requiredMb (900) would admit; bevy-crate's own
 	// known floor (6,313 MB, flagged a lower bound) does not fit claw-2's
 	// 6,313 MB slice even alone — PLACEMENT, not the node-level number.
 	const node = m('claw-2', {
 		freeMb: 6313 + 1536,
 		sliceCeilingMb: 6313,
-		requiredMbByRepo: new Map([['WolffM/brave-quartet', { mb: 6313, lowerBound: true }]]),
+		requiredMbByRepo: new Map([['WolffM/bevy-crate', { mb: 6313, lowerBound: true }]]),
 	});
 	const other = m('claw-1', { freeMb: 9000 });
 	assert.equal(
-		choosePlacement(ORDER, [node, other], [], 'WolffM/brave-quartet').node,
+		choosePlacement(ORDER, [node, other], [], 'WolffM/bevy-crate').node,
 		'claw-1',
 		'claw-2 is refused on the repo figure; a cheap job for claw-2 still works'
 	);
@@ -312,7 +312,7 @@ test('requiredMbByRepo does nothing when no `repo` is supplied to choosePlacemen
 	const node = m('claw-2', {
 		freeMb: 6313 + 1536,
 		sliceCeilingMb: 6313,
-		requiredMbByRepo: new Map([['WolffM/brave-quartet', { mb: 6313, lowerBound: true }]]),
+		requiredMbByRepo: new Map([['WolffM/bevy-crate', { mb: 6313, lowerBound: true }]]),
 	});
 	assert.equal(
 		choosePlacement(ORDER, [node]).node,
@@ -359,16 +359,16 @@ test('requiredMbByRepo is NEVER consulted for an ordinary (non-lowerBound) repo,
 // --- Placement.requiredMb: the reserve admission actually used (#77) -------
 
 test('a lower-bound placement carries the reserve ADMISSION ACTUALLY USED, not the node figure', () => {
-	// claw-2's flat requiredMb is 900; brave-quartet's proven floor raises what
+	// claw-2's flat requiredMb is 900; bevy-crate's proven floor raises what
 	// admission checks to max(900, 6313) = 6313. A caller decrementing freeMb by
 	// the node figure instead of this would under-charge the tick by 5,413 MB —
 	// exactly the double-book this issue is about.
 	const node = m('claw-2', {
 		freeMb: 6313 + 1536,
 		sliceCeilingMb: 6313 + 1536,
-		requiredMbByRepo: new Map([['WolffM/brave-quartet', { mb: 6313, lowerBound: true }]]),
+		requiredMbByRepo: new Map([['WolffM/bevy-crate', { mb: 6313, lowerBound: true }]]),
 	});
-	const p = choosePlacement(ORDER, [node], [], 'WolffM/brave-quartet');
+	const p = choosePlacement(ORDER, [node], [], 'WolffM/bevy-crate');
 	assert.equal(p.node, 'claw-2');
 	assert.equal(p.requiredMb, 6313, 'the reserve actually checked, not the node-level 900');
 });

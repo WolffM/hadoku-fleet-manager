@@ -304,7 +304,7 @@ test("--check-coverage: a quiet repo's basis moving from fleet-p95 to kept-last-
 	const fx = coverageFixture({
 		repos: ['WolffM/cov-alpha'],
 		committedRepos: ['WolffM/cov-alpha'],
-		// The exact production shape of brave-quartet's PRE-FIX committed entry:
+		// The exact production shape of bevy-crate's PRE-FIX committed entry:
 		// basis `fleet-p95` (under min) but `lowerBound: true` — real evidence
 		// from its own capped runs, which is what makes it "ever measured".
 		committedFacets: {

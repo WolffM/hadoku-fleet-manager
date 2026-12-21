@@ -67,7 +67,7 @@ export const RUST_CAPABILITY: Capability = {
 	verify: 'probe',
 	description:
 		'A Rust toolchain that BUILDS, reachable from the stock PATH. TOOLCHAIN rather ' +
-		'than a routing label: brave-quartet runs on fromJSON(vars.CI_RUNNER) — the ' +
+		'than a routing label: bevy-crate runs on fromJSON(vars.CI_RUNNER) — the ' +
 		'GENERAL POOL — so any claw can draw its jobs, which makes rustc a requirement of ' +
 		'every managed node rather than a differentiator between them. Modelling it as a ' +
 		'label would make the fleet route around a hole instead of closing it, the same ' +

@@ -51,14 +51,14 @@ function capFixture(bytesOrMax) {
 
 test("#76: a known need over this unit's cap refuses IMMEDIATELY, as PLACEMENT, no wait", () => {
 	const reserveFile = reserveFixture({
-		'WolffM/brave-quartet': { jobP95Mb: { mb: 6313, basis: 'fleet-p95', runs: 3 } },
+		'WolffM/bevy-crate': { jobP95Mb: { mb: 6313, basis: 'fleet-p95', runs: 3 } },
 	});
 	const capFile = capFixture(4294967296); // 4096 MiB, hokon's measured per-unit cap
 	const r = run({
 		conf: { MAX_CONCURRENT: 99, MIN_FREE_MB: 0, MAX_WAIT_S: 90 },
 		others: 0,
 		env: {
-			GITHUB_REPOSITORY: 'WolffM/brave-quartet',
+			GITHUB_REPOSITORY: 'WolffM/bevy-crate',
 			CI_THROTTLE_RESERVE_FILE: reserveFile,
 			CI_THROTTLE_CGROUP_MEMORY_MAX: capFile,
 		},
@@ -99,7 +99,7 @@ test('#76: no ledger on disk is uncertainty, not a breach — admits', () => {
 		conf: { MAX_CONCURRENT: 99, MIN_FREE_MB: 0, MAX_WAIT_S: 5 },
 		others: 0,
 		env: {
-			GITHUB_REPOSITORY: 'WolffM/brave-quartet',
+			GITHUB_REPOSITORY: 'WolffM/bevy-crate',
 			CI_THROTTLE_RESERVE_FILE: '/does/not/exist/fleet-runner-coverage.json',
 			CI_THROTTLE_CGROUP_MEMORY_MAX: capFixture(4294967296),
 		},
@@ -116,7 +116,7 @@ test('#76: a repo the ledger has no entry for is uncertainty, not a breach — a
 		conf: { MAX_CONCURRENT: 99, MIN_FREE_MB: 0, MAX_WAIT_S: 5 },
 		others: 0,
 		env: {
-			GITHUB_REPOSITORY: 'WolffM/brave-quartet',
+			GITHUB_REPOSITORY: 'WolffM/bevy-crate',
 			CI_THROTTLE_RESERVE_FILE: reserveFile,
 			CI_THROTTLE_CGROUP_MEMORY_MAX: capFixture(4294967296),
 		},
@@ -127,13 +127,13 @@ test('#76: a repo the ledger has no entry for is uncertainty, not a breach — a
 
 test('#76: an UNCAPPED unit ("max") cannot be in breach of a cap it does not have', () => {
 	const reserveFile = reserveFixture({
-		'WolffM/brave-quartet': { jobP95Mb: { mb: 99999, basis: 'measured', runs: 10 } },
+		'WolffM/bevy-crate': { jobP95Mb: { mb: 99999, basis: 'measured', runs: 10 } },
 	});
 	const r = run({
 		conf: { MAX_CONCURRENT: 99, MIN_FREE_MB: 0, MAX_WAIT_S: 5 },
 		others: 0,
 		env: {
-			GITHUB_REPOSITORY: 'WolffM/brave-quartet',
+			GITHUB_REPOSITORY: 'WolffM/bevy-crate',
 			CI_THROTTLE_RESERVE_FILE: reserveFile,
 			CI_THROTTLE_CGROUP_MEMORY_MAX: capFixture('max'),
 		},
@@ -148,13 +148,13 @@ test('#76: an UNCAPPED unit ("max") cannot be in breach of a cap it does not hav
 
 test('#76: an unreadable cap file is uncertainty, not a breach — admits', () => {
 	const reserveFile = reserveFixture({
-		'WolffM/brave-quartet': { jobP95Mb: { mb: 99999, basis: 'measured', runs: 10 } },
+		'WolffM/bevy-crate': { jobP95Mb: { mb: 99999, basis: 'measured', runs: 10 } },
 	});
 	const r = run({
 		conf: { MAX_CONCURRENT: 99, MIN_FREE_MB: 0, MAX_WAIT_S: 5 },
 		others: 0,
 		env: {
-			GITHUB_REPOSITORY: 'WolffM/brave-quartet',
+			GITHUB_REPOSITORY: 'WolffM/bevy-crate',
 			CI_THROTTLE_RESERVE_FILE: reserveFile,
 			CI_THROTTLE_CGROUP_MEMORY_MAX: '/does/not/exist/memory.max',
 		},
@@ -164,12 +164,12 @@ test('#76: an unreadable cap file is uncertainty, not a breach — admits', () =
 });
 
 test('#76: the lower-bound shape (jobP95Mb.mb raised off a capped run) is still used as a need', () => {
-	// Exactly brave-quartet's real shape (wave 3t Lane C): three runs, two
+	// Exactly bevy-crate's real shape (wave 3t Lane C): three runs, two
 	// capped at a 6.3GB slice. The hook does not need to know `lowerBound`
 	// exists — `.mb` already carries "at least this much" whether or not that
 	// field is present, which is why reserve_mb() reads nothing but `.mb`.
 	const reserveFile = reserveFixture({
-		'WolffM/brave-quartet': {
+		'WolffM/bevy-crate': {
 			jobP95Mb: { mb: 6313, basis: 'fleet-p95', runs: 3, lowerBound: true },
 		},
 	});
@@ -177,7 +177,7 @@ test('#76: the lower-bound shape (jobP95Mb.mb raised off a capped run) is still 
 		conf: { MAX_CONCURRENT: 99, MIN_FREE_MB: 0, MAX_WAIT_S: 5 },
 		others: 0,
 		env: {
-			GITHUB_REPOSITORY: 'WolffM/brave-quartet',
+			GITHUB_REPOSITORY: 'WolffM/bevy-crate',
 			CI_THROTTLE_RESERVE_FILE: reserveFile,
 			CI_THROTTLE_CGROUP_MEMORY_MAX: capFixture(4294967296),
 		},

@@ -234,7 +234,7 @@ export function runReport(fx, args = []) {
 }
 
 /** A pre-#44-schema record: no `clipped` key at all. */
-export const unmarkedRow = (end, mb, unit = 'actions-runner-brave-quartet.service') =>
+export const unmarkedRow = (end, mb, unit = 'actions-runner-bevy-crate.service') =>
 	JSON.stringify({
 		host: ME,
 		unit,

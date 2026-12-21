@@ -66,7 +66,7 @@ const NODES = [
 test('repo_of strips the LEADING node from warm-* and jit-* units', () => {
 	const cases = [
 		['warm-claw-1-hadoku_site.service', 'hadoku_site'],
-		['warm-claw-9-brave-quartet.service', 'brave-quartet'],
+		['warm-claw-9-bevy-crate.service', 'bevy-crate'],
 		// A hyphenated repo must survive: the node strip is anchored on the
 		// manifest's own node names, longest first.
 		['jit-claw-3-hadoku-contact-ui-j9-r8-1788548255.service', 'hadoku-contact-ui'],
@@ -180,8 +180,8 @@ test('no resolvable manifest → the report REFUSES; it never reads the packaged
 // ── #44: an UNMARKED window still sizes, but every number built from one is a
 //    LOWER BOUND, and a clipped window is a named finding ───────────────────
 //
-// Live on 2026-10-01: brave-quartet's only two windows on the real fleet are
-// its original two 2026-09-19 OOM kills (`actions-runner-brave-quartet.
+// Live on 2026-10-01: bevy-crate's only two windows on the real fleet are
+// its original two 2026-09-19 OOM kills (`actions-runner-bevy-crate.
 // service`, host hokon), written by a harvester old enough to predate the
 // `clipped` field entirely. `usable` (sizing input) stays "not explicitly
 // clipped", same as it always was — throwing unmarked rows away would be the
@@ -190,7 +190,7 @@ test('no resolvable manifest → the report REFUSES; it never reads the packaged
 // built from an unmarked row can only be a floor on the truth, because the row
 // could have been clipped and simply predates saying so. These pin the two
 // additive signals that carry that caveat: `lowerBound`/`unmarkedInStat` in
-// `--json`, a `≥` prefix in text — brave-quartet must read `≥3739`, never a
+// `--json`, a `≥` prefix in text — bevy-crate must read `≥3739`, never a
 // bare 3739 — and the unrelated, still-working clipped-finding feature (repo,
 // job, cap, kill) for an explicitly clipped window.
 
@@ -203,8 +203,8 @@ test('an UNMARKED-only repo still sizes, but reads ≥3739 — never a bare 3739
 		const r = runReport(fx, ['--json', '--min-dur', '5']);
 		assert.equal(r.status, 0, r.stderr);
 		const out = JSON.parse(r.stdout);
-		const repo = out.repos['brave-quartet'];
-		assert.ok(repo, 'brave-quartet must still be attributed to a repo');
+		const repo = out.repos['bevy-crate'];
+		assert.ok(repo, 'bevy-crate must still be attributed to a repo');
 		// STILL SIZES: dropping these would be the opposite error.
 		assert.equal(repo.usable, 2);
 		assert.equal(repo.unmarked, 2);
@@ -220,7 +220,7 @@ test('an UNMARKED-only repo still sizes, but reads ≥3739 — never a bare 3739
 		// true — p50 is not in scope (it is not claimed as a lower bound) and
 		// may legitimately print bare with only two data points.
 		const human = runReport(fx, ['--min-dur', '5']);
-		assert.match(human.stdout, /brave-quartet[^\n]*≥3739[^\n]*≥3739/);
+		assert.match(human.stdout, /bevy-crate[^\n]*≥3739[^\n]*≥3739/);
 	} finally {
 		rmSync(fx.home, { recursive: true, force: true });
 		rmSync(fx.dir, { recursive: true, force: true });
@@ -231,7 +231,7 @@ test('a mix of unmarked and confirmed-clean windows still sizes from BOTH — th
 	const now = Date.now() / 1000;
 	// Both unit names resolve to the SAME repo ("fx") independent of this
 	// box's hostname — `actions-runner-<repo>` needs no node-stripping at
-	// all, which is also why brave-quartet's real unit was chosen that shape
+	// all, which is also why bevy-crate's real unit was chosen that shape
 	// above.
 	const fx = checkFixture({
 		samples:

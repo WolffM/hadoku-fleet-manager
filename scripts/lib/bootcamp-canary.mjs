@@ -12,6 +12,7 @@ import { createLiveDeps } from './refresh-cycle-live.mjs';
 import { spawnJsonToFile } from './spawn-json.mjs';
 import { capability } from '../../dist/lib/capability-registry.js';
 import {
+	jobProofRepo,
 	WORKLOAD_PROOF_DUE_DAYS,
 	workloadGatedCapabilities,
 	workloadProofOf,
@@ -230,7 +231,9 @@ export async function proveWorkloads(ctx) {
 			// A node that declines the canary's own repo (`excludeRepos`) would
 			// never be routed the workload, so a proof there means nothing, and the
 			// canary would drain it for nothing. claw-1/3/5 decline cardtable.
-			const canaryRepo = capability(id)?.jobProof?.repo;
+			// An unnamed repo skips nothing here: prove-job refuses it with the reason.
+			const named = jobProofRepo(id, ctx.manifest.proofRepos);
+			const canaryRepo = named.ok ? named.repo : null;
 			if (canaryRepo && canaryRepo in (m.excludeRepos ?? {})) {
 				outcomes.push({
 					node: name,

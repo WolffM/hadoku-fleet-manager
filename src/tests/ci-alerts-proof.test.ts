@@ -2,9 +2,9 @@
  * fleet-manager#266: a bootcamp proof dispatch is not the workflow's state.
  *
  * Since 549d648 (2026-12-10) bootcamp proves `docker` by dispatching
- * brave-quartet's `publish-server-image.yml` on a proof runner. The proofs
+ * bevy-crate's `publish-server-image.yml` on a proof runner. The proofs
  * that failed on claw-1 and claw-2 on 12-11 (48786847947, 48788101263) were
- * booked "CI broken — brave-quartet / publish-server-image" while no real
+ * booked "CI broken — bevy-crate / publish-server-image" while no real
  * publish had run since a green v0.1.8.
  */
 import { test } from 'node:test';
@@ -21,11 +21,11 @@ import { ghRun, withTempHost } from './helpers/ci-alerts-rig.js';
 
 const TARGET = {
 	owner: 'WolffM',
-	repo: 'brave-quartet',
+	repo: 'bevy-crate',
 	workflow: 'publish-server-image.yml',
-	label: 'brave-quartet / publish-server-image',
+	label: 'bevy-crate / publish-server-image',
 };
-const PROOF_RUNNER = 'jit-claw-1-proof-brave-quartet-j0-r0-1797124488';
+const PROOF_RUNNER = 'jit-claw-1-proof-bevy-crate-j0-r0-1797124488';
 
 async function tick(runs: CiRun[], jobsOf: (id: number) => unknown) {
 	const booked: string[] = [];
@@ -80,7 +80,7 @@ test('isAnyProofRunnerName: a proof name for any node, never a real mint', () =>
 		isAnyProofRunnerName('jit-claw-4-hadoku-cardtabl-j151023360197-r49096075604-1797158769'),
 		false
 	);
-	assert.equal(isAnyProofRunnerName('warm-claw-2-brave-quartet'), false);
+	assert.equal(isAnyProofRunnerName('warm-claw-2-bevy-crate'), false);
 });
 
 test('a failed proof dispatch books nothing and is counted as a proof', async () => {
@@ -95,7 +95,7 @@ test('a failed proof dispatch books nothing and is counted as a proof', async ()
 
 test('a dispatched run on an ordinary runner is still the workflow, and breaks it', async () => {
 	const { summary, booked } = await tick([dispatched(5001, 'failure')], () => ({
-		jobs: [{ runner_name: 'jit-claw-1-brave-quartet-j1-r5001-1797124488' }],
+		jobs: [{ runner_name: 'jit-claw-1-bevy-crate-j1-r5001-1797124488' }],
 	}));
 	assert.equal(summary.proof, 0);
 	assert.ok(booked.some((b) => b.includes('CI broken')));

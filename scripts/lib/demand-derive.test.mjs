@@ -550,21 +550,21 @@ test('deriveJobReserves: NO usable rows is "could not derive", never a fleet of 
 // ── deriveJobReserves: kept-last-measured (#88) ─────────────────────────────
 
 test('deriveJobReserves: a repo measured before via a capped floor, now 0 runs, keeps its reserve', () => {
-	// The exact production shape: brave-quartet's committed entry, pre-fix, is
+	// The exact production shape: bevy-crate's committed entry, pre-fix, is
 	// `basis: 'fleet-p95'` with `lowerBound: true` — #76's capped floor, never a
 	// real own percentile. #88 says this STILL counts as "ever measured".
 	const previousByRepo = {
-		'WolffM/brave-quartet': { mb: 6313, basis: 'fleet-p95', runs: 0, lowerBound: true },
+		'WolffM/bevy-crate': { mb: 6313, basis: 'fleet-p95', runs: 0, lowerBound: true },
 	};
 	// Fleet p95 today is lower (3215), the exact 2026-10-04 shape.
 	const rows = [...[3215, 3215, 3215, 3215, 3215].map((v) => job('WolffM/other', v))];
 	const r = deriveJobReserves(rows, {
-		repos: ['WolffM/brave-quartet', 'WolffM/other'],
+		repos: ['WolffM/bevy-crate', 'WolffM/other'],
 		nowMs: NOW,
 		windowDays: 14,
 		previousByRepo,
 	});
-	assert.deepEqual(r.byRepo['WolffM/brave-quartet'], {
+	assert.deepEqual(r.byRepo['WolffM/bevy-crate'], {
 		mb: 6313,
 		basis: 'kept-last-measured',
 		runs: 0,
@@ -690,21 +690,21 @@ test('isClippedRow: no limitBytes and no oomKill is never clipped — including 
 	assert.equal(isClippedRow({}), false);
 });
 
-test('deriveJobReserves: brave-quartet — all three runs capped, under minRuns, reserve raised past the fleet p95 anyway', () => {
+test('deriveJobReserves: bevy-crate — all three runs capped, under minRuns, reserve raised past the fleet p95 anyway', () => {
 	// The exact shape #76 names: one OOM-killed at hokon's 4,096 MB, two pinned
 	// at claw-2/claw-4's 6,313 MB slice ceiling. Fewer than RESERVE_MIN_RUNS (5)
 	// of its own, so basis would ordinarily fall to the fleet p95 — but the
 	// known floor from its OWN capped runs must win over that fallback.
 	const rows = [
-		{ repo: 'WolffM/brave-quartet', ts: at(1), peakBytes: 4096 * MiB, oomKill: 1 },
+		{ repo: 'WolffM/bevy-crate', ts: at(1), peakBytes: 4096 * MiB, oomKill: 1 },
 		{
-			repo: 'WolffM/brave-quartet',
+			repo: 'WolffM/bevy-crate',
 			ts: at(2),
 			peakBytes: 6313 * MiB,
 			limitBytes: 6313 * MiB,
 		},
 		{
-			repo: 'WolffM/brave-quartet',
+			repo: 'WolffM/bevy-crate',
 			ts: at(3),
 			peakBytes: 6313 * MiB,
 			limitBytes: 6313 * MiB,
@@ -714,18 +714,18 @@ test('deriveJobReserves: brave-quartet — all three runs capped, under minRuns,
 		...[1000, 1000, 1000, 1000, 1000].map((v) => job('WolffM/small', v)),
 	];
 	const r = deriveJobReserves(rows, {
-		repos: ['WolffM/brave-quartet', 'WolffM/small'],
+		repos: ['WolffM/bevy-crate', 'WolffM/small'],
 		nowMs: NOW,
 		windowDays: 14,
 	});
-	assert.equal(r.byRepo['WolffM/brave-quartet'].basis, 'fleet-p95', 'too few of its own runs');
-	assert.equal(r.byRepo['WolffM/brave-quartet'].runs, 3);
+	assert.equal(r.byRepo['WolffM/bevy-crate'].basis, 'fleet-p95', 'too few of its own runs');
+	assert.equal(r.byRepo['WolffM/bevy-crate'].runs, 3);
 	assert.equal(
-		r.byRepo['WolffM/brave-quartet'].mb,
+		r.byRepo['WolffM/bevy-crate'].mb,
 		6313,
 		'raised to the highest cap its own runs hit, not left at the (lower) fleet p95'
 	);
-	assert.equal(r.byRepo['WolffM/brave-quartet'].lowerBound, true);
+	assert.equal(r.byRepo['WolffM/bevy-crate'].lowerBound, true);
 	assert.equal(
 		r.byRepo['WolffM/small'].lowerBound,
 		undefined,
@@ -759,12 +759,12 @@ test('reserveDrift: a repo on one side only is ALWAYS drift — that is a roster
 // ── reserveDrift: under the min-runs floor is not drift (#86 ask 3) ────────
 
 test('reserveDrift: a repo under the min-runs floor on both sides is skipped entirely, even if basis differs', () => {
-	// The exact brave-quartet shape: disk still carries the pre-#88 fleet-p95
+	// The exact bevy-crate shape: disk still carries the pre-#88 fleet-p95
 	// fallback, live has already moved to kept-last-measured. Same underlying
 	// fact (no own measurement this window) — not drift.
-	const disk = { 'WolffM/brave-quartet': { mb: 6313, basis: 'fleet-p95', runs: 0 } };
+	const disk = { 'WolffM/bevy-crate': { mb: 6313, basis: 'fleet-p95', runs: 0 } };
 	const live = {
-		'WolffM/brave-quartet': {
+		'WolffM/bevy-crate': {
 			mb: 6313,
 			basis: 'kept-last-measured',
 			runs: 0,
