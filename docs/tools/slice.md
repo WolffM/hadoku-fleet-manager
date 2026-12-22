@@ -413,7 +413,16 @@ No tunnel process for 60 s is a problem in the status: the tunnel is down,
 or it was renamed out of `TUNNEL_APPS`. It reports in `/run/pm2-split/status.json` (`ok`, `problems`),
 and a PPE pid it cannot move is a problem, not a skip. A cgroup move does not
 move charges: pages charged before the split stay on the unit itself until
-their process restarts. The unit has no `MemoryHigh` (see above) and
+their process restarts. The same holds for a tunnel restart: PM2 starts the
+wrapper in `main/` and cloudflared is spawned before the next pass, so their
+startup anon stays charged to `main/` (12-22: `tunnel/` anon 11 MB against
+the pair's 35 MB RssAnon). That is accounting, not exposure. `main/` has
+`memory.swap.max=0`, so its anon can never be reclaimed: a scratch scope at
+`MemoryHigh=100M` held 107 MB of anon with 0 swapped and throttled, where
+the same scope with swap allowed swapped 105 MB out. The reclaimable part,
+cloudflared's mapped file pages, sits in `tunnel/` (15.4 MB `file_mapped`
+against its 16.4 MB RssFile), and OOM kill order is by task, not by where a
+page is charged (hadoku-fleet-manager#260). The unit has no `MemoryHigh` (see above) and
 `main/memory.high` is kept at `max`, so prod is never throttled. In a
 host-wide reclaim `ppe/` gets only the part of the floor `main/` leaves
 unclaimed. Without `Delegate=`, systemd empties `cgroup.subtree_control` at
