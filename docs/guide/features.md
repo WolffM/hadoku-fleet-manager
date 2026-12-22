@@ -268,8 +268,10 @@ its DHCP client touched.
 **What it does not do.** It never starts a DHCP client and never re-applies
 a NetworkManager connection: either could drop the one link a Wi-Fi-only node
 has. A node with no running client is reported with the command to start one.
-It does not restore the gateway's reservations; nightly `fleet preflight`
-reports a node whose address moved.
+It does not touch the gateway's reservation table, and the fleet does not
+need one: the gateway wipes it on every reset, and after the 2026-12-21 storm
+every node came back at its recorded address on lan-pin's request alone.
+Nightly `fleet preflight` reports a node whose address moved.
 
 **Who runs it.** You, for an existing node. A new node gets it from
 `fleet provision`, as the step right after its LAN address is recorded. Every
@@ -278,9 +280,10 @@ reports a node that has drifted, has no client running, or leased from a
 denied server. It also reads the gateway's own status pages, which need no
 login, and reports when no radio broadcasts the bridge's network name on the
 bridge's band, if the manifest names one (a reset can merge both bands under
-one name, and a name left only on 2.4 GHz does not help a 5 GHz bridge), or when the gateway no
-longer sees the bridge on its reserved address (the sign its reservation
-table was wiped). From the same device list it reports any node the gateway
+one name, and a name left only on 2.4 GHz does not help a 5 GHz bridge), or when the gateway does
+not see the bridge as active at all. (The manifest may pin the bridge's
+address too; the live one leaves it out, because nothing reaches the bridge by
+address and a reset moves it.) From the same device list it reports any node the gateway
 sees at an address other than its recorded one, naming where it went, and any
 other device sitting on a node's address. That read works when ssh by name
 does not, which is exactly when a node's address has moved. The gateway's

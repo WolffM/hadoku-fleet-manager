@@ -241,7 +241,7 @@ void test('judgeNodeAddresses: the 11-30 shape, a node active at another address
 		p.why,
 		/the gateway sees claw-fixture \(02:00:00:00:00:01\) at 192\.0\.2\.67, not its recorded 192\.0\.2\.10/
 	);
-	assert.match(p.why, /Restore the reservations/);
+	assert.match(p.why, /fleet lan-pin --confirm/);
 });
 
 void test("judgeNodeAddresses: another device active at a node's address is a collision", () => {

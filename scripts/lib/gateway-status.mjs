@@ -149,8 +149,12 @@ export function parseDevices(html) {
 	return out;
 }
 
+// The gateway wipes its manual reservations on every reset, so the remedy is
+// the node asking for its own address again, not re-entering the table: since
+// 2026-12-21 the fleet keeps no reservations and every claw came back at its
+// recorded address after that night's reset on lan-pin's request alone.
 const RESTORE =
-	'Restore the reservations from the saved gateway config (private network/gateway-settings.md), ' +
+	'Run `fleet lan-pin --confirm`, which makes the node request its recorded address, ' +
 	'then renew the lease on the node';
 
 /**
