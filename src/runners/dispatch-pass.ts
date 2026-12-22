@@ -46,7 +46,6 @@ import { recordDispatchDay } from './dispatch-daily.js';
 import { decisionLogEnabled } from './decision-log.js';
 import { JitDecisionBook, recordWarmAssignments } from './decision-log-record.js';
 import { liveCooldowns } from './node-cooldown.js';
-import { cutOffNote, liveCutOffs } from './cut-off-risk.js';
 import { makeCapacityOf, toJitObservation } from './dispatch-decision-flatten.js';
 import { satisfiesLabels } from './placement-node-state.js';
 import { isLaneLabel } from '../lib/capability-labels.js';
@@ -430,22 +429,8 @@ export async function runDispatchPass(
 				return note;
 			}
 		: undefined;
-	// The cut-off risk is SHADOW too (#77): a placement expected to run into the
-	// job's own `timeout-minutes` is recorded and logged, and goes ahead.
-	const caps = liveCutOffs.refresh(
-		input.nodes.map((m) => m.name),
-		nowMs
-	);
-	const cutOffFor = caps.size
-		? (node: string, repo: string, jobName: string) => {
-				const m = input.nodes.find((n) => n.name === node);
-				const note = cutOffNote(caps, m?.speedModel, node, repo, jobName);
-				if (note) logger.info(`[cut-off] shadow: would not place ${note.why}`);
-				return note;
-			}
-		: undefined;
 	const book = decisionLogEnabled()
-		? new JitDecisionBook(nowMs, input.order, input.fingerprintFor, cooldownFor, cutOffFor)
+		? new JitDecisionBook(nowMs, input.order, input.fingerprintFor, cooldownFor)
 		: null;
 	// WARM YIELD: which full nodes would take a long-waiting job if their idle
 	// warm listener gave its slot back (`warm-yield.ts`). It only reads.
