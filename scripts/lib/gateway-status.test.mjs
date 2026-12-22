@@ -87,6 +87,38 @@ void test('parseDevices: every entry, past the legend and the script', () => {
 	]);
 });
 
+// The Wireless Controller ON, as the gateway serves it (2026-12-21, values moved to fixtures).
+const MESH_RADIOS = `<table>
+<tr><td><span class="col1">Wireless2G:</span>&nbsp;<span class="respass">Enabled</span></td>
+         <td><span class="col1">SSID:</span>&nbsp;<span class="col2" style="word-break: break-all">Fixture</span></td>
+         <td><span class="col1">Encryption:</span>&nbsp;<span id="enc11" class="col2">
+WPA2
+             </span></td>
+		</tr>
+      <tr>
+         <td><span class="col1">Wireless5G:</span>&nbsp;<span class="respass">Enabled</span></td>
+             <td><span class="col1">Wifi EasyMesh&trade;: </span><span class="respass">Enabled
+                  </span></td>
+	  </tr>
+         </table>
+<table><tr><td><span class="col1">Radio</span></td></tr>
+<tr><td><span class="col1">Network Name (SSID):</span>&nbsp;<span class="col2">Fixture</span></td></tr></table>`;
+
+void test('parseRadios: Wireless Controller ON — the 5 GHz row has no SSID, only EasyMesh, and broadcasts the 2G name', () => {
+	assert.deepEqual(parseRadios(MESH_RADIOS), [
+		{ band: '2G', enabled: true, ssid: 'Fixture' },
+		{ band: '5G', enabled: true, ssid: 'Fixture', mesh: true },
+	]);
+	const cfg = { ...CFG, bridge: { ...CFG.bridge, ssid: 'Fixture', band: '5G' } };
+	assert.deepEqual(judgeGateway({ radios: MESH_RADIOS, devices: OK_DEVICES }, cfg), []);
+	// A row with neither an SSID nor EasyMesh is not a broadcast, and its row ends at its own </tr>.
+	const bare = MESH_RADIOS.replace('Wifi EasyMesh&trade;', 'Something Else');
+	assert.deepEqual(
+		parseRadios(bare).map((r) => r.band),
+		['2G']
+	);
+});
+
 void test('judgeGateway: the bridge SSID broadcast and the bridge active on its address is clean', () => {
 	assert.deepEqual(judgeGateway({ radios: OK_RADIOS, devices: OK_DEVICES }, CFG), []);
 });

@@ -84,16 +84,34 @@ const unescape = (s) =>
 
 /**
  * The radio rows of `wirestat.ha`: `[{band: '2G'|'5G', enabled, ssid}]`. Each
- * reads `Wireless5G: <Enabled|Disabled>` then `SSID: <name>` in the next cell.
+ * reads `Wireless5G: <Enabled|Disabled>` then, in the same table row,
+ * `SSID: <name>`. With the Wireless Controller ON the 5 GHz row carries no
+ * SSID cell at all, only `Wifi EasyMesh: Enabled` (read off the gateway on
+ * 2026-12-21): the controller broadcasts the 2.4 GHz name on both bands (a
+ * scan that night saw it on 5 GHz channel 100), so that row is returned with
+ * the 2G name and `mesh: true`. Each row is read only up to its own `</tr>`,
+ * never into the page below it.
  */
 export function parseRadios(html) {
-	const re =
-		/Wireless(2G|5G):<\/span>(?:&nbsp;|\s)*<span[^>]*>([^<]*)<\/span>[\s\S]*?SSID:<\/span>(?:&nbsp;|\s)*<span[^>]*>([^<]*)<\/span>/g;
-	return [...String(html).matchAll(re)].map((m) => ({
-		band: m[1],
-		enabled: /^enabled$/i.test(unescape(m[2])),
-		ssid: unescape(m[3]),
-	}));
+	const s = String(html);
+	const head = /Wireless(2G|5G):<\/span>(?:&nbsp;|\s)*<span[^>]*>([^<]*)<\/span>/g;
+	const rows = [...s.matchAll(head)].map((m) => {
+		const rest = s.slice(m.index + m[0].length);
+		const close = rest.indexOf('</tr>');
+		const cell = close < 0 ? rest : rest.slice(0, close);
+		const ssid = /SSID:<\/span>(?:&nbsp;|\s)*<span[^>]*>([^<]*)<\/span>/.exec(cell);
+		return {
+			band: m[1],
+			enabled: /^enabled$/i.test(unescape(m[2])),
+			ssid: ssid ? unescape(ssid[1]) : null,
+			mesh: !ssid && /EasyMesh(?:&trade;)?:\s*<\/span>\s*<span[^>]*>\s*Enabled/i.test(cell),
+		};
+	});
+	const named = rows.find((r) => r.band === '2G' && r.ssid);
+	return rows.flatMap(({ mesh, ...r }) => {
+		if (r.ssid !== null) return [r];
+		return mesh && named ? [{ ...r, ssid: named.ssid, mesh: true }] : [];
+	});
 }
 
 /**
