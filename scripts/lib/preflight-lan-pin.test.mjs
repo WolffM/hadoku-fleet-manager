@@ -10,10 +10,17 @@ import assert from 'node:assert/strict';
 import { BLOCKING } from './preflight.mjs';
 import { gatewayFindings, lanPinFinding } from './preflight-lan.mjs';
 import { parseProbe, renderDhcpcdBlock } from './lan-pin-judge.mjs';
+import { watchdogHash } from './tailscale-watchdog.mjs';
 
 const DENY = ['198.51.100.0/24'];
 const TARGET = { iface: 'enp3s0', ip: '192.0.2.151' };
-const probe = ({ client = 'dhcpcd', server = '192.0.2.254', conf = 'persistent\n' } = {}) =>
+const WD_OK = [`TSWD ${watchdogHash()}`, 'TSWD-TIMER active'];
+const probe = ({
+	client = 'dhcpcd',
+	server = '192.0.2.254',
+	conf = 'persistent\n',
+	wd = WD_OK,
+} = {}) =>
 	parseProbe(
 		[
 			'BEGIN lan-pin',
@@ -21,6 +28,7 @@ const probe = ({ client = 'dhcpcd', server = '192.0.2.254', conf = 'persistent\n
 			`CLIENT ${client}`,
 			client === 'none' ? 'CLIENT-WHY dhcpcd is not running' : `SERVER ${server}`,
 			`CONF-B64 ${Buffer.from(conf).toString('base64')}`,
+			...wd,
 			'END lan-pin',
 		].join('\n')
 	);
@@ -79,4 +87,18 @@ void test('gatewayFindings: no node (never deferred by a drain), and an undeclar
 			['lan-gateway', 'unreachable'],
 		]
 	);
+});
+
+void test('lanPinFinding: a node missing only the watchdog would not REJOIN the tailnet — it keeps its address', () => {
+	const f = lanPinFinding(
+		'claw-fixture',
+		read({ conf: PINNED, wd: ['TSWD MISSING', 'TSWD-TIMER inactive'] }),
+		DENY
+	);
+	assert.equal(f.status, 'drift');
+	assert.match(
+		f.why,
+		/would not rejoin the tailnet on its own after one: the fleet-tailscale-watchdog is not installed/
+	);
+	assert.doesNotMatch(f.why, /would not keep/);
 });

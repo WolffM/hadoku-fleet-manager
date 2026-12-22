@@ -1244,6 +1244,11 @@
     "why": "lan-pin's READ half, split from lan-pin.mjs so the nightly preflight (observation) can judge a node without importing a lifecycle module: zero imports; the probe script, its parser, and the verdict over what a node's own DHCP client reports. Same bucket as node-interfaces.mjs (\u00a73.2 rule 2, another system's data)."
   },
   {
+    "glob": "scripts/lib/tailscale-watchdog.mjs",
+    "layer": "access",
+    "why": "The 12-21 stalled-login watchdog lan-pin installs: its node-side files, probe lines and verdict, imported by lan-pin-judge.mjs (access) so the nightly preflight judges it too. Pure renderers, no imports but node:crypto; the install runs through lan-pin.mjs."
+  },
+  {
     "glob": "scripts/lib/gateway-status.mjs",
     "layer": "access",
     "why": "Parses and judges the ISP gateway's no-login status pages (radios, devices): another system's data (\u00a73.2 rule 2), zero imports. Read by the nightly preflight."

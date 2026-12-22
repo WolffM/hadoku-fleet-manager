@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 
 import { READ_ATTEMPTS } from './lib/read-retry-policy.mjs';
 import { renderDhcpcdBlock } from './lib/lan-pin-judge.mjs';
+import { watchdogHash } from './lib/tailscale-watchdog.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATE = join(HERE, 'check-fleet-preflight.mjs');
@@ -154,6 +155,7 @@ case "$script" in
 	*"BEGIN lan-pin"*)
 		printf 'BEGIN lan-pin\nADDR ${FIXTURE_IP}/24\nCLIENT dhcpcd\nSERVER %s\n' "\${FORCE_LANPIN_SERVER:-${GATEWAY}}"
 		if [ -n "\${FORCE_LANPIN_UNPINNED:-}" ]; then echo "CONF-B64 ${UNPINNED_CONF}"; else echo "CONF-B64 ${PINNED_CONF}"; fi
+		echo 'TSWD ${watchdogHash()}'; echo 'TSWD-TIMER active'
 		echo 'END lan-pin' ;;
 	*/sys/class/net*)
 		printf 'ADDR 2: eth0    inet ${FIXTURE_IP}/24 brd x\\nIF eth0 no ${FIXTURE_MAC}\\n' ;;
@@ -377,7 +379,7 @@ test('lan-gateway: both bands under one name FAILS, naming the Wireless Controll
 		const gw = doc.findings.filter((x) => x.category === 'lan-gateway');
 		assert.equal(gw.length, 1, r.out);
 		assert.equal(gw[0].status, 'drift');
-		assert.match(gw[0].why, /Wireless Controller is back on/);
+		assert.match(gw[0].why, /both bands share one name, so the Wireless Controller is on/);
 	} finally {
 		cleanup(fx);
 	}

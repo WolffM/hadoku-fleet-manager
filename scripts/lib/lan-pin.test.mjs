@@ -23,9 +23,12 @@ import {
 	renderDhcpcdBlock,
 } from './lan-pin-judge.mjs';
 import { repairScript } from './lan-pin.mjs';
+import { watchdogHash } from './tailscale-watchdog.mjs';
 import { tempDir } from './test-tmpdir.mjs';
 
 const DENY = ['198.51.100.0/24'];
+const CLEAN = { drift: [], findings: [], repair: { dhcp: false, watchdog: false } };
+const WD_OK = [`TSWD ${watchdogHash()}`, 'TSWD-TIMER active'];
 const TARGET = { iface: 'enp3s0', ip: '192.0.2.151' };
 const STOCK_CONF = [
 	'hostname',
@@ -42,6 +45,7 @@ const dhcpcdProbe = ({
 	server = '192.0.2.254',
 	conf = STOCK_CONF,
 	addr = '192.0.2.151/24',
+	wd = WD_OK,
 } = {}) =>
 	[
 		'BEGIN lan-pin',
@@ -49,10 +53,11 @@ const dhcpcdProbe = ({
 		`CLIENT ${client}`,
 		client === 'none' ? 'CLIENT-WHY dhcpcd is not running' : `SERVER ${server}`,
 		`CONF-B64 ${Buffer.from(conf).toString('base64')}`,
+		...wd,
 		'END lan-pin',
 	].join('\n');
 
-const nmProbe = (reject = '') =>
+const nmProbe = (reject = '', wd = WD_OK) =>
 	[
 		'BEGIN lan-pin',
 		'ADDR 192.0.2.93/24',
@@ -60,6 +65,7 @@ const nmProbe = (reject = '') =>
 		'NM-CONNECTION fleet-wired',
 		`NM-REJECT ${reject}`,
 		'SERVER 192.0.2.254',
+		...wd,
 		'END lan-pin',
 	].join('\n');
 
@@ -98,6 +104,11 @@ test('the managed block: global blacklist BEFORE the interface line, request ins
 	const bl = b.indexOf('blacklist 198.51.100.0/24');
 	const ifc = b.indexOf('interface enp3s0');
 	assert.ok(bl > 0 && ifc > bl, 'blacklist must be global, ahead of the interface scope');
+	const ll = b.indexOf('noipv4ll');
+	assert.ok(
+		ll > 0 && ll < ifc,
+		'noipv4ll must be global too (12-21: link-local hangs a tailscale login)'
+	);
 	assert.equal(b[ifc + 1], 'request 192.0.2.151');
 	assert.equal(b.at(-1), '', 'newline-terminated');
 });
@@ -115,10 +126,7 @@ test('the 11-30 shape: stock conf, live dhcpcd, lease from the gateway — drift
 
 test('converged: the rendered block last in the conf judges clean', () => {
 	const conf = STOCK_CONF + renderDhcpcdBlock(TARGET, DENY);
-	assert.deepEqual(judgeProbe(parseProbe(dhcpcdProbe({ conf })), TARGET, DENY), {
-		drift: [],
-		findings: [],
-	});
+	assert.deepEqual(judgeProbe(parseProbe(dhcpcdProbe({ conf })), TARGET, DENY), CLEAN);
 });
 
 test('settings after the block are drift (they fall into its interface scope); comments are not', () => {
@@ -161,10 +169,7 @@ test('NetworkManager: drift until the connection rejects every denied range', ()
 		judgeProbe(p, t, DENY).drift[0],
 		/"fleet-wired" does not reject DHCP from 198\.51\.100\.0\/24/
 	);
-	assert.deepEqual(judgeProbe(parseProbe(nmProbe('198.51.100.0/24')), t, DENY), {
-		drift: [],
-		findings: [],
-	});
+	assert.deepEqual(judgeProbe(parseProbe(nmProbe('198.51.100.0/24')), t, DENY), CLEAN);
 	assert.match(
 		repairScript(p, t, DENY),
 		/nmcli con modify 'fleet-wired' ipv4\.dhcp-reject-servers '198\.51\.100\.0\/24'/
@@ -220,8 +225,56 @@ test('the dhcpcd repair, run for real against a scratch conf: idempotent, block 
 	assert.equal(readFileSync(conf, 'utf8'), once, 'a second run changes nothing');
 	assert.equal(readFileSync(`${conf}.pre-lan-pin`, 'utf8'), STOCK_CONF + 'nohook resolv.conf\n');
 	assert.equal(readFileSync(join(dir, 'reloaded'), 'utf8'), 'enp3s0\nenp3s0\n');
-	assert.deepEqual(judgeProbe(parseProbe(dhcpcdProbe({ conf: once })), TARGET, DENY), {
-		drift: [],
-		findings: [],
+	assert.deepEqual(judgeProbe(parseProbe(dhcpcdProbe({ conf: once })), TARGET, DENY), CLEAN);
+});
+
+test('the watchdog facet: missing, stale, timer down, never probed — each is drift that names only the watchdog half', () => {
+	const conf = STOCK_CONF + renderDhcpcdBlock(TARGET, DENY);
+	const missing = judgeProbe(
+		parseProbe(dhcpcdProbe({ conf, wd: ['TSWD MISSING', 'TSWD-TIMER inactive'] })),
+		TARGET,
+		DENY
+	);
+	assert.deepEqual(missing.findings, []);
+	assert.match(missing.drift[0], /fleet-tailscale-watchdog is not installed/);
+	assert.deepEqual(missing.repair, { dhcp: false, watchdog: true });
+	const stale = judgeProbe(
+		parseProbe(dhcpcdProbe({ conf, wd: ['TSWD 00ff', 'TSWD-TIMER failed'] })),
+		TARGET,
+		DENY
+	);
+	assert.equal(stale.drift.length, 2);
+	assert.match(stale.drift[0], /differs from this release's/);
+	assert.match(stale.drift[1], /timer is failed/);
+	const old = judgeProbe(parseProbe(dhcpcdProbe({ conf, wd: [] })), TARGET, DENY);
+	assert.match(old.drift[0], /was not probed/, 'a probe that never asked is drift, not a pass');
+	const both = judgeProbe(
+		parseProbe(dhcpcdProbe({ wd: ['TSWD MISSING', 'TSWD-TIMER inactive'] })),
+		TARGET,
+		DENY
+	);
+	assert.deepEqual(both.repair, { dhcp: true, watchdog: true });
+});
+
+test('a watchdog-only repair installs the watchdog and leaves the DHCP client alone', () => {
+	const p = parseProbe(dhcpcdProbe());
+	const only = repairScript(p, TARGET, DENY, { dhcp: false, watchdog: true });
+	assert.match(only, /WATCHDOG-INSTALLED[\s\S]*REPAIRED/);
+	assert.doesNotMatch(only, /dhcpcd/);
+	assert.doesNotMatch(
+		repairScript(p, TARGET, DENY),
+		/WATCHDOG-INSTALLED/,
+		'the default is the DHCP half alone'
+	);
+	const nm = repairScript(parseProbe(nmProbe()), { iface: 'eno2', ip: '192.0.2.93' }, DENY, {
+		dhcp: true,
+		watchdog: true,
 	});
+	assert.match(nm, /nmcli con modify[\s\S]*WATCHDOG-INSTALLED[\s\S]*REPAIRED/);
+});
+
+test('the probe asks for the watchdog on every client path', () => {
+	const script = probeScript('enp3s0');
+	assert.match(script, /TSWD/);
+	assert.ok(script.indexOf('TSWD') < script.indexOf('echo "END lan-pin"'));
 });

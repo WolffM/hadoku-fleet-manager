@@ -201,7 +201,7 @@ void test('diagnoseGateway: a healthy gateway, a dropped bridge, and a dead gate
 	try {
 		const why = await diagnoseGateway(MANIFEST, reset.origin);
 		assert.match(why, /no enabled radio broadcasts the bridge's SSID "Fixture_5G"/);
-		assert.match(why, /both bands share one name: the Wireless Controller is back on/);
+		assert.match(why, /both bands share one name, so the Wireless Controller is on/);
 	} finally {
 		reset.server.close();
 	}

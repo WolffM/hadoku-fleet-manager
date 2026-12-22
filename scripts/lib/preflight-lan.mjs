@@ -139,7 +139,7 @@ export function lanPinFinding(node, read, deny) {
 					? `${node}'s LAN record cannot be pinned: ${read.error}.`
 					: `${node}'s DHCP client could not be read to check its LAN pin: ${read.error}.`,
 		};
-	const { drift, findings } = judgeProbe(read.probe, read.target, deny);
+	const { drift, findings, repair } = judgeProbe(read.probe, read.target, deny);
 	if (findings.length)
 		return {
 			...base,
@@ -151,8 +151,11 @@ export function lanPinFinding(node, read, deny) {
 			...base,
 			status: 'drift',
 			why:
-				`${node} would not keep ${read.target.ip} through a gateway reset: ${drift.join('; ')}. ` +
-				`Fix: \`fleet lan-pin --machine ${node} --confirm\`.`,
+				`${node} would not ${
+					repair.dhcp
+						? `keep ${read.target.ip} through a gateway reset`
+						: 'rejoin the tailnet on its own after one'
+				}: ${drift.join('; ')}. ` + `Fix: \`fleet lan-pin --machine ${node} --confirm\`.`,
 		};
 	return null;
 }

@@ -47,8 +47,17 @@
  * chain can read them too; only the repair script stays with the lifecycle
  * converger that runs it.
  *
+ * COMING BACK, NOT JUST KEEPING THE ADDRESS (2026-12-21). The dhcpcd block
+ * also carries `noipv4ll`: with no DHCP answer dhcpcd otherwise invents a
+ * 169.254/16 address, which turns tailscaled's fast "network unreachable" into
+ * a login that can hang for good (claw-9 that night). And every node lan-pin
+ * writes gets the tailscale watchdog, the backstop for any other stall; it and
+ * its incident are `tailscale-watchdog.mjs`. Its facet is drift like the
+ * block's, so the nightly preflight reports a node without it.
+ *
  * Pure: the I/O lives in `scripts/lan-pin.mjs` and `scripts/check-fleet-preflight.mjs`.
  */
+import { judgeWatchdog, watchdogProbeLines } from './tailscale-watchdog.mjs';
 
 export const DHCPCD_CONF = '/etc/dhcpcd.conf';
 export const BLOCK_BEGIN = '# BEGIN fleet lan-pin';
@@ -130,6 +139,8 @@ export function renderDhcpcdBlock({ iface, ip }, deny) {
 		'# Edit machines[].lan / lan.denyDhcpServers there; the next run rewrites this block.',
 		'# Keep it LAST: `interface` scopes every line after it to that interface.',
 		...deny.map((c) => `blacklist ${c}`),
+		'# No 169.254 fallback: a link-local address hangs a tailscale login instead of failing it.',
+		'noipv4ll',
 		`interface ${iface}`,
 		`request ${ip}`,
 		BLOCK_END,
@@ -166,7 +177,7 @@ else
 	fi
 	if [ -r ${DHCPCD_CONF} ]; then echo "CONF-B64 $(base64 -w0 ${DHCPCD_CONF})"; else echo "CONF-B64 UNREADABLE"; fi
 fi
-echo "${PROBE_END}"
+${watchdogProbeLines()}echo "${PROBE_END}"
 `;
 }
 
@@ -193,11 +204,13 @@ export function parseProbe(text) {
 	if (!['nm', 'dhcpcd', 'none'].includes(client)) {
 		return { ok: false, error: `probe named no DHCP client (${client ?? 'nothing'})` };
 	}
+	const wd = rest('TSWD');
 	const out = {
 		ok: true,
 		client,
 		addr: rest('ADDR')?.split('/')[0] || null,
 		server: rest('SERVER') || null,
+		watchdog: wd ? { hash: wd, timer: rest('TSWD-TIMER') ?? '' } : null,
 	};
 	if (client === 'none') out.clientWhy = rest('CLIENT-WHY') || null;
 	if (client === 'nm') {
@@ -235,9 +248,22 @@ export function locateBlock(conf) {
 /**
  * What is wrong, split by what fixes it. `drift` is what `--confirm` writes;
  * `findings` it cannot fix and names the hand step for. Both empty: the node
- * keeps its address through a gateway reset and a rogue bridge.
+ * keeps its address through a gateway reset and a rogue bridge, and comes back
+ * onto the tailnet after one. `repair` says which half of the write a drift
+ * needs, so a node missing only the watchdog does not have its DHCP client
+ * reloaded.
  */
 export function judgeProbe(p, target, deny) {
+	const { drift, findings } = judgeDhcp(p, target, deny);
+	const watchdog = judgeWatchdog(p.watchdog);
+	return {
+		drift: [...drift, ...watchdog],
+		findings,
+		repair: { dhcp: drift.length > 0, watchdog: watchdog.length > 0 },
+	};
+}
+
+function judgeDhcp(p, target, deny) {
 	const drift = [];
 	const findings = [];
 	if (p.client === 'none') {

@@ -247,12 +247,23 @@ observes rather than reads from config: whether a DHCP client is actually
 running on the node's LAN interface, and whether the current lease came from
 a denied server.
 
+It also gets each node back onto the tailnet after a reset. The dhcpcd block
+turns off the 169.254 link-local fallback, because with no DHCP answer that
+address made a tailscale login hang instead of fail and retry; one claw stayed
+off the tailnet after the 2026-12-21 storm until tailscaled was restarted by
+hand. And every node it writes gets a small watchdog timer: once a minute it
+checks tailscale, and if the login has been stuck for three minutes while the
+node's gateway answers, it restarts tailscaled and logs why. A node that was
+taken down on purpose, or whose key has expired, is left alone.
+
 **How to use it.** Run it bare (or `--machine <node>`) to see each node's
 client, address and what would change; `--confirm` writes the change. For
 dhcpcd that is one managed block at the end of `dhcpcd.conf` (the original
 is kept beside it), followed by a reload of the running client. For
 NetworkManager it is the connection's reject list, which applies at its next
-activation.
+activation. The watchdog is a script and a systemd timer, rewritten whenever
+they differ from the release's; a node missing only the watchdog does not have
+its DHCP client touched.
 
 **What it does not do.** It never starts a DHCP client and never re-applies
 a NetworkManager connection: either could drop the one link a Wi-Fi-only node
@@ -265,8 +276,9 @@ reports a node whose address moved.
 night `fleet preflight` runs the same check without writing anything, and
 reports a node that has drifted, has no client running, or leased from a
 denied server. It also reads the gateway's own status pages, which need no
-login, and reports when no radio broadcasts the bridge's network name (the
-power-cut reset that merges both bands under one name) or when the gateway no
+login, and reports when no radio broadcasts the bridge's network name on the
+bridge's band, if the manifest names one (a reset can merge both bands under
+one name, and a name left only on 2.4 GHz does not help a 5 GHz bridge), or when the gateway no
 longer sees the bridge on its reserved address (the sign its reservation
 table was wiped). From the same device list it reports any node the gateway
 sees at an address other than its recorded one, naming where it went, and any

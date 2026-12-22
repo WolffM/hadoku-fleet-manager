@@ -50,6 +50,8 @@ export function gatewayConfig(manifest) {
 	if (typeof bridge.mac !== 'string' || !MAC.test(bridge.mac)) missing.push('lan.bridge.mac');
 	if (bridge.ip !== undefined && !(typeof bridge.ip === 'string' && IPV4.test(bridge.ip)))
 		missing.push('lan.bridge.ip (an IPv4, or absent)');
+	if (bridge.band !== undefined && !['2G', '5G'].includes(bridge.band))
+		missing.push('lan.bridge.band ("2G" or "5G", or absent)');
 	if (missing.length)
 		return {
 			error: `the manifest does not declare ${missing.join(', ')}, so the gateway cannot be checked`,
@@ -62,7 +64,12 @@ export function gatewayConfig(manifest) {
 	}
 	return {
 		gateway,
-		bridge: { ssid: bridge.ssid, mac: bridge.mac.toLowerCase(), ip: bridge.ip ?? null },
+		bridge: {
+			ssid: bridge.ssid,
+			mac: bridge.mac.toLowerCase(),
+			ip: bridge.ip ?? null,
+			band: bridge.band ?? null,
+		},
 		nodes,
 	};
 }
@@ -187,18 +194,23 @@ export function judgeGateway(pages, cfg) {
 			drift(
 				`the gateway's radio page (${GATEWAY_PAGES.radios}) parsed to no radios — a firmware change moved its layout`
 			);
-		} else if (!radios.some((r) => r.enabled && r.ssid === bridge.ssid)) {
+		} else if (
+			!radios.some(
+				(r) => r.enabled && r.ssid === bridge.ssid && (!bridge.band || r.band === bridge.band)
+			)
+		) {
 			const seen = radios
 				.map((r) => `${r.band} ${r.enabled ? 'on' : 'off'} "${r.ssid}"`)
 				.join(', ');
 			const merged = radios.length > 1 && new Set(radios.map((r) => r.ssid)).size === 1;
+			const want = bridge.band ? `"${bridge.ssid}" on ${bridge.band}` : `"${bridge.ssid}"`;
 			drift(
-				`no enabled radio broadcasts the bridge's SSID "${bridge.ssid}" (${seen}), so the bridge cannot ` +
-					'join and will serve DHCP itself at its next restart' +
+				`no enabled radio broadcasts the bridge's SSID ${want} (${seen}), so the bridge cannot ` +
+					'join and will serve DHCP itself at its next restart — ' +
 					(merged
-						? ' — both bands share one name: the Wireless Controller is back on. Wireless -> Wireless ' +
-							'Controller -> Disable, then set the 5 GHz name again (private network/gateway-settings.md)'
-						: '')
+						? 'both bands share one name, so the Wireless Controller is on'
+						: 'the bands carry separate names, so the Wireless Controller is off') +
+					'; set the gateway back to private network/gateway-settings.md'
 			);
 		}
 	}

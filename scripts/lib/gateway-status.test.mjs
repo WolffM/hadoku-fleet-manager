@@ -62,7 +62,7 @@ const devices = (
 const BRIDGE = '02:00:00:00:00:b1';
 const CFG = {
 	gateway: '192.0.2.254',
-	bridge: { ssid: 'Fixture_5G', mac: BRIDGE, ip: '192.0.2.178' },
+	bridge: { ssid: 'Fixture_5G', mac: BRIDGE, ip: '192.0.2.178', band: null },
 	nodes: { 'claw-fixture': { mac: '02:00:00:00:00:01', ip: '192.0.2.10' } },
 };
 const OK_RADIOS = radios(['Enabled', 'Fixture'], ['Enabled', 'Fixture_5G']);
@@ -97,14 +97,31 @@ void test('judgeGateway: the 11-30 shape, both bands merged under one name, name
 	assert.equal(rest.length, 0);
 	assert.equal(p.status, 'drift');
 	assert.match(p.why, /no enabled radio broadcasts the bridge's SSID "Fixture_5G"/);
-	assert.match(p.why, /Wireless Controller is back on/);
+	assert.match(p.why, /both bands share one name, so the Wireless Controller is on/);
+});
+
+void test('judgeGateway: a bridge pinned to the merged name on 5G (12-21) — merged is clean, split strands it on 2G', () => {
+	const cfg = { ...CFG, bridge: { ...CFG.bridge, ssid: 'Fixture', band: '5G' } };
+	const merged = radios(['Enabled', 'Fixture'], ['Enabled', 'Fixture']);
+	assert.deepEqual(judgeGateway({ radios: merged, devices: OK_DEVICES }, cfg), []);
+	// Split: the name survives on 2.4 GHz only. A band-blind check passed this while the bridge sat dark.
+	const [p, ...rest] = judgeGateway({ radios: OK_RADIOS, devices: OK_DEVICES }, cfg);
+	assert.equal(rest.length, 0);
+	assert.match(p.why, /SSID "Fixture" on 5G \(2G on "Fixture", 5G on "Fixture_5G"\)/);
+	assert.match(p.why, /separate names, so the Wireless Controller is off/);
+	assert.match(
+		gatewayConfig({
+			lan: { gateway: '192.0.2.254', bridge: { ssid: 'x', mac: BRIDGE, band: '6G' } },
+		}).error,
+		/lan\.bridge\.band/
+	);
 });
 
 void test('judgeGateway: the right name on a disabled radio is not a broadcast', () => {
 	const off = radios(['Enabled', 'Fixture'], ['Disabled', 'Fixture_5G']);
 	const [p] = judgeGateway({ radios: off, devices: OK_DEVICES }, CFG);
 	assert.match(p.why, /5G off "Fixture_5G"/);
-	assert.doesNotMatch(p.why, /Wireless Controller/);
+	assert.match(p.why, /separate names, so the Wireless Controller is off/);
 });
 
 void test('judgeGateway: the bridge offline, missing, or off its reserved address', () => {
@@ -162,7 +179,7 @@ void test('gatewayConfig: the manifest names every value, or it is an error nami
 	};
 	assert.deepEqual(gatewayConfig({ lan, machines }), {
 		gateway: '192.0.2.254',
-		bridge: { ssid: 'Fixture_5G', mac: BRIDGE, ip: null },
+		bridge: { ssid: 'Fixture_5G', mac: BRIDGE, ip: null, band: null },
 		nodes: { 'claw-fixture': { mac: '02:00:00:00:00:0a', ip: '192.0.2.10' } },
 	});
 	assert.match(

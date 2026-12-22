@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * lan-pin — will each node keep its LAN address through a gateway reset and a
- * rogue bridge DHCP server, and (with --confirm) make it so.
+ * rogue bridge DHCP server, and come back onto the tailnet after one; with
+ * --confirm, make it so (the DHCP config, and the tailscale watchdog of
+ * lib/tailscale-watchdog.mjs).
  *
  *   fleet lan-pin                       # check every node (nothing is written)
  *   fleet lan-pin --machine claw-6      # one node
@@ -58,19 +60,27 @@ async function checkNode(name, machine, deny, drains) {
 			error: p.error,
 			expectedDown: deferralFor(name, drains).deferred,
 		};
-	return { machine: name, ok: true, target, probe: p, ...judgeProbe(p, target, deny) };
+	const { drift, findings, repair: repairs } = judgeProbe(p, target, deny);
+	return { machine: name, ok: true, target, probe: p, drift, findings, repairs };
 }
 
 async function repair(r, deny) {
-	const res = await runOn(r.machine, repairScript(r.probe, r.target, deny), {
+	const res = await runOn(r.machine, repairScript(r.probe, r.target, deny, r.repairs), {
 		as: 'admin',
 		timeoutMs: 60_000,
 		connectTimeout: 8,
 	});
 	if (!res.ok || !res.stdout.includes('REPAIRED'))
 		return { ok: false, error: `repair failed: ${why(res)}` };
-	const note = ['RELOADED', 'RELOAD-FAILED', 'NO-CLIENT'].find((t) => res.stdout.includes(t));
-	return { ok: note !== 'RELOAD-FAILED', note: note ?? 'takes effect at the next activation' };
+	const dhcp = ['RELOADED', 'RELOAD-FAILED', 'NO-CLIENT'].find((t) => res.stdout.includes(t));
+	const notes = [];
+	if (r.repairs.dhcp) notes.push(dhcp ?? 'DHCP setting takes effect at the next activation');
+	if (r.repairs.watchdog) {
+		if (!res.stdout.includes('WATCHDOG-INSTALLED'))
+			return { ok: false, error: `watchdog install did not finish: ${why(res)}` };
+		notes.push('tailscale watchdog installed, timer running');
+	}
+	return { ok: dhcp !== 'RELOAD-FAILED', note: notes.join('; ') };
 }
 
 async function main() {
@@ -151,7 +161,9 @@ async function main() {
 	const failedRepair = counted.filter((r) => r.repair && !r.repair.ok);
 	const ok = !unread.length && !hand.length && !failedRepair.length && (CONFIRM || !drifted.length);
 	if (ok && !drifted.length)
-		log(`✓ every node rejects DHCP from ${deny.join(', ')} and runs a live DHCP client.`);
+		log(
+			`✓ every node rejects DHCP from ${deny.join(', ')}, runs a live DHCP client and the tailscale watchdog.`
+		);
 	if (emitter.json) emitter.emit({ ok, mode: CONFIRM ? 'confirm' : 'check', deny, results });
 	process.exitCode = ok ? 0 : 1;
 }

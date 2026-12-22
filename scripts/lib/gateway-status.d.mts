@@ -7,7 +7,7 @@ export const GATEWAY_PAGES: { radios: string; devices: string };
 
 export interface GatewayConfig {
 	gateway: string;
-	bridge: { ssid: string; mac: string; ip: string | null };
+	bridge: { ssid: string; mac: string; ip: string | null; band: '2G' | '5G' | null };
 	nodes: Record<string, { mac: string; ip: string }>;
 }
 
