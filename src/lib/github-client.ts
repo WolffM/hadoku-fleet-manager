@@ -32,7 +32,70 @@ import {
 	__resetGhCacheStoreForTesting,
 } from './github-client-cache.js';
 
-export const FETCH_TIMEOUT_MS = 10_000;
+/**
+ * One attempt's budget, to the response headers. It must stay ABOVE undici's
+ * own 10 s connect timeout (fleet-manager#300): measured on hokon 12-22, a
+ * fetch to a black-holed address under a 10 s abort ends `AbortError` at
+ * 10,001 ms, and under a 12 s abort ends `UND_ERR_CONNECT_TIMEOUT` at
+ * 10,523 ms. Only the second says no connection was made, which is what lets
+ * {@link dialGitHub} send the call again. At 10 s nearly every stalled connect
+ * read as a plain abort: 55 connect timeouts against ~300 aborts a day in
+ * runner-health's log, 12-17..12-20.
+ */
+export const FETCH_TIMEOUT_MS = 15_000;
+
+/** undici / Node codes for "no connection was made": no byte reached GitHub. */
+const NEVER_CONNECTED = new Set([
+	'UND_ERR_CONNECT_TIMEOUT',
+	'ECONNREFUSED',
+	'ENETUNREACH',
+	'EHOSTUNREACH',
+	'EAI_AGAIN',
+	'ENOTFOUND',
+]);
+
+/** The code of a fetch failure that happened before any connection, else null. */
+export function neverConnected(err: unknown): string | null {
+	const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+	return typeof code === 'string' && NEVER_CONNECTED.has(code) ? code : null;
+}
+
+/**
+ * `fetch` for api.github.com that dials again, ONCE, when the connection was
+ * never made (fleet-manager#300). From hokon a single connect to
+ * api.github.com stalls a few times a day while every other host answers in
+ * the same minute; an immediate second connect (a new source port) opens in
+ * ~4 ms (hadoku_site#779's sampler). Each stall cost a runner-health read that
+ * returned nothing for its tick.
+ *
+ * Safe for a write too: only a failure BEFORE the connection is dialled again,
+ * so GitHub never saw the first request. A reset or a timeout after the
+ * connect is not one of them, because that request may have run. Each attempt
+ * has its own {@link FETCH_TIMEOUT_MS}. This is a mitigation: what drops the
+ * connects on hokon is not known (hadoku_site#779).
+ */
+async function dialGitHub(
+	url: string,
+	init: RequestInit,
+	timeoutMs = FETCH_TIMEOUT_MS
+): Promise<Response> {
+	for (let attempt = 1; ; attempt++) {
+		const controller = new AbortController();
+		const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+		try {
+			return await fetch(url, { ...init, signal: controller.signal });
+		} catch (err) {
+			const code = neverConnected(err);
+			if (!code || attempt > 1) throw err;
+			const u = new URL(url);
+			logger.warn(
+				`[github] ${init.method ?? 'GET'} ${u.pathname}${u.search} never connected (${code}), dialling again`
+			);
+		} finally {
+			clearTimeout(timeoutId);
+		}
+	}
+}
 
 /**
  * The repo this monitor runs out of. Its runner listing is the fleet-wide view
@@ -116,8 +179,6 @@ export async function ghGetConditional<T>(
 		noteGhReadBlackout();
 		return { status: 'error' };
 	}
-	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 	try {
 		const headers: Record<string, string> = {
 			Authorization: `Bearer ${token}`,
@@ -126,8 +187,7 @@ export async function ghGetConditional<T>(
 			'User-Agent': userAgent('runner-health'),
 		};
 		if (etag) headers['If-None-Match'] = etag;
-		const resp = await fetch(ghUrl(repo, path), { headers, signal: controller.signal });
-		clearTimeout(timeoutId);
+		const resp = await dialGitHub(ghUrl(repo, path), { headers });
 		recordGhResponse(token, resp.status, resp.headers);
 		// 304 is a SUCCESS that costs nothing. `resp.ok` is false for it, so this
 		// must be checked before the generic failure path below or every free
@@ -140,7 +200,6 @@ export async function ghGetConditional<T>(
 		}
 		return { status: 'ok', body: (await resp.json()) as T, etag: resp.headers.get('etag') };
 	} catch (err) {
-		clearTimeout(timeoutId);
 		logger.warn(`[runner-health] GET ${path} failed: ${noteGhReadError(err)}`);
 		return { status: 'error' };
 	}
@@ -265,8 +324,6 @@ export async function ghGet<T>(
 	// Held by reference: the entry may be evicted while the request is in
 	// flight, and a 304 to an ETag we sent is still an answer about THIS body.
 	const cached = ghCache.get(key);
-	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 	try {
 		const headers: Record<string, string> = {
 			Authorization: `Bearer ${token}`,
@@ -275,8 +332,7 @@ export async function ghGet<T>(
 			'User-Agent': userAgent('runner-health'),
 		};
 		if (cached?.etag) headers['If-None-Match'] = cached.etag;
-		const resp = await fetch(ghUrl(repo, path), { headers, signal: controller.signal });
-		clearTimeout(timeoutId);
+		const resp = await dialGitHub(ghUrl(repo, path), { headers });
 		recordGhResponse(token, resp.status, resp.headers);
 		const fresh = (runnerWriteGen.get(repo) ?? 0) === genAtStart;
 		// Before the `ok` check: `resp.ok` is false for a 304, and treating the
@@ -319,7 +375,6 @@ export async function ghGet<T>(
 		if (keep) ghCacheStore(key, { repo, path, etag, text, atMs: fresh ? Date.now() : 0 }, true);
 		return body;
 	} catch (err) {
-		clearTimeout(timeoutId);
 		const why = noteGhReadError(err);
 		lastGetFailure.set(failKey, `GitHub could not be reached: ${why}`);
 		logger.warn(`[runner-health] GET ${path} failed: ${why}`);
@@ -351,8 +406,6 @@ export async function ghWrite(
 			if (e.repo === repo && e.path === RUNNER_LISTING_PATH) e.atMs = 0;
 		runnerWriteGen.set(repo, (runnerWriteGen.get(repo) ?? 0) + 1);
 	}
-	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 	try {
 		const headers: Record<string, string> = {
 			Authorization: `Bearer ${token}`,
@@ -361,13 +414,11 @@ export async function ghWrite(
 			'User-Agent': userAgent('runner-health'),
 		};
 		if (body !== undefined) headers['Content-Type'] = 'application/json';
-		const resp = await fetch(ghUrl(repo, path), {
+		const resp = await dialGitHub(ghUrl(repo, path), {
 			method,
 			headers,
 			body: body !== undefined ? JSON.stringify(body) : undefined,
-			signal: controller.signal,
 		});
-		clearTimeout(timeoutId);
 		recordGhResponse(token, resp.status, resp.headers);
 		// 204 (DELETE) and any empty response parse to undefined rather than
 		// throwing — a body is optional for every caller but this one.
@@ -387,7 +438,6 @@ export async function ghWrite(
 		}
 		return { ok: resp.ok, status: resp.status, body: parsed };
 	} catch (err) {
-		clearTimeout(timeoutId);
 		logger.warn(
 			`[runner-health] ${method} ${path} failed: ${err instanceof Error ? err.message : String(err)}`
 		);
@@ -429,6 +479,11 @@ export function __resetGhCacheStateForTesting(): void {
  * | `runner-health.ts` `logTokenCapabilities` | GET only, one-shot at startup | `userAgent('runner-health')` | 10s (`FETCH_TIMEOUT_MS`, already this module's) | reads `x-oauth-scopes` off the HEADERS regardless of `ok` — `ghGet` returns a parsed body, never headers | normal |
  * | `gh-budget.ts` `readGhPool` | GET only, `/rate_limit` | `Accept` + `Authorization` ONLY — no `X-GitHub-Api-Version`, no `User-Agent` (kept exactly as it was; GitHub does not require either on this endpoint and the point of this move is zero behaviour change) | 10s (its own `POOL_READ_TIMEOUT_MS`, kept) | returns `null`, logs "booked unread" | **`skipBudgetRecord: true` — the ONLY caller that sets it.** GitHub does not charge `/rate_limit`; booking it would show a phantom charged call AND double-count the very reading `meterGhPool` subtracts it from (see that function's own doc) |
  *
+ * The timeouts in that table are as of the move. Since fleet-manager#300 every
+ * site here and `ghGet`/`ghWrite` dial through {@link dialGitHub}, whose
+ * per-attempt default is {@link FETCH_TIMEOUT_MS} (15 s); `readGhPool` keeps
+ * its own 10 s, so a stalled connect there aborts instead of dialling again.
+ *
  * NEVER TOUCHES THE PRIMARY BLACKOUT, either direction, for any caller: not
  * `ghBlackoutRemainingMs()` before the call, not `noteGhRateLimit`/
  * `noteGhReadBlackout` after. `readGhPool` must read straight through an
@@ -457,20 +512,19 @@ export async function ghFetchRaw(
 		skipBudgetRecord?: boolean;
 	}
 ): Promise<{ resp: Response | null; error?: string }> {
-	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), opts.timeoutMs ?? FETCH_TIMEOUT_MS);
 	try {
-		const resp = await fetch(url, {
-			method,
-			headers: opts.headers,
-			body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-			signal: controller.signal,
-		});
-		clearTimeout(timeoutId);
+		const resp = await dialGitHub(
+			url,
+			{
+				method,
+				headers: opts.headers,
+				body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+			},
+			opts.timeoutMs
+		);
 		if (!opts.skipBudgetRecord) recordGhResponse(token, resp.status, resp.headers);
 		return { resp };
 	} catch (err) {
-		clearTimeout(timeoutId);
 		return { resp: null, error: err instanceof Error ? err.message : String(err) };
 	}
 }
