@@ -67,6 +67,7 @@ import {
 } from './runners/node-eligibility.js';
 import { __setFleetProbeForTesting } from './fleet-probe-store.js';
 import { __resetFleetOutageForTesting, observeFleetOutage } from './fleet-outage.js';
+import { noteFastLoopStarted } from './fleet-outage-store.js';
 import { PM2_HOST_LABEL } from './lib/capability-registry-ids.js';
 import { isStopping, trackPass } from './lib/loop-lifecycle.js';
 
@@ -573,6 +574,8 @@ export function startFastLoop(
 ): void {
 	if (started) return;
 	started = true;
+	// Opens the alerters' boot hold until the first pass judges the fleet.
+	noteFastLoopStarted();
 	logger.info(
 		`[fleet-loop] fast loop every ${FAST_LOOP_SECONDS}s, dispatcher every ${DISPATCH_SECONDS}s`
 	);

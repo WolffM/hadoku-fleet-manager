@@ -94,6 +94,20 @@ export { getFleetLiveness } from './lib/liveness.js';
 export type { FleetLiveness, LoopLiveness } from './lib/liveness.js';
 
 /**
+ * The fleet-outage verdict (fleet-manager#327): the fast loop's latest pass as
+ * judged (who is dark, of how many, outage or not, raised or not), and the
+ * hold rule built on it. `fleetOutageHold()` returns why a per-node "could not
+ * look" post should go to the ledger instead of the channel right now (the
+ * pass is dark, or the fast loop has not finished its first pass since boot),
+ * or null to post. It returns null on a verdict older than five minutes, so a
+ * stopped fast loop never mutes anyone. The package's own alerters use it;
+ * hadoku_site's lease follower and could-not-look job gates read it too
+ * (hadoku_site#922). In-process: null in a process whose fast loop never ran.
+ */
+export { getFleetOutage, fleetOutageHold } from './fleet-outage-store.js';
+export type { FleetOutageVerdict } from './fleet-outage-store.js';
+
+/**
  * Every environment variable the package and its CLI read, with who needs it
  * and whether the value is a credential (fleet-manager#81). mgmt-api builds the
  * CLI's child env from `envNamesForCaller()` instead of handing it the whole

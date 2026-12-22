@@ -81,6 +81,7 @@ import { nodeOf } from './runners/census.js';
 import { isDraining, readDrain, type DrainState } from './runners/drain.js';
 import { clearAlert, pagedAlerts } from './lib/alert-ledger.js';
 import { hours, repageDue } from './lib/job-runner.js';
+import { fleetOutageHold } from './fleet-outage-store.js';
 import { OFFLINE_PAGE_MS, OFFLINE_REPAGE_MS } from './lib/known-down.js';
 import { TICK_INTERVAL_MS, OFFLINE_TICKS_BEFORE_ALERT } from './lib/runner-health-shared.js';
 import { selfHostname } from './lib/runner-health-shared.js';
@@ -234,12 +235,29 @@ function maybePageLoudly(node: string, names: string[], drain: DrainState): void
 	if (rec.lastPage && !repageDue(rec.lastPage, Date.now(), OFFLINE_REPAGE_MS)) return;
 
 	const instances = names.length > 1 ? ` (${names.join(', ')})` : '';
-	postLoudPage(
-		node,
+	const content =
 		`🔴 @here **runners** on \`${selfHostname()}\`: \`${node}\`${instances} has been OFFLINE for ` +
-			`${hours(downForMs)} straight — this needs hands, not just capacity.`
-	);
+		`${hours(downForMs)} straight — this needs hands, not just capacity.`;
+	// A fleet outage makes every node offline at once: seven @here pages at
+	// 12-21 03:57Z, then seven "back online" posts at 05:45Z, for one outage
+	// fleet-outage.ts had raised at 01:37Z (fleet-manager#327). Recorded, not
+	// posted, and `lastPage` stays unset, so a node still down once the rest
+	// of the fleet answers pages on the next tick, and no recovery is posted
+	// for a page nobody received.
+	const held = fleetOutageHold();
+	if (held !== null) {
+		if (repageDue(heldLoud.get(node), Date.now(), OFFLINE_REPAGE_MS)) {
+			heldLoud.set(node, new Date().toISOString());
+			quietRecorder(`${content}\n(${held})`, 'runner-health');
+		}
+		return;
+	}
+	heldLoud.delete(node);
+	postLoudPage(node, content);
 }
+
+/** Loud pages held during a fleet outage, by node: when each was last recorded instead. */
+const heldLoud = new Map<string, string>();
 
 /** Node observed ONLINE this tick: it is genuinely back. One recovery post if a page had fired. */
 function recoverDownPageOnline(node: string): void {
@@ -441,6 +459,7 @@ export function runOfflineNodeAlerts(
 /** Test seam: cross-tick memory this module owns. */
 export function __resetOfflineNodeAlertsForTesting(): void {
 	offlineTicks.clear();
+	heldLoud.clear();
 	offlineRepeats.clear();
 	quietRecorder = recordAlertQuietly;
 	// Same "mark as loaded, wipe in-memory" shape as alert-ledger.ts's own

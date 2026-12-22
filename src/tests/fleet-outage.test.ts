@@ -4,7 +4,7 @@
  * server serving the gateway's own page format, and the observer running
  * inside the real `tickFleet`.
  */
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -94,6 +94,23 @@ async function fakeGateway(
 	return { origin: `http://127.0.0.1:${port}`, server };
 }
 
+/** What fleet-outage posted (since fleet-manager#327 it posts, once per episode). */
+let channel: string[] = [];
+beforeEach(() => {
+	channel = [];
+	__setHostForTesting({
+		...testHost,
+		logger: { info() {}, warn() {}, error() {} },
+		alerts: {
+			post: async (c: string) => {
+				channel.push(c);
+				return { posted: true, sinkRecorded: true };
+			},
+			recordQuietly: () => undefined,
+		},
+	});
+});
+
 // ── the pure pass ────────────────────────────────────────────────────────────
 
 void test('judgeOutagePass: at least three, and at least half, of the in-service claws', () => {
@@ -144,7 +161,7 @@ void test('2026-11-30 replayed: raised once on the second dark pass, with reason
 	assert.ok(raised);
 	assert.match(
 		raised,
-		/^🌑 FLEET OUTAGE \(quiet\): 6 of 9 in-service claws unreachable for 2 passes in a row/
+		/^🌑 FLEET OUTAGE: 6 of 9 in-service claws unreachable for 2 passes in a row/
 	);
 	assert.match(raised, /claw-fx5, claw-fx6, claw-fx7, claw-fx8, claw-fx9: no ssh answer/);
 	assert.match(raised, /claw-fx4: answers ssh but cannot resolve github/);
@@ -160,10 +177,11 @@ void test('2026-11-30 replayed: raised once on the second dark pass, with reason
 	assert.ok(over);
 	assert.match(
 		over,
-		/^✅ FLEET OUTAGE over \(quiet\): 8 of 9 claws reachable again after ~44 min; still dark: claw-fx9/
+		/^✅ FLEET OUTAGE over: 8 of 9 claws reachable again after ~44 min; still dark: claw-fx9/
 	);
 	assert.match(over, /dark at the start: claw-fx4, claw-fx5/);
 	assert.equal(await pass(46 * 60_000, probeWith([])), null, 'recovery is said once');
+	assert.deepEqual(channel, [raised, over], 'posted: the raise and the recovery, nothing else');
 });
 
 void test('dark, light, dark never raises: the streak resets', async () => {
@@ -222,7 +240,7 @@ void test('diagnoseGateway: a healthy gateway, a dropped bridge, and a dead gate
 
 // ── inside the real fast-loop tick ───────────────────────────────────────────
 
-void test('tickFleet: six garage claws dark for two passes is recorded quietly, never posted; hokon and a drained claw do not count', async () => {
+void test('tickFleet: six garage claws dark for two passes posts once, recovery once; hokon and a drained claw do not count', async () => {
 	const root = tempDir('fleet-outage-');
 	mkdirSync(root, { recursive: true });
 	const machines: Record<string, Record<string, unknown>> = Object.fromEntries(
@@ -273,12 +291,12 @@ void test('tickFleet: six garage claws dark for two passes is recorded quietly, 
 
 		await tick();
 		assert.deepEqual(
-			quiet.filter((q) => q.includes('FLEET OUTAGE')),
+			posted.filter((q) => q.includes('FLEET OUTAGE')),
 			[]
 		);
 		await tick();
-		const raised = quiet.filter((q) => q.includes('FLEET OUTAGE'));
-		assert.equal(raised.length, 1, quiet.join('\n'));
+		const raised = posted.filter((q) => q.includes('FLEET OUTAGE'));
+		assert.equal(raised.length, 1, posted.join('\n'));
 		assert.match(
 			raised[0],
 			/6 of 9 in-service claws unreachable/,
@@ -286,17 +304,17 @@ void test('tickFleet: six garage claws dark for two passes is recorded quietly, 
 		);
 		assert.match(raised[0], /Gateway: not checked: the manifest does not declare lan\.gateway/);
 		await tick();
-		assert.equal(quiet.filter((q) => q.includes('FLEET OUTAGE')).length, 1);
+		assert.equal(posted.filter((q) => q.includes('FLEET OUTAGE')).length, 1);
 
 		lit = true;
 		await tick();
-		const all = quiet.filter((q) => q.includes('FLEET OUTAGE'));
+		const all = posted.filter((q) => q.includes('FLEET OUTAGE'));
 		assert.equal(all.length, 2);
-		assert.match(all[1], /^✅ FLEET OUTAGE over \(quiet\): 9 of 9 claws reachable again/);
+		assert.match(all[1], /^✅ FLEET OUTAGE over: 9 of 9 claws reachable again/);
 		assert.deepEqual(
-			posted.filter((p) => p.includes('OUTAGE')),
+			quiet.filter((p) => p.includes('OUTAGE')),
 			[],
-			'quiet: nothing reaches Discord'
+			'the post is the ledger row; nothing is recorded twice'
 		);
 	} finally {
 		__setHostForTesting(testHost);

@@ -164,6 +164,19 @@ export function createPager(params: {
 	 * reboot cycle had the same shape.
 	 */
 	persist: () => void | Promise<void>;
+	/**
+	 * A PAGE that should go to the ledger instead of the channel right now
+	 * (fleet-manager#327: a per-node could-not-look while the fleet is dark).
+	 * `reason()` returns why, or null to page as usual. A held page is recorded
+	 * through `record` at most once per `repageMs` per key (`seen` remembers
+	 * when), and is NOT marked paged: a condition that outlives the hold pages
+	 * on the first call after it lifts. Recoveries are never held.
+	 */
+	hold?: {
+		reason: () => string | null;
+		record: (content: string, source: string) => unknown;
+		seen: Record<string, string>;
+	};
 }): {
 	page(key: string, content: string): Promise<void>;
 	recover(key: string, content: string): Promise<void>;
@@ -174,6 +187,16 @@ export function createPager(params: {
 		counts,
 		async page(key, content) {
 			if (!repageDue(params.paged[key], params.now, params.repageMs)) return;
+			const hold = params.hold;
+			const held = hold?.reason() ?? null;
+			if (hold && held !== null) {
+				if (repageDue(hold.seen[key], params.now, params.repageMs)) {
+					hold.seen[key] = new Date(params.now).toISOString();
+					hold.record(`${content}\n(${held})`, params.source);
+				}
+				return;
+			}
+			if (hold) delete hold.seen[key];
 			params.paged[key] = new Date(params.now).toISOString();
 			counts.pages++;
 			try {

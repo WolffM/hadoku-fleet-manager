@@ -184,6 +184,11 @@
     "why": "Wave clean-1 lane C (cut (iii)): the fast loop's per-node probe snapshot, moved out of fleet-loop.ts (ci-scheduling). One declared writer (fleet-loop.ts's tick), read back by runner-health-label-floor.ts (observation) and routes/fleet-report.ts (surfaces) \u2014 rule 5's \"a domain reads another domain's fact through a state record\", in-memory rather than on disk but otherwise the same shape as its neighbours above."
   },
   {
+    "glob": "src/fleet-outage-store.ts",
+    "layer": "state",
+    "why": "fleet-manager#327: the fleet-outage verdict and its hold rule. One declared writer (fleet-outage.ts, observation, once per fast-loop pass; fleet-loop.ts notes only that the loop started), read back by runner-health's alerters (observation), scheduled-converger.ts and alert-ledger.ts (automation) and the package index. Same in-memory one-writer record as fleet-probe-store.ts above."
+  },
+  {
     "glob": "src/pm2-host-busy-store.ts",
     "layer": "state",
     "why": "Wave clean-1 lane C (cut (iii)): which nodes are serving pm2-host work, moved out of node-reservation.ts (ci-scheduling). node-reservation.ts's own header already said it \u2014 \"runner-health is still the only writer\" \u2014 so the writer (runner-health-label-floor.ts, observation) and the record were already in different domains; rule 3 (one declared writer, regardless of domain) is the fix."

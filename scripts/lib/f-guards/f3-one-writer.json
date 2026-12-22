@@ -18,6 +18,7 @@
     "fleet-backstop-force.json": ["src/runners/backstop-force.ts"],
     "fleet-drain.json": ["scripts/lib/expected-down.mjs", "src/runners/drain.ts"],
     "fleet-hosting.json": ["src/runners/hosting-record.ts"],
+    "fleet-outage.json": ["src/fleet-outage.ts"],
     "fleet-runner-coverage.json": ["scripts/lib/reconcile-coverage.mjs"],
     "fleet-runner-manifest.json": ["scripts/node-users-cutover.mjs"],
     "garage-layout.json": ["scripts/lib/garage-layout-state.mjs"],

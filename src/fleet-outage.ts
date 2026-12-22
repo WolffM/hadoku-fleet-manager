@@ -18,11 +18,27 @@
  * after that which is not dark records the recovery and how long it lasted.
  * One dark pass alone is not enough, so a probe blip does not raise it.
  *
- * QUIET. It goes to the alert ledger (`recordAlertQuietly`) and a warn line,
- * never Discord, until a week of it has been read (from 2026-12-08), as every
- * new alert does here.
+ * POSTED since fleet-manager#327 (2026-12-22): once at the raise and once at
+ * the recovery, per episode. It was quiet from 2026-12-01; the record read
+ * before promoting it holds 9 raises (12-08, 12-17 x2, 12-21 x3, 12-22 x3),
+ * every one a pass where the observer really could reach none of the dark
+ * claws, and no false positive. While a pass is dark the per-node
+ * could-not-look alerters hold their own posts (`fleetOutageHold`,
+ * fleet-outage-store.ts), so this post is the one a person reads.
+ *
+ * THE EPISODE IS ON DISK (`fleet-outage.json` under stateDir). It lived in
+ * memory, so every mgmt-api restart during an outage raised the same outage
+ * again: three raises for the one 12-21 episode (01:37Z, then 04:56Z from the
+ * other color's fresh process, then 05:16Z after a restart). Read once per
+ * process; a raise recorded by the previous process is not raised again, and
+ * its recovery is said by whichever process sees the fleet answer.
  */
-import { logger, recordAlertQuietly } from './host.js';
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { logger, postDiscord, stateDir } from './host.js';
+import { writeJsonAtomic } from './lib/atomic-json.js';
+import { __resetFleetOutageStoreForTesting, setFleetOutage } from './fleet-outage-store.js';
 import { gatewayConfig, GATEWAY_PAGES, judgeGateway } from '../scripts/lib/gateway-status.mjs';
 
 export const MIN_DARK = 3;
@@ -85,9 +101,51 @@ export async function diagnoseGateway(manifest: unknown, origin?: string): Promi
 	return problems.map((p) => p.why).join('; ');
 }
 
+const EPISODE_FILE = 'fleet-outage.json';
+
 let darkStreak = 0;
+let darkSince: number | null = null;
 let raisedAt: number | null = null;
 let raisedDark: string[] = [];
+let episodeLoaded = false;
+
+function loadEpisode(): void {
+	if (episodeLoaded) return;
+	episodeLoaded = true;
+	try {
+		const raw = JSON.parse(readFileSync(join(stateDir(), EPISODE_FILE), 'utf8')) as {
+			raisedAt?: unknown;
+			raisedDark?: unknown;
+		};
+		const at = typeof raw.raisedAt === 'string' ? Date.parse(raw.raisedAt) : NaN;
+		if (Number.isNaN(at)) return;
+		raisedAt = at;
+		raisedDark = Array.isArray(raw.raisedDark)
+			? raw.raisedDark.filter((n): n is string => typeof n === 'string')
+			: [];
+	} catch (err) {
+		// No file is the normal case: no episode open. Anything else is said, and
+		// costs at most one repeated raise.
+		if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+			logger.warn(
+				`[fleet-outage] ${EPISODE_FILE} unreadable, no episode assumed open: ` +
+					(err instanceof Error ? err.message : String(err))
+			);
+	}
+}
+
+async function saveEpisode(): Promise<void> {
+	await writeJsonAtomic(
+		join(stateDir(), EPISODE_FILE),
+		raisedAt === null ? {} : { raisedAt: new Date(raisedAt).toISOString(), raisedDark }
+	);
+}
+
+/** The host's post writes the ledger row too, so the digest and the site still read it back. */
+async function say(line: string): Promise<void> {
+	logger.warn(`[fleet-outage] ${line}`);
+	await postDiscord(line, 'fleet-outage');
+}
 
 function reasons(dark: readonly string[], probe: ReadonlyMap<string, OutageProbe>): string {
 	const byWhy = new Map<string, string[]>();
@@ -112,39 +170,68 @@ export async function observeFleetOutage(input: {
 }): Promise<string | null> {
 	const now = input.nowMs ?? Date.now();
 	const pass = judgeOutagePass(input.inService, input.probe);
+	loadEpisode();
 
 	if (!pass.outage) {
 		darkStreak = 0;
+		darkSince = null;
+		setFleetOutage({
+			at: new Date(now).toISOString(),
+			since: null,
+			dark: pass.dark,
+			total: pass.total,
+			outage: false,
+			raised: false,
+		});
 		if (raisedAt === null) return null;
 		const mins = Math.max(1, Math.round((now - raisedAt) / 60_000));
 		const line =
-			`✅ FLEET OUTAGE over (quiet): ${pass.total - pass.dark.length} of ${pass.total} claws reachable ` +
+			`✅ FLEET OUTAGE over: ${pass.total - pass.dark.length} of ${pass.total} claws reachable ` +
 			`again after ~${mins} min` +
 			(pass.dark.length ? `; still dark: ${pass.dark.join(', ')}` : '') +
 			` (dark at the start: ${raisedDark.join(', ')})`;
 		raisedAt = null;
 		raisedDark = [];
-		logger.warn(`[fleet-outage] ${line}`);
-		recordAlertQuietly(line, 'fleet-outage');
+		await saveEpisode();
+		await say(line);
 		return line;
 	}
 
 	darkStreak++;
+	darkSince ??= now;
+	// Published BEFORE the raise decision and the gateway read, so an alerter
+	// running while this pass awaits the gateway already holds.
+	const verdict = {
+		at: new Date(now).toISOString(),
+		since: new Date(darkSince).toISOString(),
+		dark: pass.dark,
+		total: pass.total,
+		outage: true,
+		raised: raisedAt !== null,
+	};
+	setFleetOutage(verdict);
 	if (raisedAt !== null || darkStreak < RAISE_AFTER) return null;
 	raisedAt = now;
 	raisedDark = pass.dark;
+	setFleetOutage({ ...verdict, raised: true });
+	await saveEpisode();
 	const gateway = await (input.diagnose ?? ((m) => diagnoseGateway(m)))(input.manifest);
 	const line =
-		`🌑 FLEET OUTAGE (quiet): ${pass.dark.length} of ${pass.total} in-service claws unreachable ` +
+		`🌑 FLEET OUTAGE: ${pass.dark.length} of ${pass.total} in-service claws unreachable ` +
 		`for ${darkStreak} passes in a row — at once, which is the network or the power, not ${pass.dark.length} ` +
-		`separate machines. ${reasons(pass.dark, input.probe)}. Gateway: ${gateway}`;
-	logger.warn(`[fleet-outage] ${line}`);
-	recordAlertQuietly(line, 'fleet-outage');
+		`separate machines. Per-node "could not look" alerts are held to the ledger until it clears. ` +
+		`${reasons(pass.dark, input.probe)}. Gateway: ${gateway}`;
+	await say(line);
 	return line;
 }
 
-export function __resetFleetOutageForTesting(): void {
+/** Test seam. `keepEpisode` simulates a restart: memory gone, the episode file kept. */
+export function __resetFleetOutageForTesting({ keepEpisode = false } = {}): void {
 	darkStreak = 0;
+	darkSince = null;
 	raisedAt = null;
 	raisedDark = [];
+	episodeLoaded = false;
+	__resetFleetOutageStoreForTesting();
+	if (!keepEpisode) rmSync(join(stateDir(), EPISODE_FILE), { force: true });
 }

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { logger, stateDir, postDiscord as postDiscordSink } from '../host.js';
+import { logger, stateDir, postDiscord as postDiscordSink, recordAlertQuietly } from '../host.js';
+import { fleetOutageHold } from '../fleet-outage-store.js';
 import { writeJsonAtomic } from './atomic-json.js';
 import { createPager, DAY_MS, HOUR_MS as RE_ALERT_MS, repageDue } from './job-runner.js';
 
@@ -85,6 +86,13 @@ function saveAlertLedger(): void {
 }
 
 /**
+ * Per-node could-not-look pages held while the fleet is dark (fleet-manager#327),
+ * by key: when each was last recorded to the ledger instead. In memory only; a
+ * held key is never marked paged, so it pages once the hold lifts.
+ */
+const heldAlerts: Record<string, string> = {};
+
+/**
  * Fire at most once per `repageMs` (default RE_ALERT_MS, an hour; an advisory
  * passes {@link ADVISORY_REPAGE_MS}) per condition key — a thin wrapper over
  * `createPager` (F12, plan §4.1): the debounce and the post are
@@ -96,11 +104,17 @@ function saveAlertLedger(): void {
  * post resolved. Only a process kill mid-`post` (not a rejection) could lose
  * that write; the host's `postDiscord` does not reject. A SUPPRESSED call
  * (within the window) never saves, same as before.
+ *
+ * `holdWhileDark` is for a page whose subject is one node the controller could
+ * not look at, which a fleet outage makes true of every node at once: while
+ * `fleetOutageHold()` names a reason, it goes to the ledger and is not marked
+ * paged (`createPager`'s `hold`).
  */
 export async function alertOnce(
 	key: string,
 	content: string,
-	repageMs: number = RE_ALERT_MS
+	repageMs: number = RE_ALERT_MS,
+	opts: { holdWhileDark?: boolean } = {}
 ): Promise<void> {
 	loadAlertLedger();
 	const pager = createPager({
@@ -110,6 +124,9 @@ export async function alertOnce(
 		post: postDiscordSink,
 		source: 'runner-health',
 		persist: saveAlertLedger,
+		...(opts.holdWhileDark
+			? { hold: { reason: () => fleetOutageHold(), record: recordAlertQuietly, seen: heldAlerts } }
+			: {}),
 	});
 	await pager.page(key, content);
 }
@@ -135,6 +152,7 @@ export function alertDue(key: string, repageMs: number = RE_ALERT_MS): boolean {
  */
 export function clearAlert(key: string): void {
 	loadAlertLedger();
+	delete heldAlerts[key];
 	if (pagedAlerts[key] !== undefined) {
 		delete pagedAlerts[key];
 		saveAlertLedger();

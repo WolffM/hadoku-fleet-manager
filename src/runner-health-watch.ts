@@ -533,7 +533,9 @@ export async function checkDiskWatch(data: TickReport): Promise<void> {
 				`diskwatch:unreadable:${node}`,
 				`🥀 **disk** (reported by \`${selfHostname()}\`): \`${node}\`'s _work filesystem free ` +
 					`space could not be read this tick — "I could not look" is not "fine".`,
-				ADVISORY_REPAGE_MS
+				ADVISORY_REPAGE_MS,
+				// Every node at once when the fleet is dark (8 posts at 12-22 02:56Z).
+				{ holdWhileDark: true }
 			);
 			continue;
 		}

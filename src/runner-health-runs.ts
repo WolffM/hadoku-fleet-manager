@@ -313,7 +313,13 @@ export async function checkRunsAndFailover(
 				// ZOMBIE_MS nothing will ever schedule it and the ledger keeps it.
 				const zombie = verdict.unscheduled === true && ageMin * 60_000 > ZOMBIE_MS;
 				if (verdict.covered || zombie) quietRecorder(line, 'runner-health');
-				else await alertOnce(`queued:${run.html_url}`, line, ADVISORY_REPAGE_MS);
+				// Held while the fleet is dark or not yet probed: 13 runs posted at
+				// 12-22 02:55:30Z, before the fast loop's first pass, with every claw
+				// still off. One still queued once the fleet answers pages then.
+				else
+					await alertOnce(`queued:${run.html_url}`, line, ADVISORY_REPAGE_MS, {
+						holdWhileDark: true,
+					});
 				continue;
 			}
 			if (run.status === 'in_progress' && ageMin > INPROGRESS_WARN_MINUTES) {

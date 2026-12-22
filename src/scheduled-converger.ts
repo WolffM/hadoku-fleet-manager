@@ -53,6 +53,7 @@ import {
 } from './lib/job-runner.js';
 import { assertRegisteredClock } from './lib/job-registry.js';
 import { knownDownNodes, knownDownNote, type KnownDown } from './lib/known-down.js';
+import { fleetOutageHold } from './fleet-outage-store.js';
 
 /**
  * `ConvergeDoc`/`ConvergeRow` moved back here from `fleet-report-types.ts`
@@ -265,6 +266,9 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 	assertRegisteredClock(cfg.job, cfg.intervalMs);
 	const tag = `[${cfg.name}]`;
 	const statePath = (): string => join(stateDir(), cfg.stateFile);
+	// Pages held while the fleet is dark (fleet-manager#327), by key: when each
+	// was last recorded to the ledger. In memory: a restart records it once more.
+	const heldSeen: Record<string, string> = {};
 
 	function readState(): ConvergeState {
 		const empty: ConvergeState = {
@@ -337,6 +341,14 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 			recoverPost: recordAlertQuietly,
 			source: cfg.name,
 			persist: () => writeState(state),
+			// A converger's page during a fleet outage is "could not reach <node>"
+			// in its own words (hosting:cardtable "claw-1: did not answer", 12-21
+			// 01:37Z). The outage is posted once by fleet-outage.ts; these wait.
+			hold: {
+				reason: () => fleetOutageHold(),
+				record: recordAlertQuietly,
+				seen: heldSeen,
+			},
 		});
 
 		const { doc, why } = await run();

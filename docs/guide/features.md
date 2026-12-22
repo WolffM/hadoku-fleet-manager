@@ -71,8 +71,15 @@ power. The report names the dark claws, why the probe could not use each one,
 and what the gateway's own status pages say (unreachable, the bridge's
 network missing, a node at the wrong address). A second line says when the
 claws came back and how long they were gone. Drained and excluded claws are
-not counted, because they may be off on purpose. Until 2026-12-08 this is
-recorded in the alert ledger and the log, not posted.
+not counted, because they may be off on purpose. Both lines are posted, once
+per outage, even across a restart of the controller. While the outage lasts,
+and in the first minute after a boot before the fleet has been probed, the
+alerts that say "could not look at this claw" go to the alert ledger instead
+of the channel: disk unreadable, queued with no runner, offline for two
+hours, and the hosting and provisioning convergers' pages. Anything still
+wrong once the claws answer is posted then. The verdict is exported
+(`getFleetOutage`, `fleetOutageHold`), so the site's alerters can hold their
+own per-claw posts the same way.
 
 **Whether a label can really be served.** The label floor counts a capability
 as served when an online runner carries it. A second, stricter count runs
