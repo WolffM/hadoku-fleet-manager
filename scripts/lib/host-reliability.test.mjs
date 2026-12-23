@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
 	EARN,
 	KEEP,
+	darkTicks,
 	MIN_EVIDENCE_MS,
 	RELIABILITY_WINDOW_MS,
 	SAMPLE_MS,
@@ -104,11 +105,87 @@ test('reliabilityOf: the window, per node; could-not-look is null with the reaso
 		down: span(0, 50),
 	});
 	const fresh = rows(ENOUGH, { node: 'claw-a' });
-	const of = reliabilityOf({ rows: [...old, ...fresh], exists: true, unreadableLines: 0 }, NOW);
+	const of = reliabilityOf({ rows: [...old, ...fresh], exists: true, unreadableLines: 0 }, NOW, {
+		inService: ['claw-a'],
+	});
 	assert.equal(of('claw-a').earn, true, 'an outage past the window has aged out');
 	assert.equal(of('claw-new').earn, null);
 
-	assert.match(reliabilityOf({ error: 'EACCES' }, NOW)('claw-a').why, /unreadable: EACCES/);
-	assert.equal(reliabilityOf({ rows: [], exists: false }, NOW)('claw-a').keep, null);
+	const none = { inService: [] };
+	assert.match(reliabilityOf({ error: 'EACCES' }, NOW, none)('claw-a').why, /unreadable: EACCES/);
+	assert.equal(reliabilityOf({ rows: [], exists: false }, NOW, none)('claw-a').keep, null);
 	assert.ok(EARN.downMin < KEEP.downMin && EARN.outages < KEEP.outages, 'EARN is the stricter bar');
+});
+
+// --- fleet-manager#329: a dark tick is the observer's, not the claw's --------
+
+/** Enough samples to judge even with a 210 min dark window dropped. */
+const MORE = ENOUGH + 100;
+const CLAWS = ['claw-1', 'claw-2', 'claw-4', 'claw-5', 'claw-6', 'claw-8', 'claw-9', 'claw-10'];
+/** Every claw's rows over the same ticks; `downFor(node)` gives that node's down map. */
+function fleetRows(downFor, { drainedFor = () => ({}) } = {}) {
+	return CLAWS.flatMap((node) =>
+		rows(MORE, { node, down: downFor(node), drained: drainedFor(node) })
+	);
+}
+const read = (r) => ({ rows: r, exists: true, unreadableLines: 0 });
+
+test('the 12-21 shape: 7 of 8 claws down for 210 min at the same ticks is charged to none of them', () => {
+	const of = reliabilityOf(read(fleetRows((n) => (n === 'claw-2' ? {} : span(300, 42)))), NOW, {
+		inService: CLAWS,
+	});
+	for (const n of CLAWS) {
+		assert.equal(of(n).downMin, 0, n);
+		assert.equal(of(n).earn, true, n);
+	}
+	assert.match(of('claw-4').why, /210 min with the fleet dark not charged/);
+	assert.doesNotMatch(
+		of('claw-2').why,
+		/not charged/,
+		'claw-2 was up: none of its samples was dropped'
+	);
+});
+
+test('a claw down on its own is charged in full, even in a fleet that also went dark', () => {
+	const of = reliabilityOf(
+		read(fleetRows((n) => ({ ...span(300, 42), ...(n === 'claw-5' ? span(600, 19) : {}) }))),
+		NOW,
+		{ inService: CLAWS }
+	);
+	assert.equal(of('claw-5').downMin, 95);
+	assert.equal(of('claw-5').earn, false);
+	assert.equal(of('claw-6').downMin, 0);
+});
+
+test('fewer than half the claws down together is NOT dark: each is charged', () => {
+	const three = new Set(['claw-4', 'claw-5', 'claw-6']);
+	const of = reliabilityOf(read(fleetRows((n) => (three.has(n) ? span(300, 8) : {}))), NOW, {
+		inService: CLAWS,
+	});
+	for (const n of three) assert.equal(of(n).downMin, 40, n);
+});
+
+test('dark is judged over in-service claws: drained and out-of-service ones do not make a tick dark', () => {
+	// 5 claws drained (a planned reboot wave) and down, 3 in service and up:
+	// nothing in service went dark, so the one in-service claw that dips is charged.
+	const drainedFive = new Set(CLAWS.slice(0, 5));
+	const allTicks = Object.fromEntries(Array.from({ length: MORE }, (_, i) => [i, true]));
+	const r = fleetRows(
+		(n) => (drainedFive.has(n) ? span(300, 6) : n === 'claw-8' ? span(300, 6) : {}),
+		{ drainedFor: (n) => (drainedFive.has(n) ? allTicks : {}) }
+	);
+	assert.equal(darkTicks(r, new Set(CLAWS)).size, 0);
+	const of = reliabilityOf(read(r), NOW, { inService: CLAWS });
+	assert.equal(of('claw-8').downMin, 30);
+	// The backstop is not in service: its rows never make a claw's tick dark.
+	assert.equal(
+		darkTicks(rows(ENOUGH, { node: 'hokon', down: span(0, 5) }), new Set(CLAWS)).size,
+		0
+	);
+});
+
+test('a dark tick is not evidence: a fleet dark for most of the window cannot judge, never passes', () => {
+	const of = reliabilityOf(read(fleetRows(() => span(0, 200))), NOW, { inService: CLAWS });
+	assert.equal(of('claw-1').earn, null);
+	assert.equal(of('claw-1').keep, null);
 });

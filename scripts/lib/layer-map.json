@@ -388,6 +388,11 @@
     "layer": "automation"
   },
   {
+    "glob": "scripts/lib/fleet-dark.mjs",
+    "layer": "config",
+    "why": "fleet-manager#329: the one 'is the fleet dark?' rule (>= MIN_DARK and >= half of the in-service claws), pure and zero-import. Read by src/fleet-outage.ts (observation) and host-reliability.mjs (tenancy), so it sits below both."
+  },
+  {
     "glob": "scripts/lib/gate-waivers.mjs",
     "layer": "config",
     "why": "fleet-manager#82: inline gate waivers, the parser and ledger check-identity-model and check-tier-fleet share. Zero imports and pure text functions, the same floor yaml-comments.mjs sits on below."

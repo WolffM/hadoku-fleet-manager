@@ -29,8 +29,20 @@
  * judge": a placement treats it as cannot-tell and refuses, and a held slice
  * is not faulted for it. Unknown never earns.
  *
+ * A DARK TICK IS NOT CHARGED (fleet-manager#329). When the observer loses
+ * most of the fleet at once (`isFleetDark`, the rule fleet-outage posts on),
+ * the down samples of that tick say where the fault was: the observer, the
+ * network or the power, not each claw. On 12-17 10:55Z, 12-21 01:37Z (210
+ * min, claw-2 the only one still answering) and 12-22 04:25Z (claw-1 the
+ * only one) every claw was charged the same windows to the minute, and no
+ * claw could hold a standby. A claw's down sample at a dark tick is treated
+ * like a gap in the samples: it ends a run and is not evidence either way
+ * (its up sample at the same tick still is). A claw that is down
+ * on its own, or with fewer than half its peers, is still charged in full.
+ *
  * PURE: rows in, verdicts out. collect-offers reads the store.
  */
+import { isFleetDark } from './fleet-dark.mjs';
 
 export const SAMPLE_MS = 5 * 60_000;
 export const RELIABILITY_WINDOW_MS = 14 * 86_400_000;
@@ -52,8 +64,10 @@ const hhmm = (iso) => `${iso.slice(5, 10)} ${iso.slice(11, 16)}Z`;
  *   outages: {start: string, min: number}[], evidenceH: number, why: string}}
  */
 export function judgeNode(rows) {
-	const evidenceH = Math.round(((rows.length * SAMPLE_MS) / 3_600_000) * 10) / 10;
-	if (rows.length * SAMPLE_MS < MIN_EVIDENCE_MS) {
+	const darkN = rows.filter((r) => r.fleetDark).length;
+	const judged = rows.length - darkN;
+	const evidenceH = Math.round(((judged * SAMPLE_MS) / 3_600_000) * 10) / 10;
+	if (judged * SAMPLE_MS < MIN_EVIDENCE_MS) {
 		return {
 			earn: null,
 			keep: null,
@@ -75,7 +89,7 @@ export function judgeNode(rows) {
 		const at = Date.parse(r.at);
 		if (prevAt !== null && at - prevAt > GAP_MS) close();
 		prevAt = at;
-		if (!isDown(r)) {
+		if (r.fleetDark || !isDown(r)) {
 			close();
 			continue;
 		}
@@ -91,7 +105,8 @@ export function judgeNode(rows) {
 	const seen =
 		`${downMin} min down, ${outages.length} outage(s)` +
 		(outages.length ? ` (${outages.map((o) => `${hhmm(o.start)} ${o.min} min`).join(', ')})` : '') +
-		` in ${evidenceH} h of samples`;
+		` in ${evidenceH} h of samples` +
+		(darkN ? `; ${darkN * 5} min with the fleet dark not charged` : '');
 	const why = earn
 		? seen
 		: keep
@@ -101,12 +116,38 @@ export function judgeNode(rows) {
 }
 
 /**
+ * The ticks at which the fleet was dark. A tick is one sampler pass, so its
+ * rows share one `at`. In service at a tick: a row for a node in `inService`
+ * that is not drained (an operator may have powered a drained claw off), the
+ * same set fleet-outage judges.
+ * @param {{at: string, node: string, state?: string, drained?: boolean}[]} rows
+ * @param {ReadonlySet<string>} inService
+ * @returns {Set<string>} the dark ticks' `at` values
+ */
+export function darkTicks(rows, inService) {
+	const ticks = new Map();
+	for (const r of rows) {
+		if (!inService.has(r.node) || r.drained) continue;
+		const t = ticks.get(r.at) ?? { dark: 0, total: 0 };
+		t.total++;
+		if (DOWN_STATES.has(r.state)) t.dark++;
+		ticks.set(r.at, t);
+	}
+	const out = new Set();
+	for (const [at, t] of ticks) if (isFleetDark(t.dark, t.total)) out.add(at);
+	return out;
+}
+
+/**
  * Every node's verdict. `read` is a CapacitySampleStore read
  * (`{rows, unreadableLines, exists}`), or `{error}` when the file could not be
  * read at all. A node with no rows gets the not-enough-evidence verdict.
+ * `inService` names the claws whose samples decide whether a tick was dark
+ * (the backstop and excluded nodes are left out by the caller).
+ * @param {{inService: Iterable<string>}} opts
  * @returns {(node: string) => ReturnType<typeof judgeNode>}
  */
-export function reliabilityOf(read, nowMs) {
+export function reliabilityOf(read, nowMs, { inService }) {
 	if (read.error || !read.exists) {
 		const why = read.error
 			? `capacity samples unreadable: ${read.error}`
@@ -114,12 +155,17 @@ export function reliabilityOf(read, nowMs) {
 		return () => ({ earn: null, keep: null, downMin: null, outages: [], evidenceH: 0, why });
 	}
 	const since = nowMs - RELIABILITY_WINDOW_MS;
-	const byNode = new Map();
-	for (const r of read.rows) {
+	const inWindow = read.rows.filter((r) => {
 		const at = Date.parse(r.at);
-		if (!(at > since && at <= nowMs)) continue;
+		return at > since && at <= nowMs;
+	});
+	const dark = darkTicks(inWindow, new Set(inService));
+	const byNode = new Map();
+	for (const r of inWindow) {
 		if (!byNode.has(r.node)) byNode.set(r.node, []);
-		byNode.get(r.node).push(r);
+		// Only the DOWN rows of a dark tick are set aside: a claw that answered
+		// while the rest went dark was observed up, and that is evidence.
+		byNode.get(r.node).push(dark.has(r.at) && isDown(r) ? { ...r, fleetDark: true } : r);
 	}
 	const memo = new Map();
 	return (node) => {

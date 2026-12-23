@@ -75,7 +75,10 @@ export async function collectOffers(manifest, { tools = [] } = {}) {
 	const drains = readDrains();
 	const labelsOf = offeredLabels(manifest.machines ?? {});
 	const samples = readSamples();
-	const reliability = reliabilityOf(samples, Date.now());
+	// A tick is dark (and charged to no claw) when most of the IN-SERVICE claws
+	// were down at it: these nodes, less any the operator has excluded.
+	const inService = nodes.filter(([, m]) => m.placement !== 'excluded').map(([node]) => node);
+	const reliability = reliabilityOf(samples, Date.now(), { inService });
 	const downStreak = downStreakOf(samples, Date.now());
 	const rulesOf = registeredRules();
 

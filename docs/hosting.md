@@ -329,8 +329,12 @@ only during a run, and a run removes it.
 CAN serve) and `reliable-host` (it DOES stay up), judged from the 5-minute
 capacity samples over the last 14 days (`scripts/lib/host-reliability.mjs`).
 A sample counts as down when the node was unreachable, offline or sick
-without being drained, so a planned reboot does not count. An outage is two or
-more down samples in a row. There are two bars:
+without being drained, so a planned reboot does not count. Nor does a sample
+taken while the fleet was dark (at least 3, and at least half, of the
+in-service claws down at the same tick, the rule the fleet-outage post uses):
+that is the observer, the network or the power, and it would charge every claw
+the same minutes. An outage is two or more down samples in a row. There are
+two bars:
 
 | bar  | asked of                      | passes with            |
 | ---- | ----------------------------- | ---------------------- |

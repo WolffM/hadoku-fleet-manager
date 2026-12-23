@@ -9,7 +9,8 @@
  * separate machines. Nothing said whether the gateway still answered either,
  * which is the first thing to know when the cause is the LAN.
  *
- * THE RULE. A pass is DARK when at least `MIN_DARK` in-service claws are
+ * THE RULE (`scripts/lib/fleet-dark.mjs`, shared with host-reliability). A
+ * pass is DARK when at least `MIN_DARK` in-service claws are
  * unreachable AND they are at least half of the in-service claws. A claw is
  * in service when it is in the manifest, is not hokon (pm2-host), and is not
  * drained or `placement: "excluded"`, since an operator may have powered those
@@ -40,8 +41,9 @@ import { logger, postDiscord, stateDir } from './host.js';
 import { writeJsonAtomic } from './lib/atomic-json.js';
 import { __resetFleetOutageStoreForTesting, setFleetOutage } from './fleet-outage-store.js';
 import { gatewayConfig, GATEWAY_PAGES, judgeGateway } from '../scripts/lib/gateway-status.mjs';
+import { isFleetDark, MIN_DARK } from '../scripts/lib/fleet-dark.mjs';
 
-export const MIN_DARK = 3;
+export { MIN_DARK };
 export const RAISE_AFTER = 2;
 const GATEWAY_TIMEOUT_MS = 5_000;
 
@@ -58,7 +60,7 @@ export function judgeOutagePass(
 	// A claw the probe has no row for was not looked at, which is not dark.
 	const dark = inService.filter((n) => probe.has(n) && probe.get(n)?.reachable === false).sort();
 	const total = inService.length;
-	return { dark, total, outage: dark.length >= MIN_DARK && dark.length * 2 >= total };
+	return { dark, total, outage: isFleetDark(dark.length, total) };
 }
 
 /** The gateway's diagnosis in one line. Never throws: a failed read IS the diagnosis. */
