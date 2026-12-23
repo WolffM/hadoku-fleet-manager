@@ -411,6 +411,7 @@ function runStandingRule(home, { apply = 1, vars = {} } = {}) {
 		MLINE: `ACTIONS_RUNNER_HOOK_JOB_COMPLETED=${home}/.hadoku/job-metrics.sh`,
 		TMPLINE: `TMPDIR=${home}/runner-tmp`,
 		COMPLINE: `NODE_COMPILE_CACHE=${home}/.cache/node-compile-cache`,
+		PWLINE: 'PLAYWRIGHT_SKIP_BROWSER_GC=1',
 		...vars,
 	};
 	return execFileSync('bash', [STANDING_RULE], {
@@ -428,7 +429,8 @@ void test('the standing-env rule publishes exactly the lines the walker writes',
 			'RUNNER_TOOL_CACHE=/opt/hostedtoolcache\n' +
 			`ACTIONS_RUNNER_HOOK_JOB_COMPLETED=${home}/.hadoku/job-metrics.sh\n` +
 			`TMPDIR=${home}/runner-tmp\n` +
-			`NODE_COMPILE_CACHE=${home}/.cache/node-compile-cache\n`
+			`NODE_COMPILE_CACHE=${home}/.cache/node-compile-cache\n` +
+			'PLAYWRIGHT_SKIP_BROWSER_GC=1\n'
 	);
 });
 
@@ -467,12 +469,12 @@ void test('the rule and the node half name the SAME variables — one derivation
 		.map((l) => (/^\s*#/.test(l) ? '' : l))
 		.join('\n');
 	const written =
-		/printf '%s\\n%s\\n%s\\n%s\\n%s\\n' "\$(\w+)" "\$(\w+)" "\$(\w+)" "\$(\w+)" "\$(\w+)" >>"\$env_file"/.exec(
+		/printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' "\$(\w+)" "\$(\w+)" "\$(\w+)" "\$(\w+)" "\$(\w+)" "\$(\w+)" >>"\$env_file"/.exec(
 			NODE_HALF_SRC
 		);
 	assert.ok(
 		written,
-		'ci-throttle-install.sh no longer writes five variables into a standing runner .env ' +
+		'ci-throttle-install.sh no longer writes six variables into a standing runner .env ' +
 			'with the printf this pin matches — the shape changed, so standing.env may now be ' +
 			'rendered from something the walker does not use.'
 	);

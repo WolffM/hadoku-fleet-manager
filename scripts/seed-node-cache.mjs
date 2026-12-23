@@ -29,7 +29,9 @@
  * verified by RUNNING the probe afterwards, never by trusting rsync's exit.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import process from 'node:process';
 
 import {
@@ -41,6 +43,7 @@ import {
 	selectMachines,
 	rsyncEndpoint,
 } from './lib/fleet-exec.mjs';
+import { isLocalNode } from '../dist/lib/node-identity.js';
 import { keepStdoutWhole } from './lib/emit.mjs';
 import { maySudo } from './lib/operator-sudo.mjs';
 
@@ -286,11 +289,25 @@ for (const what of wanted) {
 			// Via the control host, not claw-to-claw: the claws hold no trust in
 			// each other and adding some for a cache copy would be a new standing
 			// permission for a one-off need.
-			const tmp = `/tmp/fleet-seed-${what}`;
+			//
+			// NEVER STAGED IN /tmp (fleet-manager#328). /tmp on the control host is
+			// tmpfs, so an 8 GB browser cache staged there is 8 GB of RAM, and the
+			// stage was never removed. A source that IS this box is copied in one
+			// hop; any other is staged on disk under ~/.cache and removed after.
 			// F5: rsync is spawned through the one canonical wrapper
 			// (`runRsync`) rather than directly — see scripts/lib/fleet-exec.mjs.
-			runRsync(['-a', '--delete', `${rsyncEndpoint(source, 'ci', spec.path)}/`, `${tmp}/`]);
-			runRsync(['-a', `${tmp}/`, `${rsyncEndpoint(node, 'ci', spec.path)}/`]);
+			const dest = `${rsyncEndpoint(node, 'ci', spec.path)}/`;
+			if (isLocalNode(source)) {
+				runRsync(['-a', `${rsyncEndpoint(source, 'ci', spec.path)}/`, dest]);
+			} else {
+				const stage = join(homedir(), '.cache', `fleet-seed-${what}`);
+				try {
+					runRsync(['-a', '--delete', `${rsyncEndpoint(source, 'ci', spec.path)}/`, `${stage}/`]);
+					runRsync(['-a', `${stage}/`, dest]);
+				} finally {
+					rmSync(stage, { recursive: true, force: true });
+				}
+			}
 		} catch (err) {
 			console.error(`✗ ${node}: copy of ${what} failed: ${String(err.message).slice(0, 160)}`);
 			result.seeds.push({ node, what, state: 'copy-failed' });

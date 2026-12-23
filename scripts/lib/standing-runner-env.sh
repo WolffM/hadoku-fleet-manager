@@ -50,11 +50,12 @@
 # the same rule.
 
 STANDING_ENV="$HOME/.hadoku/standing.env"
-# The same five lines, in the same order, that the walker writes into a
+# The same six lines, in the same order, that the walker writes into a
 # standing runner's own `.env` — TMPDIR and NODE_COMPILE_CACHE (#100/#101)
-# ride along with $LINE/$TCLINE/$MLINE for the same reason those three do:
-# one derivation, published once. Nothing is re-derived here.
-STANDING_WANT=$(printf '%s\n%s\n%s\n%s\n%s' "$LINE" "$TCLINE" "$MLINE" "$TMPLINE" "$COMPLINE")
+# and PLAYWRIGHT_SKIP_BROWSER_GC (#328) ride along with $LINE/$TCLINE/$MLINE
+# for the same reason those three do: one derivation, published once.
+# Nothing is re-derived here.
+STANDING_WANT=$(printf '%s\n%s\n%s\n%s\n%s\n%s' "$LINE" "$TCLINE" "$MLINE" "$TMPLINE" "$COMPLINE" "$PWLINE")
 
 if [ "$APPLY" = 1 ]; then
 	mkdir -p "$HOME/.hadoku"

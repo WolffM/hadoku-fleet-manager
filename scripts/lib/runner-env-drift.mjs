@@ -35,8 +35,8 @@ export function runnerEnvDrift({ name, ephemeral, summary }) {
 	if (/runnerenv=1/.test(summary) && /runnerenvkeys=0/.test(summary)) {
 		return (
 			`${name}: runner.env exists but is missing a required key ` +
-			`(RUNNER_TOOL_CACHE, ACTIONS_RUNNER_HOOK_JOB_COMPLETED, TMPDIR or ` +
-			`NODE_COMPILE_CACHE) — TMPDIR/NODE_COMPILE_CACHE absent means a JIT job's ` +
+			`(RUNNER_TOOL_CACHE, ACTIONS_RUNNER_HOOK_JOB_COMPLETED, TMPDIR, ` +
+			`NODE_COMPILE_CACHE or PLAYWRIGHT_SKIP_BROWSER_GC) — TMPDIR/NODE_COMPILE_CACHE absent means a JIT job's ` +
 			`temp and compile cache land back on tmpfs`
 		);
 	}

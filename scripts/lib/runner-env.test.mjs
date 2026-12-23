@@ -45,8 +45,8 @@ const FAKE_HOOK = '#!/usr/bin/env bash\nexit 0\n';
 const FAKE_CONF = 'MAX_CONCURRENT=2\n';
 
 /**
- * The four exact lines the installer's runnerenv_keys_ok check greps for
- * (TCLINE/MLINE/TMPLINE/COMPLINE in ci-throttle-install.sh), for a given
+ * The five exact lines the installer's runnerenv_keys_ok check greps for
+ * (TCLINE/MLINE/TMPLINE/COMPLINE/PWLINE in ci-throttle-install.sh), for a given
  * fixture $HOME and the TOOLCACHE runInstall() always passes
  * (/opt/hostedtoolcache). Built independently of the installer so these
  * tests do not depend on the writer agreeing with the reader.
@@ -57,6 +57,7 @@ function envLines(home) {
 		m: `ACTIONS_RUNNER_HOOK_JOB_COMPLETED=${home}/.hadoku/job-metrics.sh`,
 		tmp: `TMPDIR=${home}/runner-tmp`,
 		comp: `NODE_COMPILE_CACHE=${home}/.cache/node-compile-cache`,
+		pw: 'PLAYWRIGHT_SKIP_BROWSER_GC=1',
 	};
 }
 
@@ -169,6 +170,8 @@ void test('install renders ~/.hadoku/runner.env with TMPDIR and NODE_COMPILE_CAC
 		envText,
 		new RegExp(`^NODE_COMPILE_CACHE=${home}/\\.cache/node-compile-cache$`, 'm')
 	);
+	// #328: no job's `playwright install` may GC the node's shared browsers.
+	assert.match(envText, /^PLAYWRIGHT_SKIP_BROWSER_GC=1$/m);
 	// Pointing at DISK means an absolute path under HOME's own .cache, not a
 	// bare /dev/shm or /run — the tmpfs-sized cliffs #100/#101 is about (the
 	// fixture $HOME itself lives under /tmp, which is fine: the claim is about
@@ -309,11 +312,24 @@ void test('SUMMARY reads runnerenvkeys=0 when TMPDIR is present but holds the wr
 	assert.match(out, /runnerenv=1 runnerenvkeys=0/);
 });
 
-void test('SUMMARY reads runnerenvkeys=1 when all four lines are present and correct, written by hand (not by the installer)', () => {
+void test('SUMMARY reads runnerenvkeys=0 when every line is present except PLAYWRIGHT_SKIP_BROWSER_GC (#328)', () => {
 	const home = take(mkdtempSync(join(tmpdir(), 'runner-env-')));
 	const L = envLines(home);
 	mkdirSync(join(home, '.hadoku'), { recursive: true });
 	writeFileSync(join(home, '.hadoku', 'runner.env'), `${L.tc}\n${L.m}\n${L.tmp}\n${L.comp}\n`);
+
+	const out = runInstall(home);
+	assert.match(out, /runnerenv=1 runnerenvkeys=0/);
+});
+
+void test('SUMMARY reads runnerenvkeys=1 when all five lines are present and correct, written by hand (not by the installer)', () => {
+	const home = take(mkdtempSync(join(tmpdir(), 'runner-env-')));
+	const L = envLines(home);
+	mkdirSync(join(home, '.hadoku'), { recursive: true });
+	writeFileSync(
+		join(home, '.hadoku', 'runner.env'),
+		`${L.tc}\n${L.m}\n${L.tmp}\n${L.comp}\n${L.pw}\n`
+	);
 
 	const out = runInstall(home);
 	assert.match(out, /runnerenv=1 runnerenvkeys=1/);

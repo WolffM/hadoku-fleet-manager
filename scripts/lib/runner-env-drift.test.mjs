@@ -284,6 +284,7 @@ function writeCorrectEnv(home, dir) {
 		`ACTIONS_RUNNER_HOOK_JOB_COMPLETED=${home}/.hadoku/job-metrics.sh`,
 		`TMPDIR=${home}/runner-tmp`,
 		`NODE_COMPILE_CACHE=${home}/.cache/node-compile-cache`,
+		'PLAYWRIGHT_SKIP_BROWSER_GC=1',
 		'',
 	].join('\n');
 	writeFileSync(join(dir, '.env'), lines);

@@ -98,6 +98,16 @@ RUNNER_COMPILE_CACHE="$HOME/.cache/node-compile-cache"
 TMPLINE="TMPDIR=$RUNNER_TMPDIR"
 COMPLINE="NODE_COMPILE_CACHE=$RUNNER_COMPILE_CACHE"
 
+# NO JOB MAY DELETE ANOTHER JOB'S BROWSERS (fleet-manager#328). `playwright
+# install` garbage-collects every browser under ~/.cache/ms-playwright whose
+# `.links` entry names a path that no longer exists, and on a JIT claw nearly
+# every link names a `_work` tree already deleted with its slot. On 2026-12-22
+# one job's `playwright install` (headless shell + firefox, in a throwaway venv)
+# removed every full chromium build on claw-5, and bootcamp withheld the
+# `playwright` label from it for 32 h. The browser cache is the fleet's
+# toolchain, not one job's, so the GC is off for every runner.
+PWLINE="PLAYWRIGHT_SKIP_BROWSER_GC=1"
+
 # --- install the payload FIRST ---------------------------------------------
 # Order is load-bearing. A .env naming a hook that does not exist makes the runner
 # fail to execute it, and actions/runner ADR 1751 turns any non-zero hook exit
@@ -155,7 +165,7 @@ if [ "$APPLY" = 1 ]; then
 		# exact silent failure runner-toolcache.sh was written about, reappearing
 		# on the ephemeral path once the fleet went all-JIT. 9 of 26 covered repos
 		# use setup-python; hadoku-pygmalion is where it surfaced.
-		printf '%s\n%s\n%s\n%s\n' "$TCLINE" "$MLINE" "$TMPLINE" "$COMPLINE" >"$NODE_DIR/runner.env"
+		printf '%s\n%s\n%s\n%s\n%s\n' "$TCLINE" "$MLINE" "$TMPLINE" "$COMPLINE" "$PWLINE" >"$NODE_DIR/runner.env"
 		chmod 0644 "$NODE_DIR/runner.env"
 	fi
 	if [ ! -s "$HOOK" ] || [ ! -x "$HOOK" ]; then
@@ -494,6 +504,7 @@ while IFS= read -r d; do
 	grep -qxF "$MLINE" "$env_file" 2>/dev/null || env_ok=0
 	grep -qxF "$TMPLINE" "$env_file" 2>/dev/null || env_ok=0
 	grep -qxF "$COMPLINE" "$env_file" 2>/dev/null || env_ok=0
+	grep -qxF "$PWLINE" "$env_file" 2>/dev/null || env_ok=0
 
 	# A live listener is now part of "wired", not an unchecked assumption. A
 	# `.env` can be byte-for-byte correct for a Runner.Listener that crashed,
@@ -538,11 +549,11 @@ while IFS= read -r d; do
 			if [ -f "$env_file" ]; then
 				grep -v -e '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' -e '^RUNNER_TOOL_CACHE=' \
 					-e '^ACTIONS_RUNNER_HOOK_JOB_COMPLETED=' \
-					-e '^TMPDIR=' -e '^NODE_COMPILE_CACHE=' \
+					-e '^TMPDIR=' -e '^NODE_COMPILE_CACHE=' -e '^PLAYWRIGHT_SKIP_BROWSER_GC=' \
 					"$env_file" >"$env_file.tmp" 2>/dev/null || : >"$env_file.tmp"
 				mv "$env_file.tmp" "$env_file"
 			fi
-			printf '%s\n%s\n%s\n%s\n%s\n' "$LINE" "$TCLINE" "$MLINE" "$TMPLINE" "$COMPLINE" >>"$env_file"
+			printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$LINE" "$TCLINE" "$MLINE" "$TMPLINE" "$COMPLINE" "$PWLINE" >>"$env_file"
 		fi
 		# Excludes the nolistener case on purpose: `changed` feeds `newly` in the
 		# SUMMARY, and the driver subtracts `stale` from it to report "wrong env
@@ -630,7 +641,8 @@ if [ "$runnerenv_present" = 1 ]; then
 	if grep -qxF "$TCLINE" "$NODE_DIR/runner.env" 2>/dev/null &&
 		grep -qxF "$MLINE" "$NODE_DIR/runner.env" 2>/dev/null &&
 		grep -qxF "$TMPLINE" "$NODE_DIR/runner.env" 2>/dev/null &&
-		grep -qxF "$COMPLINE" "$NODE_DIR/runner.env" 2>/dev/null; then
+		grep -qxF "$COMPLINE" "$NODE_DIR/runner.env" 2>/dev/null &&
+		grep -qxF "$PWLINE" "$NODE_DIR/runner.env" 2>/dev/null; then
 		runnerenv_keys_ok=1
 	fi
 fi

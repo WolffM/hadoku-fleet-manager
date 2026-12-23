@@ -146,7 +146,7 @@ if [ -r "$HOME/.hadoku/runner.env" ]; then
 	# MERGE, never truncate — .env is shared with anything else that writes it.
 	if [ -f "$DIR/.env" ]; then
 		grep -v -e '^RUNNER_TOOL_CACHE=' -e '^ACTIONS_RUNNER_HOOK_JOB_COMPLETED=' \
-			-e '^TMPDIR=' -e '^NODE_COMPILE_CACHE=' \
+			-e '^TMPDIR=' -e '^NODE_COMPILE_CACHE=' -e '^PLAYWRIGHT_SKIP_BROWSER_GC=' \
 			"$DIR/.env" >"$DIR/.env.tmp" 2>/dev/null || : >"$DIR/.env.tmp"
 		mv "$DIR/.env.tmp" "$DIR/.env"
 	fi
