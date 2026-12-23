@@ -137,7 +137,7 @@ export const ZONE_FILES = [
 ].join('\n');
 
 /** PURE. {@link ZONE_FILES}'s output. */
-export function parseZoneFiles(text) {
+function parseZoneFiles(text) {
 	const [dd = '', reserve = '', dir = ''] = String(text ?? '').split(/^@@\n/m);
 	const [present, du] = dir.trim().split('\n');
 	const mb = reserve.trim();
@@ -207,7 +207,7 @@ export function rootDirScript(reserveMb) {
 }
 
 /** The data-dirs file F4's repair renders the config around. */
-export function dataDirsScript(text) {
+function dataDirsScript(text) {
 	return [
 		'set -e',
 		'tmp="$(mktemp)"',
@@ -220,7 +220,7 @@ export function dataDirsScript(text) {
 }
 
 /** The script one bring-up step runs on its node. */
-export function stepScript(ctx, s) {
+function stepScript(ctx, s) {
 	if (s.step === 'secrets') return secretsScript(ctx.secrets);
 	if (s.step === 'root-dir') return rootDirScript(s.reserveMb);
 	if (s.step === 'data-dirs') return dataDirsScript(s.text);
@@ -245,7 +245,7 @@ export async function applyBringUp(ctx, steps) {
  * real v2.5.0 cluster, right after the apply the node that dialled saw 3 up
  * while a peer still saw 1, until gossip caught up.
  */
-export async function waitHealthy(ctx, nodes, { timeoutMs = 120_000, everyMs = 500 } = {}) {
+async function waitHealthy(ctx, nodes, { timeoutMs = 120_000, everyMs = 500 } = {}) {
 	const until = Date.now() + timeoutMs;
 	const last = {};
 	for (;;) {

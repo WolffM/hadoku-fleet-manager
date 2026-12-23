@@ -50,9 +50,9 @@ import {
 } from './storage-format.mjs';
 
 /** What a ROOT disk must pass: it is never burned in (F2 refuses), so SMR and SMART. */
-export const ROOT_QUALIFY_TESTS = ['disk-smr', 'disk-smart'];
-export const MIN_ZONES = 3;
-export const BUCKET_PREFIX = 'dp-';
+const ROOT_QUALIFY_TESTS = ['disk-smr', 'disk-smart'];
+const MIN_ZONES = 3;
+const BUCKET_PREFIX = 'dp-';
 
 /** A role's fleet node: its first tag (what the apply writes), else its zone. */
 const nodeOf = (role) => role?.tags?.[0] ?? role?.zone ?? null;

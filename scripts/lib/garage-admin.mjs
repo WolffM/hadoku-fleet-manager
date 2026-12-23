@@ -21,7 +21,7 @@
 
 import { GARAGE_CONFIG, GARAGE_SECRET_DIR } from './toolchain-garage.mjs';
 
-export const ADMIN_PORT = 3903;
+const ADMIN_PORT = 3903;
 export const RPC_PORT = 3901;
 const TOKEN_FILE = `${GARAGE_SECRET_DIR}/GARAGE_ADMIN_TOKEN`;
 
@@ -157,7 +157,7 @@ export async function readCluster(admin) {
 }
 
 /** The fleet node a layout role belongs to: its first tag, which the apply writes. */
-export const roleNode = (role) => role?.tags?.[0] ?? role?.zone ?? null;
+const roleNode = (role) => role?.tags?.[0] ?? role?.zone ?? null;
 
 /**
  * PURE. A cluster as the doctor's `GarageState`.
@@ -301,7 +301,7 @@ export async function readMemberViews(nodes, adminFor, execFor = null) {
  * the newest completed walk, absent before the first), `err <text>` when the
  * last walk failed, and `now <epoch>`.
  */
-export const CORRUPTED_WAIT_SEC = 90;
+const CORRUPTED_WAIT_SEC = 90;
 /** Six hourly reads in a row with no completed walk is no longer a count. */
 export const CORRUPTED_MAX_AGE_SEC = 6 * 3600;
 

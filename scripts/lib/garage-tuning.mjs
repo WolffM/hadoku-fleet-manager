@@ -26,7 +26,7 @@
 
 /** Garage's own defaults (v2: resync 2, scrub 4), the level-1 load of the soak. */
 export const GARAGE_DEFAULT_TUNING = Object.freeze({ resyncTranquility: 2, scrubTranquility: 4 });
-export const TUNING_VARIABLES = Object.freeze({
+const TUNING_VARIABLES = Object.freeze({
 	resyncTranquility: 'resync-tranquility',
 	scrubTranquility: 'scrub-tranquility',
 });

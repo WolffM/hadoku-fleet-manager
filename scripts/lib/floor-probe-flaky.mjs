@@ -3,7 +3,7 @@
  * pure move) so that file reaches the 800-line ceiling. No IO here either; see
  * that file's own header for why the split exists at all.
  *
- * `tripleKey`/`TRIPLE_SEP` are exported because `floor-probe-ranking.mjs`'s
+ * `tripleKey` is exported because `floor-probe-ranking.mjs`'s
  * `buildCandidateList` builds the same composite key to test a candidate
  * against the `flaky` list this file produces — ONE key function, not two that
  * agree until one moves.
@@ -35,7 +35,7 @@ export const RECOVERY_PROBES = 5;
  * review. A correct value that makes the file unreviewable is not an acceptable
  * trade for two characters.
  */
-export const TRIPLE_SEP = '\u0000';
+const TRIPLE_SEP = '\u0000';
 
 export const tripleKey = (e) => `${e.node}${TRIPLE_SEP}${e.repo}${TRIPLE_SEP}${e.job}`;
 

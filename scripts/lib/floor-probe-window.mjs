@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 /** §7 — how far back a daily cron firing still blocks the probe. */
-export const QUIET_LOOKBACK_MINUTES = 15;
+const QUIET_LOOKBACK_MINUTES = 15;
 
 /**
  * §7 — may the shadow path run right now?

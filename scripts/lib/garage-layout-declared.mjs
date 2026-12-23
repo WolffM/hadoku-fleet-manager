@@ -33,9 +33,9 @@ export const GARAGE_LAYOUT_FILE = 'garage-layout.json';
  * `data_fsync` in the config means setting this with it.
  */
 export const GARAGE_DATA_FSYNC = false;
-export const LAYOUT_SCHEMA = 1;
+const LAYOUT_SCHEMA = 1;
 
-export const emptyDeclared = () => ({
+const emptyDeclared = () => ({
 	version: LAYOUT_SCHEMA,
 	zones: {},
 	buckets: {},

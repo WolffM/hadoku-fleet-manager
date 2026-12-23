@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/index.ts",
+    "src/cli.ts",
+    "src/serve.ts",
+    "scripts/*.mjs",
+    "scripts/ppe/*.mjs",
+    "scripts/lib/doctor-run.mjs",
+    "src/runners/sim-registry.ts"
+  ],
+  "project": ["src/**/*.ts", "scripts/**/*.mjs"]
+}

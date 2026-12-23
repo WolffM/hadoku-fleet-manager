@@ -18,7 +18,7 @@
  */
 import { resultKey } from './qualify-results.mjs';
 
-export const ZONE_ADMISSION_TESTS = Object.freeze(['disk-bench', 'disk-node-impact']);
+const ZONE_ADMISSION_TESTS = Object.freeze(['disk-bench', 'disk-node-impact']);
 /** Flipped on #159 with the pilot dry run; see the header. */
 export const ADMISSION_ENFORCED = true;
 
