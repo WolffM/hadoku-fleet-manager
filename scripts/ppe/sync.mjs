@@ -18,6 +18,15 @@ import {
 	summary,
 } from './lib.mjs';
 
+/** git's own reason, from stderr: the last line that says something. */
+function gitReason(r) {
+	const lines = `${r.out}\n${r.err}`
+		.split('\n')
+		.map((l) => l.trim())
+		.filter((l) => l && !l.startsWith('Command failed:'));
+	return lines.at(-1) ?? 'no output from git';
+}
+
 export function syncMessage(mainBranch, ppeBranch, mainSha) {
 	return `Merge ${mainBranch} into ${ppeBranch} at ${mainSha.slice(0, 7)}\n\nSession: sync-main-to-ppe\n`;
 }
@@ -54,6 +63,12 @@ export async function syncOnce(o) {
 			.split('\n')
 			.filter(Boolean);
 		git.try(['merge', '--abort']);
+		// A merge that failed with NO conflicted path did not conflict: git could
+		// not finish it (a promisor fetch, a missing object, a lock). Calling that
+		// a conflict filed an issue listing no paths and lost git's own reason
+		// (Publish run 51388202869, fleet-manager#332).
+		if (!conflicted.length)
+			throw new CouldNotLook(`git merge failed without a conflict: ${gitReason(merge)}`);
 		return { action: 'conflict', mainSha, ppeSha, conflicted };
 	}
 	// Minted only now, with a merge in hand: a no-op sync never needs it.
