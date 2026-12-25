@@ -3,6 +3,7 @@ import { eligibilityLabels, ephemeralOnlyLabels } from './capability-labels.js';
 import { provenCapabilities } from './bootcamp-proof.js';
 import { workloadGateStatus, type ProofRecord } from './workload-gate.js';
 import { isBackstopNode } from './node-role.js';
+import { BUILDER_LABEL } from './capability-registry-ids.js';
 
 /**
  * THE ONE ANSWER TO "WHAT LABELS DOES THIS NODE OFFER" — issue #19.
@@ -179,4 +180,15 @@ export function registrationLabels(
 	// minted, which is the outage the canary exists to catch.
 	const mintOnly = new Set(ephemeralOnlyLabels());
 	return nodeOffer(node, { eligible: false, ...gate }).filter((l) => !mintOnly.has(l));
+}
+
+/**
+ * Does this node carry `id`, the way routing would answer? The one question a
+ * canary and `fleet prove-job` both ask before proving a label. `nodeOffer`
+ * leaves eligibility labels to its caller, so general CI is answered here:
+ * every claw's work, and not proved on the backstop.
+ */
+export function carriesCapability(node: ManifestNode, id: string): boolean {
+	if (id === BUILDER_LABEL) return !isBackstopNode(node);
+	return nodeOffer(node, { eligible: false }).includes(id);
 }

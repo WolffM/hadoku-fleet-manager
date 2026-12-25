@@ -3,8 +3,8 @@
  *
  * A step that starts work on a node that outlives its ssh call (the
  * node-impact load: `setsid`, its own `timeout`) registers how to stop it
- * here, and removes it once stopped. qualify-node.mjs's SIGINT/SIGTERM
- * handler runs every registered stop before it undrains and exits. Before
+ * here, and removes it once stopped. qualify-node.mjs's stop
+ * (run-stop.mjs) runs every registered stop before it undrains and exits. Before
  * this, a run killed with its session left a Garage-shaped load writing at
  * 375 MB/s on claw-8 (2026-11-25) after the node was back in service.
  */

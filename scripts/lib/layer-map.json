@@ -2568,6 +2568,11 @@
     "why": "Storage bootcamp F6 (#141): the `fleet garage-layout` CLI. Beside scripts/qualify-node.mjs."
   },
   {
+    "glob": "scripts/lib/run-stop.mjs",
+    "layer": "config",
+    "why": "The one stop of a run that holds a node (bootcamp, qualify, storage-format): pure over an injected process, imports nothing of ours."
+  },
+  {
     "glob": "scripts/lib/bootcamp-*.mjs",
     "layer": "domain",
     "domain": "lifecycle",

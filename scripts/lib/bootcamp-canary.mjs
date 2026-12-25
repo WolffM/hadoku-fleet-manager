@@ -86,7 +86,7 @@ async function runCanary(ctx, name, machine, id) {
 	const deps = liveDeps({
 		waitMs: () => Math.min(DRAIN_TIMEOUT_MS, leftMs() - PROOF_MIN_MS),
 		scriptMs: () => Math.min(CANARY_TIMEOUT_MS, leftMs()),
-		onChild: (child) => ctx.stop.track(child),
+		stop: ctx.stop,
 	});
 	// A run stopped by a signal lifts this drain on its way out (#198).
 	const offStop = ctx.stop.onStop(() => state.held && deps.undrain(state.held));

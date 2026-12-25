@@ -1,5 +1,11 @@
 /**
- * ONE STOP FOR THE WHOLE BOOTCAMP RUN (fleet-manager#198).
+ * ONE STOP FOR A RUN THAT HOLDS A NODE (fleet-manager#198): bootcamp, qualify,
+ * storage-format.
+ *
+ * qualify had its own `process.once` handler until 2026-12-25. `timeout`
+ * signals the process group and src/cli.ts forwards the signal, so it arrived
+ * TWICE, the second one killed the process before it undrained, and claw-2
+ * stayed out of service.
  *
  * On 2026-12-03 mgmt-api's 2 h `execFile` timeout killed `fleet bootcamp
  * --prove` at 14:15:09Z, and bootcamp went on: the `fleet` wrapper died, its
@@ -72,6 +78,15 @@ export function createRunStop({
 		/** The signal that stopped the run, or `null`. */
 		get signalled() {
 			return signalled;
+		},
+		/**
+		 * `p`'s value, or nothing ever again once a signal arrived: the cleanups
+		 * own the run then, so its next step must not start beside them.
+		 */
+		async live(p) {
+			const value = await p;
+			if (signalled) await new Promise(() => {});
+			return value;
 		},
 		/** Run `fn` on the way out. Returns the function that unregisters it. */
 		onStop(fn) {

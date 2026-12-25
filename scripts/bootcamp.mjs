@@ -139,7 +139,7 @@
  *                                          # a later run, most urgent first.
  *                                          # Unset: no deadline.
  *
- * A TERMINATION SIGNAL STOPS THE RUN (lib/bootcamp-stop.mjs, #198): the
+ * A TERMINATION SIGNAL STOPS THE RUN (lib/run-stop.mjs, #198): the
  * in-flight canary is signalled and waited out, every drain this run placed
  * is lifted, and it exits 143 having recorded nothing.
  *
@@ -210,7 +210,7 @@ import {
 	proveWorkloads,
 	settleProofs,
 } from './lib/bootcamp-canary.mjs';
-import { createRunStop } from './lib/bootcamp-stop.mjs';
+import { createRunStop } from './lib/run-stop.mjs';
 import { printReport } from './lib/bootcamp-report-print.mjs';
 import { describeBootcamp, judgeBootcamp } from './lib/bootcamp-baseline.mjs';
 import { nodeQuantities, readNodeBaselines, recordNodeBaselines } from './lib/node-baselines.mjs';
@@ -344,7 +344,7 @@ const IDLE_TIMING = {
 // and install that answered, and the document is the only thing on stdout.
 const emitter = createEmitter({ argv: process.argv });
 const log = (m) => emitter.log(m);
-// THE RUN'S ONE STOP (lib/bootcamp-stop.mjs): every pass registers here what a
+// THE RUN'S ONE STOP (lib/run-stop.mjs): every pass registers here what a
 // termination signal must undo, and the run exits before recording anything.
 const stop = createRunStop({ log });
 

@@ -13,7 +13,7 @@ import { printReport } from './bootcamp-report-print.mjs';
 const REASON =
 	'claw-fixture is leased (cardtable tournament hold); a borrowed node is never loaded';
 
-/** The run stop's surface (bootcamp-stop.mjs); counts what is still registered. */
+/** The run stop's surface (run-stop.mjs); counts what is still registered. */
 function stopStub() {
 	const live = new Set();
 	return {

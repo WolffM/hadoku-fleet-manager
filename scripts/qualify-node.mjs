@@ -64,6 +64,7 @@ import process from 'node:process';
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { createEmitter } from './lib/emit.mjs';
 import { runAbortHooks } from './lib/qualify-abort.mjs';
+import { createRunStop } from './lib/run-stop.mjs';
 import { readDrainDoc, readDrains } from './lib/expected-down.mjs';
 import { DRAIN_TIMEOUT_MS, undrain } from './lib/drain-wait.mjs';
 import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
@@ -172,7 +173,8 @@ const prodOf = (n, minutes = QUALIFY_WINDOW_MINUTES) =>
 		windowMs: holdMs(minutes),
 	});
 /** Every read of a node here goes through the runner's own live deps. */
-const live = liveDeps();
+const stop = createRunStop({ log });
+const live = liveDeps({ stop });
 /** The node's hosting.slice, read from the kernel (qualify-prod-guard.mjs). */
 const probeHosting = (n) =>
 	live.runOn(n, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch((e) => ({
@@ -357,20 +359,17 @@ if (form?.onboarding) {
 	}
 }
 
-/** The node while it is drained, for the signal handler below. */
+/** The node while it is drained. */
 const state = { held: null };
-for (const sig of ['SIGINT', 'SIGTERM']) {
-	process.once(sig, () => {
-		// Stop what a step left running on the node first (the node-impact load),
-		// then put the node back: a process killed mid-window must not leave the
-		// node out of service, nor back in service under a test load.
-		void runAbortHooks().then((why) => {
-			for (const w of why) log(`   ✗ on ${sig}: ${w}`);
-			if (state.held) undrain(state.held);
-			process.exit(sig === 'SIGINT' ? 130 : 143);
-		});
-	});
-}
+// Stop what a step left running on the node first (the node-impact load), then
+// put the node back: a process killed mid-window must not leave the node out of
+// service, nor back in service under a test load.
+stop.onStop(async () => {
+	for (const w of await runAbortHooks()) log(`   ✗ on the way out: ${w}`);
+	if (!state.held) return;
+	const r = undrain(state.held);
+	log(`   ${state.held} ${r.ok ? 'undrained' : `STILL DRAINED (${r.reason})`}`);
+});
 
 const out = await runQualification({
 	node,

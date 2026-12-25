@@ -34,6 +34,7 @@ import { createEmitter } from './lib/emit.mjs';
 import { deferralFor, readDrains } from './lib/expected-down.mjs';
 import { loadManifest, machineArg, runOn } from './lib/fleet-exec.mjs';
 import { readDiskRejections, withRejections } from './lib/disk-rejections.mjs';
+import { createRunStop } from './lib/run-stop.mjs';
 import { readQualifyResults } from './lib/qualify-results.mjs';
 import { parseStorage } from './lib/storage-inventory.mjs';
 import { PURPOSES, convergeNode, idleHold, rootWrapped } from './lib/storage-format.mjs';
@@ -74,12 +75,11 @@ const PROBE = readFileSync(
 	'utf8'
 );
 const holdState = { held: null };
-for (const sig of ['SIGINT', 'SIGTERM']) {
-	process.once(sig, () => {
-		if (holdState.held) undrain(holdState.held);
-		process.exit(sig === 'SIGINT' ? 130 : 143);
-	});
-}
+createRunStop({ log }).onStop(() => {
+	if (!holdState.held) return;
+	const r = undrain(holdState.held);
+	log(`${holdState.held} ${r.ok ? 'undrained' : `STILL DRAINED (${r.reason})`}`);
+});
 
 const hold = idleHold({
 	isDrained,

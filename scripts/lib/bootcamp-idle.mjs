@@ -61,7 +61,7 @@ export async function runIdlePass2(ctx) {
 	};
 	// A process killed mid-wait must not leave the node out of service. The drain
 	// is dated and `fleet drain --status` would show it, but nothing would lift it.
-	// The run's one stop (lib/bootcamp-stop.mjs, #198) lifts them, and only while
+	// The run's one stop (lib/run-stop.mjs, #198) lifts them, and only while
 	// this pass holds any: a handler of its own here outlived the pass and exited
 	// past the prove pass's drain.
 	const offStop = ctx.stop.onStop(() => {

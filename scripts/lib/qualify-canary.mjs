@@ -12,7 +12,7 @@
  * result here carries its verdict, never a second judgement.
  */
 import { capability, CAPABILITIES } from '../../dist/lib/capability-registry.js';
-import { BUILDER_LABEL } from '../../dist/lib/capability-registry-ids.js';
+import { carriesCapability } from '../../dist/lib/capability-offer.js';
 import {
 	jobProofRepo,
 	WORKLOAD_PROOF_DUE_DAYS,
@@ -20,13 +20,12 @@ import {
 } from '../../dist/lib/workload-gate.js';
 import { qualifiesForCanary } from './toolchain-floor.mjs';
 
-/** Does this node carry the label the canary proves? `earned` is its probe record. */
-export function holdsLabel(cap, machine, earned) {
-	if (cap.verify === 'probe') return earned.includes(cap.id);
-	// General CI is every claw's work; the backstop's is not judged.
-	if (cap.id === BUILDER_LABEL) return machine?.role !== 'backstop';
-	return (machine?.labels ?? []).includes(cap.id);
-}
+/** Does this node carry the label the canary proves? `earned` is its newest probe record. */
+export const holdsLabel = (cap, machine, earned) =>
+	carriesCapability(
+		{ ...machine, $capabilities: { ...machine?.$capabilities, earned: [...earned] } },
+		cap.id
+	);
 
 /** Why a canary would say nothing about a node that holds the label, or null. */
 export function canarySkip(id, machine, manifest) {

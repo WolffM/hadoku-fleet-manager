@@ -74,7 +74,7 @@
  */
 
 import { capability } from '../lib/capability-registry.js';
-import { nodeOffer } from '../lib/capability-offer.js';
+import { carriesCapability } from '../lib/capability-offer.js';
 import { mintsJitRunners, mintsOnDemand } from '../lib/node-role.js';
 import {
 	admitMint,
@@ -315,7 +315,7 @@ export async function proveJob(spec: ProveSpec, d: ProveDeps): Promise<ProofResu
 					refuse('capability', `"${spec.capability}" is not a registered capability`)
 				);
 			}
-			if (!nodeOffer(d.node, { eligible: false }).includes(spec.capability)) {
+			if (!carriesCapability(d.node, spec.capability)) {
 				return finalise(
 					refuse(
 						'capability-state',

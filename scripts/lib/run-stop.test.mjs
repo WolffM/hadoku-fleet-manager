@@ -1,5 +1,5 @@
 /**
- * fleet-manager#198: bootcamp's one stop. A termination signal reaches every
+ * fleet-manager#198: a run's one stop. A termination signal reaches every
  * tracked child, waits it out, lifts every registered drain, and exits
  * before anything is recorded.
  */
@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 
-import { createRunStop } from './bootcamp-stop.mjs';
+import { createRunStop } from './run-stop.mjs';
 
 /** A stand-in child: records the signals it gets, closes when told to. */
 function fakeChild({ closesOn = 'SIGTERM' } = {}) {
@@ -97,4 +97,18 @@ test('an unregistered cleanup and a closed child are not touched; a failing clea
 	assert.deepEqual(gone.signals, []);
 	assert.ok(second);
 	assert.ok(lines.some((l) => /a cleanup failed on the way out: drain-node refused/.test(l)));
+});
+
+test('after a signal no live step hands control back, so nothing new starts beside the cleanup', async () => {
+	const { proc, stop, done } = rig();
+	assert.equal(await stop.live(Promise.resolve('before')), 'before');
+	let went = false;
+	let finish;
+	void stop.live(new Promise((r) => (finish = r))).then(() => (went = true));
+	stop.onStop(() => finish());
+	proc.emit('SIGTERM');
+	proc.emit('SIGTERM');
+	assert.equal(await done, 143);
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(went, false);
 });

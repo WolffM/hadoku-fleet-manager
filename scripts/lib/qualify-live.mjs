@@ -22,32 +22,30 @@ import { spawnJsonToFile } from './spawn-json.mjs';
 const SCRIPTS = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /**
- * @param {object} [o]
+ * @param {object} o
  * @param {() => number} [o.waitMs] the longest wait for the node to go quiet
  * @param {() => number} [o.scriptMs] the longest one script may run
- * @param {(child: import('node:child_process').ChildProcess) => void} [o.onChild]
+ * @param {ReturnType<typeof import('./run-stop.mjs').createRunStop>} o.stop the run's one stop
  */
-export function liveDeps({
-	waitMs = () => DRAIN_TIMEOUT_MS,
-	scriptMs = () => 60 * 60_000,
-	onChild,
-} = {}) {
+export function liveDeps({ waitMs = () => DRAIN_TIMEOUT_MS, scriptMs = () => 60 * 60_000, stop }) {
 	return {
 		readDrains: () => readDrains(),
 		isDrained,
 		drain,
 		undrain,
 		waitQuiet: (n) =>
-			waitUntilDrained({
-				node: n,
-				busy: busyCount,
-				clock: { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
-				timeoutMs: waitMs(),
-			}),
+			stop.live(
+				waitUntilDrained({
+					node: n,
+					busy: busyCount,
+					clock: { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
+					timeoutMs: waitMs(),
+				})
+			),
 		// A down node is said with the drain behind it when there is one
 		// (expected-down-guard pairs every runOn here with deferralFor).
 		runOn: async (n, script, o) => {
-			const r = await runOn(n, script, { ...o, as: o.as });
+			const r = await stop.live(runOn(n, script, { ...o, as: o.as }));
 			if (!r.ok && !r.stdout) {
 				const d = deferralFor(n, readDrains());
 				if (d.deferred) r.stderr = `${r.stderr ?? ''} (${d.why})`.trim();
@@ -58,10 +56,12 @@ export function liveDeps({
 		// are long enough that a pipe loses the tail. Parseable stdout wins over
 		// the exit code: these scripts exit non-zero for everything but a pass.
 		runScript: (name, args) =>
-			spawnJsonToFile(process.execPath, [join(SCRIPTS, name), ...args], {
-				timeoutMs: Math.max(1, scriptMs()),
-				...(onChild ? { onChild } : {}),
-			}),
+			stop.live(
+				spawnJsonToFile(process.execPath, [join(SCRIPTS, name), ...args], {
+					timeoutMs: Math.max(1, scriptMs()),
+					onChild: stop.track,
+				})
+			),
 		now: Date.now,
 	};
 }
