@@ -88,7 +88,10 @@ export const TRUNK_LINTERS_CAPABILITY: Capability = {
 	 * bandit 1.9.4, black 26.10.1, isort 9.0.2 and yamllint 1.38.0, the very
 	 * versions broken on those claws. The evidence is vibeCheck's own line
 	 * naming every linter trunk ran and every one that failed; bandit must be
-	 * among them and none may have failed. The scan also needs avx2 (knip) to
+	 * among them and no PYTHON linter may have failed. Another linter's
+	 * failure is the scanned repo's: clippy fails on vibecheck's Rust fixture on
+	 * every claw (1, 2, 4, 6, 8, 9; runs of 2026-12-10 to 12-25), and until
+	 * 2026-12-25 this line demanded "0 failed", which no claw could meet. The scan also needs avx2 (knip) to
 	 * finish. No budget until passes are measured.
 	 */
 	id: 'trunk-linters',
@@ -106,6 +109,7 @@ export const TRUNK_LINTERS_CAPABILITY: Capability = {
 		job: 'vibeCheck scan (proof)',
 		ref: 'main',
 		runsOn: { input: 'runs_on', labels: ['self-hosted', BUILDER_LABEL, 'trunk-linters'] },
-		evidence: 'Trunk linters: [0-9]+ ran \\([^)]*\\bbandit\\b[^)]*\\), 0 failed',
+		evidence:
+			'Trunk linters: [0-9]+ ran \\([^)]*\\bbandit\\b[^)]*\\), [0-9]+ failed(?!.*\\b(?:bandit|black|isort|ruff|yamllint)\\b)',
 	},
 };

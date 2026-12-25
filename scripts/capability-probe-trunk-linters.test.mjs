@@ -126,4 +126,10 @@ test('the registry proves trunk-linters on the ok line, and its evidence is vibe
 		evidence
 	);
 	assert.doesNotMatch('  Trunk linters: 3 ran (actionlint, eslint, prettier), 0 failed', evidence);
+	// clippy fails on the scanned repo's own Rust fixture, on every claw: not a node finding.
+	const six = (failed) =>
+		`  Trunk linters: 6 ran (bandit, black, clippy, isort, ruff, yamllint), ${failed}`;
+	assert.match(six('1 failed: clippy'), evidence);
+	for (const linter of ['bandit', 'black', 'isort', 'ruff', 'yamllint'])
+		assert.doesNotMatch(six(`2 failed: clippy, ${linter}`), evidence);
 });
