@@ -16,7 +16,7 @@ import { buildSpawnPlan, labelsFromUnitDescription } from './ephemeral-mint.js';
 import { nodeScriptCommand } from './node-script.js';
 import { type GhLike, type ShellLike } from '../lib/fleet-vocabulary.js';
 import { slotNsAssignment, slotNsProvisioned, slotNsRefusal } from './slot-ns.js';
-import { hostPaceAssignments, type HostPace } from './speed-tier.js';
+import { hostPaceAssignments, type HostPace } from './host-pace.js';
 
 export interface MintRequest {
 	node: string;

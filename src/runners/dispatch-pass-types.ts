@@ -5,7 +5,7 @@
  * every caller and test agrees on sits apart from the pass itself;
  * `dispatch-pass.ts` re-exports both types under their original path.
  */
-import type { HostPace } from './speed-tier.js';
+import type { HostPace } from './host-pace.js';
 import type { PendingRun, SkipReason } from './dispatcher.js';
 import type { NodeState } from './placement-node-state.js';
 

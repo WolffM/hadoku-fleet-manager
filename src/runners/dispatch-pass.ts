@@ -46,6 +46,8 @@ import { recordDispatchDay } from './dispatch-daily.js';
 import { decisionLogEnabled } from './decision-log.js';
 import { JitDecisionBook, recordWarmAssignments } from './decision-log-record.js';
 import { liveCooldowns } from './node-cooldown.js';
+import { getRatedSpeedModel } from './speed-heavy-cache.js';
+import { getTimeLimits, timeLimitNote } from './time-limit.js';
 import { makeCapacityOf, toJitObservation } from './dispatch-decision-flatten.js';
 import { satisfiesLabels } from './placement-node-state.js';
 import { isLaneLabel } from '../lib/capability-labels.js';
@@ -429,8 +431,19 @@ export async function runDispatchPass(
 				return note;
 			}
 		: undefined;
+	// The time limit is SHADOW too (#77): a placement expected to outlast the
+	// job's own `timeout-minutes` is recorded and logged, and goes ahead.
+	const limits = getTimeLimits(nowMs);
+	const timeLimitFor = limits
+		? (node: string, repo: string, jobName: string) => {
+				const names = input.nodes.map((m) => m.name);
+				const note = timeLimitNote(limits, getRatedSpeedModel(nowMs, names), node, repo, jobName);
+				if (note) logger.info(`[time-limit] shadow: would not place ${note.why}`);
+				return note;
+			}
+		: undefined;
 	const book = decisionLogEnabled()
-		? new JitDecisionBook(nowMs, input.order, input.fingerprintFor, cooldownFor)
+		? new JitDecisionBook(nowMs, input.order, input.fingerprintFor, cooldownFor, timeLimitFor)
 		: null;
 	// WARM YIELD: which full nodes would take a long-waiting job if their idle
 	// warm listener gave its slot back (`warm-yield.ts`). It only reads.

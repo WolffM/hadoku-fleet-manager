@@ -20,7 +20,7 @@ import { warmBackoffActive, recordWarmFailure, clearWarmFailures } from './warm-
 import { checkMintSlice } from './dispatch-warm-cache-state.js';
 import { lanesFor, missingLane } from './repo-lanes.js';
 import type { WarmCacheDecision } from './ephemeral-warm.js';
-import type { HostPace } from './speed-tier.js';
+import type { HostPace } from './host-pace.js';
 import type { ObservedWarmNode, WarmCacheResult } from './dispatch-warm-cache-state.js';
 
 /**

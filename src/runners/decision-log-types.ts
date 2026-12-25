@@ -87,6 +87,17 @@ export interface CooldownNote {
 	why: string;
 }
 
+/**
+ * The winner is expected to run this job past its own `timeout-minutes`
+ * (`time-limit.ts`, #77). `enforced: false` is the shadow stage, as above.
+ */
+export interface TimeLimitNote {
+	enforced: boolean;
+	expectedSec: number;
+	limitSec: number;
+	why: string;
+}
+
 export interface DecisionRecord {
 	v: typeof DECISION_SCHEMA;
 	at: string;
@@ -131,4 +142,6 @@ export interface DecisionRecord {
 	fingerprint: string | null;
 	/** Additive (#103): present only on a placement onto a cooling node. */
 	cooldown?: CooldownNote;
+	/** Additive (#77): present only on a placement expected to outlast the job's limit. */
+	timeLimit?: TimeLimitNote;
 }

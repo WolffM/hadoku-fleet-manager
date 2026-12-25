@@ -112,7 +112,7 @@
 
 import { readFileSync } from 'node:fs';
 import { loadManifest as readManifest, manifestPath, runOn } from './lib/fleet-exec.mjs';
-import { manifest as manifestFile } from '../dist/lib/fleet-paths.js';
+import { manifest as manifestFile, stateDir } from '../dist/lib/fleet-paths.js';
 import { deferralFor, deferralNote, readDrains } from './lib/expected-down.mjs';
 import { knownDownNodes, knownDownNote } from './lib/known-down.mjs';
 import { BUILDER_LABEL } from '../dist/lib/capability-registry-ids.js';
@@ -126,6 +126,8 @@ import { listRunners, ciRunnerVarCheck, pool } from './lib/reconcile-apply.mjs';
 import { resolveDesired } from './lib/reconcile-resolve.mjs';
 import { cargoBinCheck } from './lib/cargo-bin-cache.mjs';
 import { readActionFiles } from './lib/workflow-bodies.mjs';
+import { deriveTimeLimits } from './lib/time-limits-derive.mjs';
+import { writeJobTimeLimits } from '../dist/job-time-limits.js';
 import { fleetOwner } from '../dist/lib/fleet-config.js';
 import {
 	buildCoverageDoc,
@@ -393,6 +395,20 @@ async function main() {
 			readActions: readActionFiles,
 		}
 	);
+
+	// --- job time limits ------------------------------------------------------
+	// Each job's own `timeout-minutes`, from the same bodies, for the
+	// dispatcher's time-limit check (src/runners/time-limit.ts).
+	const bodies = [...workflowBodies];
+	const limitsWritten = await writeJobTimeLimits(
+		stateDir(),
+		Object.fromEntries(
+			bodies.filter(([, b]) => b.ok).map(([name, b]) => [name, deriveTimeLimits(b.files)])
+		),
+		bodies.filter(([, b]) => !b.ok).map(([name]) => name),
+		new Date().toISOString()
+	);
+	if (!limitsWritten.ok) log(`job time limits not recorded: ${limitsWritten.reason}`);
 
 	const repos = [...desired.keys()].filter((r) => !ONLY_REPO || r === ONLY_REPO);
 	const retiredScoped = retired.filter((r) => !ONLY_REPO || r.repo === ONLY_REPO);

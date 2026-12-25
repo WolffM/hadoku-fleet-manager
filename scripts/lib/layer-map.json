@@ -103,6 +103,11 @@
     "why": "Wave 5i lane C split of dispatch-tick.ts (plan \u00a74.3 #16): the announced-stuck book persisted to dispatch-stuck-announced.json \u2014 same \"one declared writer, read back by something else\" shape."
   },
   {
+    "glob": "src/job-time-limits.ts",
+    "layer": "state",
+    "why": "#77: each job's own timeout-minutes. One writer (fleet reconcile, lifecycle), read back by the dispatcher's time-limit check (runners/time-limit.ts, ci-scheduling)."
+  },
+  {
     "glob": "src/node-baselines-read.ts",
     "layer": "state",
     "why": "#129: the one reader of node-baselines.json (each node's learned range and weak points). In src so placement reads it in-process; scripts/lib/node-baselines.mjs, the file's sole writer, re-exports it."
@@ -1542,6 +1547,13 @@
     "part": "core"
   },
   {
+    "glob": "src/runners/speed-benchmark.ts",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "A claw's speed estimated from its CPU benchmark when its history is too thin. Pure, zero imports; buildSpeedModel (observation, below) is its only caller, so it sits beside it."
+  },
+  {
     "glob": "src/runners/speed-tier.ts",
     "layer": "domain",
     "domain": "observation",
@@ -2555,6 +2567,13 @@
     "layer": "domain",
     "domain": "observation",
     "part": "core"
+  },
+  {
+    "glob": "scripts/lib/time-limits-derive.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "core",
+    "why": "#77: timeout-minutes out of workflow text, pure, on demand-derive.mjs's splitJobs. Same grade as that file; reconcile (lifecycle) reads down to it."
   },
   {
     "glob": "scripts/lib/demand-derive.mjs",

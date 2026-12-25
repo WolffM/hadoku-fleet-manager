@@ -27,7 +27,7 @@ import { warmSlotDir } from './ephemeral.js';
 import { buildWarmSpawnPlan } from './ephemeral-mint.js';
 import { nodeScriptCommand } from './node-script.js';
 import { slotNsAssignment } from './slot-ns.js';
-import { hostPaceAssignments, type HostPace } from './speed-tier.js';
+import { hostPaceAssignments, type HostPace } from './host-pace.js';
 import {
 	mintLabels,
 	describeGhError,

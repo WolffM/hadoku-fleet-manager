@@ -5,7 +5,7 @@
  * `dispatch-tick.ts` (wave shrink-1 lane B, 800-line ceiling);
  * `dispatch-tick.ts` re-exports every name here under its original path.
  */
-import type { HostPace } from './speed-tier.js';
+import type { HostPace } from './host-pace.js';
 import type { NodeState } from './placement-node-state.js';
 import type { QueuedRun, QueuedJob } from './queue-discovery.js';
 

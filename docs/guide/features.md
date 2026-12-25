@@ -30,7 +30,12 @@ of them. Shards are compared only with shards of the same split, so a job
 split six ways is never timed against the same job run whole, and a
 bootcamp canary is never timed as the CI job it is named after (jdk21's runs
 two forge specs as `forge-e2e (1)`). A slow node still takes the job
-once it has waited as long as running there would cost. A heavy job may double
+once it has waited as long as running there would cost. A node with too
+little recent job history to rate gets its speed from its CPU benchmark, so a
+node held off work does not lose its rating for running none. When the chosen
+node is expected to run the job past its own `timeout-minutes`, read from the
+workflow file, the decision is marked `timeLimit`. Both are shadow for now:
+they are logged and recorded, and change no placement. A heavy job may double
 up on a node already running one heavy job, but only after it has waited
 long enough. No job, heavy or light, doubles past the node's CI memory line: on a
 node that hosts a service, CI is throttled at a line below the node's RAM.

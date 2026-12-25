@@ -30,6 +30,7 @@ import { median, percentile } from '../job-history-stats.js';
 import { nodeOf } from './census.js';
 import { jobKind, jobSplit } from '../lib/job-kind.js';
 import { isProofRunnerName } from '../lib/jit-naming.js';
+import { benchmarkRatings } from './speed-benchmark.js';
 
 export type SpeedTier = 'normal' | 'slow' | 'unknown';
 
@@ -43,6 +44,9 @@ export interface SpeedModel {
 	 * null when there is nothing to estimate from.
 	 */
 	expectedExtraSec(node: string, repo: string, jobName: string | undefined): number | null;
+	/** The other claws' median for this job plus {@link expectedExtraSec}; null
+	 * without {@link MIN_KIND_SAMPLES} runs elsewhere. Optional, as `factorOf` is. */
+	expectedRunSec?(node: string, repo: string, jobName: string): number | null;
 	/**
 	 * A continuous per-node speed factor for PLACEMENT ties (wave 3z, #83's
 	 * continuous sibling): how this node's job runtimes compare to the fleet's,
@@ -98,6 +102,8 @@ export interface SpeedModel {
 		p25: number | null;
 		p50: number | null;
 		kinds: number;
+		/** Set when history is too thin and the CPU benchmark rated the node instead. */
+		basis?: 'benchmark';
 	};
 }
 
@@ -373,6 +379,8 @@ export function buildSpeedModel(
 		 * list (`historyRowOf`), so a rebuild does not re-match every runner name.
 		 */
 		nodeOfRecord?: (r: JobRecord) => string;
+		/** Node -> CPU benchmark score: rates a node whose history cannot (`speed-benchmark.ts`). */
+		cpuScores?: Readonly<Record<string, number | null>>;
 	} = {}
 ): SpeedModel {
 	const now = opts.nowMs ?? Date.now();
@@ -457,16 +465,14 @@ export function buildSpeedModel(
 		ratiosByNode.set(node, ratios);
 	}
 
-	function describe(node: string): {
-		tier: SpeedTier;
-		p25: number | null;
-		p50: number | null;
-		kinds: number;
-	} {
+	function fromHistory(node: string): ReturnType<SpeedModel['describe']> {
 		const ratios = ratiosByNode.get(node) ?? [];
 		const kinds = ratios.length;
 		if (kinds === 0) return { tier: 'unknown', p25: null, p50: null, kinds: 0 };
 		const p25 = percentile(ratios, 25);
+		// percentile, not median(): median() rounds the mean of its two middle
+		// values to whole seconds, which on an even count of kinds turned
+		// claw-5's 2.7x into 3x.
 		const p50 = percentile(ratios, 50);
 		// Below MIN_KINDS: 'unknown' regardless of how high p25 reads — thin
 		// evidence must never be read as 'slow' (§B.4(c)). At or above it: 'slow'
@@ -474,6 +480,26 @@ export function buildSpeedModel(
 		const tier: SpeedTier =
 			kinds < MIN_KINDS ? 'unknown' : p25 !== null && p25 >= SLOW_P25 ? 'slow' : 'normal';
 		return { tier, p25, p50, kinds };
+	}
+
+	// HISTORY FIRST, always: a benchmark only answers for a claw history cannot.
+	const measured = new Map<string, number>();
+	for (const node of clawNodes) {
+		const h = fromHistory(node);
+		if (h.tier !== 'unknown' && h.p50 !== null) measured.set(node, h.p50);
+	}
+	const ratings = benchmarkRatings(
+		Object.fromEntries(Object.entries(opts.cpuScores ?? {}).filter(([n]) => CLAW_NODE.test(n))),
+		measured
+	);
+
+	function describe(node: string): ReturnType<SpeedModel['describe']> {
+		const h = fromHistory(node);
+		const rating = h.tier === 'unknown' ? ratings.get(node) : undefined;
+		if (!rating) return h;
+		const { factor } = rating;
+		const tier = factor >= SLOW_P25 ? 'slow' : 'normal';
+		return { tier, p25: factor, p50: factor, kinds: h.kinds, basis: 'benchmark' };
 	}
 
 	function tierOf(node: string): SpeedTier {
@@ -611,8 +637,7 @@ export function buildSpeedModel(
 				if (!nodeSamples?.length && othersSamples.length) {
 					const othersMed = median(othersSamples);
 					if (othersMed !== null) {
-						const ratios = ratiosByNode.get(node) ?? [];
-						const ratio = ratios.length ? percentile(ratios, 50) : null;
+						const ratio = describe(node).p50;
 						const scaled = ratio !== null ? (ratio - 1) * othersMed : null;
 						const unfinished = lowerByKindNode.get(kk)?.get(node) ?? [];
 						const reached = othersBaseline(kk, node, othersSamples, othersMed);
@@ -673,12 +698,7 @@ export function buildSpeedModel(
 		// qualifying kind's OTHERS-median, never raw others rows pooled across
 		// kinds — the same like-with-like rule as level 2, applied to the one
 		// side that still has data).
-		const ratios = ratiosByNode.get(node) ?? [];
-		if (ratios.length === 0) return null;
-		// percentile, not median(): median() rounds the mean of its two middle
-		// values to whole seconds, which on an even count of kinds turned
-		// claw-5's 2.7x into 3x.
-		const overallRatio = percentile(ratios, 50);
+		const overallRatio = describe(node).p50;
 		if (overallRatio === null) return null;
 
 		let othersMed: number | null = null;
@@ -703,6 +723,15 @@ export function buildSpeedModel(
 		}
 		if (othersMed === null) return null; // nothing anywhere to estimate from
 		return (overallRatio - 1) * othersMed;
+	}
+
+	function expectedRunSec(node: string, repo: string, jobName: string): number | null {
+		const nodeMap = byKindNode.get(readKey(kindKey(repo, jobName)));
+		const others = nodeMap ? othersFor(nodeMap, clawNodes, node) : [];
+		const extra = expectedExtraSec(node, repo, jobName);
+		const typical = median(others);
+		if (others.length < MIN_KIND_SAMPLES || extra === null || typical === null) return null;
+		return typical + extra;
 	}
 
 	function slownessOf(node: string, kk: string): KindSlowness | null {
@@ -760,39 +789,5 @@ export function buildSpeedModel(
 		return out;
 	}
 
-	return { tierOf, expectedExtraSec, factorOf, kindSlowness, kindsOn, describe };
-}
-
-/**
- * HOST_PACE (fleet-manager#68): how fast the node a job runs on is, handed to
- * the job as `HOST_PACE` / `HOST_PACE_CLASS` in its runner's `.env`, so a test
- * with a fixed time budget can scale it instead of failing on a slow claw.
- *
- * `pace` is `factorOf(node)`: the median of the node's per-kind runtime ratios
- * against the fleet, 1.0 typical, higher slower (claw-3 ~1.4, claw-8 ~0.6 in
- * October). Thin history reads NEUTRAL, 1.0 with class `unknown`, never fast.
- * A consumer scales a budget by `max(1, HOST_PACE)`: a fast node must not
- * TIGHTEN a budget that was set on a typical one.
- */
-export interface HostPace {
-	pace: number;
-	class: SpeedTier;
-}
-
-export function hostPaceOf(model: SpeedModel, node: string): HostPace {
-	const f = model.factorOf?.(node) ?? null;
-	return {
-		pace: f === null || !Number.isFinite(f) || f <= 0 ? 1 : Math.round(f * 100) / 100,
-		class: model.tierOf(node),
-	};
-}
-
-/**
- * The provision scripts' leading assignments for a pace. Both values are
- * re-validated here so nothing but a plain number and a tier word ever reaches
- * the remote shell.
- */
-export function hostPaceAssignments(p: HostPace | null | undefined): string {
-	if (!p || !Number.isFinite(p.pace) || !/^(normal|slow|unknown)$/.test(p.class)) return '';
-	return ` HOST_PACE=${p.pace.toFixed(2)} HOST_PACE_CLASS=${p.class}`;
+	return { tierOf, expectedExtraSec, expectedRunSec, factorOf, kindSlowness, kindsOn, describe };
 }

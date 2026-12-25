@@ -8,6 +8,7 @@ import { buildHeavyModel, type HeavyModel } from './heavy-model.js';
 import { describeKindFailure, failingKinds } from './kind-failures.js';
 import { describeHeavyHold, heavyHoldShadow } from './baseline-placement.js';
 import { readNodeBaselines } from '../node-baselines-read.js';
+import { readFacetFile } from '../lib/measured.js';
 import { subCadence, __resetSubCadenceKeyForTesting } from '../lib/every.js';
 
 /**
@@ -23,7 +24,18 @@ import { subCadence, __resetSubCadenceKeyForTesting } from '../lib/every.js';
  */
 export const SPEED_MODEL_REBUILD_INTERVAL_MS = 10 * 60 * 1000;
 
+/**
+ * Does placement act on a claw's BENCHMARK rating (`speed-benchmark.ts`)?
+ * SHADOW since 2026-12-25: the rated model is built and logged, and read by the
+ * time-limit shadow (`time-limit.ts`), while placement keeps the history-only
+ * one. Promotable from 2027-01-01 on the `[speed-tier] shadow` lines: which
+ * claws it rated, and whether their history agreed once it came back.
+ */
+export const BENCHMARK_RATING_ENFORCED = false;
+
 let cachedSpeedModel: SpeedModel | null = null;
+/** The same history with benchmark ratings filled in; rebuilt with the one above. */
+let cachedRatedModel: SpeedModel | null = null;
 
 /**
  * This cache's `subCadence` name (`lib/every.ts`, wave5m lane C). Replaces a
@@ -41,7 +53,33 @@ const SPEED_MODEL_CADENCE_NAME = 'speed-heavy-cache:speed-model';
 /** Test seam. Not part of the supported API. */
 export function __resetSpeedModelForTesting(): void {
 	cachedSpeedModel = null;
+	cachedRatedModel = null;
 	__resetSubCadenceKeyForTesting(SPEED_MODEL_CADENCE_NAME);
+}
+
+/**
+ * node -> single-core `cpu.sha512SingleMBps` from `fleet benchmark`'s record,
+ * the one CPU score every claw has. An unreadable record is SAID and rates
+ * nobody; a node without a score is left out.
+ */
+function cpuScores(): Record<string, number | null> {
+	const file = readFacetFile('benchmark', { dir: stateDir() });
+	if (!file.ok) {
+		logger.warn(`[speed-tier] no benchmark ratings: ${file.why}`);
+		return {};
+	}
+	return Object.fromEntries(
+		Object.entries(file.nodes).map(([node, rec]) => {
+			const score = (rec.cpu as { sha512SingleMBps?: unknown } | undefined)?.sha512SingleMBps;
+			return [node, typeof score === 'number' ? score : null];
+		})
+	);
+}
+
+/** The model with thin-history claws rated by benchmark, whatever placement acts on. */
+export function getRatedSpeedModel(nowMs: number, nodeNames: readonly string[]): SpeedModel {
+	const model = getSpeedModel(nowMs, nodeNames);
+	return cachedRatedModel ?? model;
 }
 
 /**
@@ -115,11 +153,25 @@ export function getSpeedModel(nowMs: number, nodeNames: readonly string[]): Spee
 				'history problem)'
 		);
 	}
-	const model = buildSpeedModel(records, {
+	const opts = {
 		nowMs,
 		nodes: nodeNames,
-		nodeOfRecord: (r) => historyRowOf(r, nodeNames).node,
+		nodeOfRecord: (r: (typeof records)[number]) => historyRowOf(r, nodeNames).node,
+	};
+	const declared = new Set(nodeNames);
+	const scores = Object.fromEntries(Object.entries(cpuScores()).filter(([n]) => declared.has(n)));
+	const rated = buildSpeedModel(records, { ...opts, cpuScores: scores });
+	const model = BENCHMARK_RATING_ENFORCED ? rated : buildSpeedModel(records, opts);
+	const byBenchmark = nodeNames.flatMap((n) => {
+		const d = rated.describe(n);
+		return d.basis === 'benchmark'
+			? [`${n}=${d.p50?.toFixed(2)} (${d.tier}, ${scores[n]} MB/s, ${d.kinds} kind(s) of history)`]
+			: [];
 	});
+	if (byBenchmark.length)
+		logger.info(
+			`[speed-tier] ${BENCHMARK_RATING_ENFORCED ? 'rated' : 'shadow: would rate'} by benchmark: ${byBenchmark.join(', ')}`
+		);
 	// ONE LINE PER REBUILD naming every slow-tier node and its p25 (§A.5), AND
 	// (wave 3z, #83's continuous sibling) every node's placement speed factor —
 	// not per node per tick, which at a 10-minute cadence is already infrequent
@@ -173,6 +225,7 @@ export function getSpeedModel(nowMs: number, nodeNames: readonly string[]): Spee
 		);
 	}
 	cachedSpeedModel = model;
+	cachedRatedModel = rated;
 	return model;
 }
 

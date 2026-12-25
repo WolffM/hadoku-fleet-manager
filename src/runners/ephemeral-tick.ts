@@ -36,7 +36,7 @@ import {
 import { loadWorkloadGateContext } from '../workload-gate-store.js';
 import { dispatchWarmCache } from './dispatch-warm-cache.js';
 import { getSpeedModel, getHeavyModel } from './speed-heavy-cache.js';
-import { hostPaceOf } from './speed-tier.js';
+import { hostPaceOf } from './host-pace.js';
 import { onDemandBackstops, recentJobsPerDay } from './ephemeral-tick-verdict.js';
 
 import { probeNodeMemory, __resetSpaceProbeLogForTesting } from './ephemeral-tick-probe.js';

@@ -21,6 +21,7 @@ import {
 	type CooldownNote,
 	type DecisionRecord,
 	type NodeFigures,
+	type TimeLimitNote,
 } from './decision-log-types.js';
 
 /** A short, stable hash of a fingerprint string. */
@@ -115,7 +116,13 @@ export class JitDecisionBook {
 			node: string,
 			repo: string,
 			jobName: string
-		) => CooldownNote | null
+		) => CooldownNote | null,
+		/** Whether this job would outlast its time limit on the winner (#77). */
+		private readonly timeLimitFor?: (
+			node: string,
+			repo: string,
+			jobName: string
+		) => TimeLimitNote | null
 	) {
 		this.at = new Date(nowMs).toISOString();
 	}
@@ -145,6 +152,11 @@ export class JitDecisionBook {
 						? this.cooldownFor?.(p.node, o.run.repo, o.run.jobName)
 						: null;
 				if (note) r.cooldown = { ...note };
+				const late =
+					p.node && o.outcome === 'placed' && o.run.jobName
+						? this.timeLimitFor?.(p.node, o.run.repo, o.run.jobName)
+						: null;
+				if (late) r.timeLimit = { ...late };
 				if (p.node) {
 					r.rule = {
 						position: r.candidates.indexOf(p.node),

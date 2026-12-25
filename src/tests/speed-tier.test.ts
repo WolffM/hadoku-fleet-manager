@@ -8,8 +8,6 @@ import assert from 'node:assert/strict';
 
 import {
 	buildSpeedModel,
-	hostPaceAssignments,
-	hostPaceOf,
 	MIN_KIND_SAMPLES,
 	MIN_KINDS,
 	MIN_OTHER_NODES,
@@ -19,6 +17,7 @@ import {
 	WINDOW_DAYS,
 	type SpeedModel,
 } from '../runners/speed-tier.js';
+import { hostPaceAssignments, hostPaceOf } from '../runners/host-pace.js';
 import { RETENTION_DAYS, type JobRecord, type ProbeOrigin } from '../job-history-store.js';
 
 const NOW = Date.parse('2026-10-03T12:00:00Z');

@@ -31,6 +31,7 @@
     "hosting-usage.json": ["src/runners/hosting-usage.ts"],
     "job-history.jsonl": ["src/job-history-store.ts"],
     "job-proofs.json": ["scripts/lib/job-proof-record.mjs"],
+    "job-time-limits.json": ["src/job-time-limits.ts"],
     "label-floor-holdings.json": ["scripts/lib/label-floor-transitions.mjs"],
     "matrix-caps.jsonl": ["src/runners/matrix-cap-record.ts"],
     "node-baselines.json": ["scripts/lib/node-baselines.mjs"],
