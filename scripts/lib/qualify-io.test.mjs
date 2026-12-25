@@ -66,7 +66,7 @@ void test('disk-sync-writes meets the test contract and runs as ci', () => {
 	assert.deepEqual(validateTest(diskTest), []);
 	assert.equal(diskTest.id, 'disk-sync-writes');
 	assert.equal(diskTest.runsAs, 'ci');
-	assert.equal(diskTest.needsDrain, true);
+	assert.equal(diskTest.hold, 'node');
 });
 
 // ── the node-side scripts, run for real here at a tiny size ────────────────

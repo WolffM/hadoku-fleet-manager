@@ -166,8 +166,19 @@ export function proofBudget(
 ): ProofBudgetVerdict {
 	const budget = workloadProofOf(cap)?.budget;
 	if (!budget || !cap) return { bootstrapped: false, budgetSec: null, provenCount: 0 };
-	const durations = freshPassingProofs(otherNodesProofs, cap.id, now)
-		.filter((r) => (now.getTime() - Date.parse(r.at)) / 86_400_000 <= WORKLOAD_BUDGET_PEER_DAYS)
+	return budgetOver(
+		budget,
+		freshPassingProofs(otherNodesProofs, cap.id, now).filter(
+			(r) => (now.getTime() - Date.parse(r.at)) / 86_400_000 <= peerDaysOf(budget)
+		)
+	);
+}
+
+const peerDaysOf = (budget: JobProofBudget): number => budget.peerDays ?? WORKLOAD_BUDGET_PEER_DAYS;
+
+/** The budget the peers' durations set: the median times the factor, once enough of them exist. */
+function budgetOver(budget: JobProofBudget, peers: readonly ProofRecord[]): ProofBudgetVerdict {
+	const durations = peers
 		.map((r) => r.durationSec)
 		.filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0)
 		.sort((a, b) => a - b);
@@ -243,6 +254,65 @@ export function judgeWorkloadProof(
 			`${(outcome.durationSec / 60).toFixed(1)} min within the ${(budgetSec / 60).toFixed(1)} min ` +
 			`budget (${budget.provenCount} proven node(s))`,
 	};
+}
+
+/** A recorded proof whose verdict differs once every peer's run is counted. */
+export interface SettledChange {
+	node: string;
+	capability: string;
+	recorded: ProofRecord['verdict'];
+	settled: 'pass' | 'fail';
+	why: string;
+}
+
+/**
+ * JUDGE THE TIMES AGAIN, WITH EVERY CLAW IN (operator, 2026-12-25).
+ *
+ * A canary is judged the moment it ends, against whoever ran before it. So the
+ * first claws of a round pass with nobody to compare with: claw-5 took 126 s
+ * for the docker canary on 2026-12-12, passed as "unbootstrapped", and the
+ * other claws take 29-47 s. Here each clean run (green, with evidence) is held
+ * to the median of the others' clean runs from the same round, before OR after
+ * it, whatever verdict those were given: a verdict is what this re-decides.
+ *
+ * SHADOW: it reports what would change and writes nothing. When it is made the
+ * verdict, it replaces `proofBudget`'s judgement rather than joining it.
+ */
+export function settledChanges(cap: Capability, records: readonly ProofRecord[]): SettledChange[] {
+	const budget = workloadProofOf(cap)?.budget;
+	if (!budget) return [];
+	const clean = records.filter(
+		(r) => r.capability === cap.id && r.conclusion === 'success' && r.evidenceMatched
+	);
+	const out: SettledChange[] = [];
+	for (const r of clean) {
+		const at = Date.parse(r.at);
+		const peers = clean.filter(
+			(p) => p.node !== r.node && Math.abs(Date.parse(p.at) - at) / 86_400_000 <= peerDaysOf(budget)
+		);
+		const bar = budgetOver(budget, peers);
+		// Too few peers in reach changes nothing: the recorded verdict stands.
+		if (!bar.bootstrapped) continue;
+		const judged = judgeWorkloadProof(
+			cap,
+			{
+				conclusion: r.conclusion,
+				ranOnTarget: true,
+				evidenceMatched: true,
+				durationSec: r.durationSec,
+			},
+			bar
+		);
+		if (judged.verdict !== r.verdict)
+			out.push({
+				node: r.node,
+				capability: cap.id,
+				recorded: r.verdict,
+				settled: judged.verdict,
+				why: judged.why,
+			});
+	}
+	return out;
 }
 
 export interface WorkloadGateStatus {

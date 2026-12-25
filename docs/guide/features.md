@@ -153,7 +153,10 @@ workspace build. ml-cpu runs a fixed slice of dataplatform's training, on a
 bundle it keeps for the purpose. nvenc-h264 and clamav each push one made-up
 episode through watchparty's real ingest, and each label is judged on its own.
 docker runs a server image's publish job, building the image's base stage
-without pushing it.
+without pushing it. `hadoku-builder`, the label every ordinary job routes on,
+has a canary too (`ci-canary.yml`): one test suite pinned to a commit and one
+pinned browser, the same work on every claw. It judges the claw's pace and
+never whether it takes general CI.
 A proof whose job lives in a private repo names that repo in the operator's
 manifest (`proofRepos`), not in this package.
 service-host routes no CI job, so its proof is a rehearsal instead
@@ -167,17 +170,29 @@ a node hosting nothing: a node with a slice is proven by that slice, hourly.
 Nothing reaches DNS or the edge. A new proof ships in **shadow**: its canary runs and its verdict is
 recorded and reported (`shadow-fail`, `shadow, would withhold: …`), but no
 node loses the label over it and nothing pages, until the operator takes
-`shadow` off its budget. cargo-bevy, ml-cpu, nvenc-h264, clamav, docker and service-host are shadow. Then
-`fleet qualify` runs a one-node playlist of load tests (network, disk,
-concurrency) before the node's numbers are trusted. A qualification
+`shadow` off its budget. cargo-bevy, ml-cpu, nvenc-h264, clamav, docker, service-host and hadoku-builder
+are shadow. A canary is timed the moment it ends, against whoever ran before
+it, so the first claw of a round has nobody to compare with. After each prove
+run every time is judged again with all the claws in, and a verdict that would
+change is reported, in shadow too.
+
+**One catalogue holds every test the fleet runs on a claw**, in five groups:
+`labels` (each label and tool, executed), `speed` (the hardware benchmark),
+`canary` (one real job per label), `stress` (network, memory, disk,
+concurrency, reboot) and `disk` (the read-only storage checks).
+`fleet qualify --list` prints it. `fleet qualify --machine <node> --full` is
+the batch a new machine gets when `fleet provision` first benchmarks it.
+`--only canary,benchmark` runs any tests or groups again later. The nightly
+jobs are fixed selections: `ci:qualify` runs `stress`, and `fleet bootcamp
+--prove` the canaries that are due. Each test says what it needs of the node:
+nothing, CI drained, or the whole machine. A qualification
 judges each node against its own learned range, not one bar for every box.
 A bar the hardware cannot meet is recorded as that node's weak point. A
 reading outside the node's usual range is a drift finding, and the range
-re-learns at the new reading. A node that carries prod work is never
-qualified: one with a tenant declared on it, a drain planned inside the
+re-learns at the new reading. A node that carries prod work never runs a test
+that needs the whole machine; the rest of a selection still runs. That is a node with a tenant declared on it, a drain planned inside the
 window, or a live process under its `hosting.slice`. The nightly
-`qualify --next` skips it, and a run naming it is refused before anything
-is drained, so a qualification never loads or reboots a hosting node.
+`qualify --next` skips it, so a qualification never loads or reboots a hosting node.
 Onboarding a storage disk is the one exception: the burn-in, the disk
 bench and the node-impact soak take CI off the node and load one disk,
 and never touch the apps or reboot. They may run on a node whose apps
@@ -194,7 +209,7 @@ a leased node. The previous record stands, and the skip is reported as a
 warning, never a finding. The nightly health check judges each node's
 CPU temperature and clock under load the same way.
 
-`fleet qualify --disks` checks every disk other than the root disk for the
+`fleet qualify --only disk` checks every disk other than the root disk for the
 storage pool. It refuses shingled (SMR) disks: a rotational model nobody has
 identified stays blocked and is never assumed safe. It also checks each
 drive's own SMART health record. Both checks only read. `fleet qualify

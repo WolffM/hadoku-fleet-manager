@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 /**
- * fleet qualify — hold ONE node out of service and run the qualification
- * playlist against it (wave bootcamp2, operator-approved 2026-11-11).
+ * fleet qualify — run tests from THE CATALOGUE (lib/qualify-playlist.mjs) on
+ * ONE node: all of it when a machine is first benchmarked, or any part again
+ * later (wave bootcamp2, 2026-11-11; one catalogue, operator 2026-12-25).
  *
+ *   fleet qualify --list                       every test: its group, what it holds, its budget
+ *   fleet qualify --machine claw-5 --full      the first-benchmark batch: every group but disk
+ *   fleet qualify --machine claw-5 --only canary,benchmark
+ *                                              any tests or groups, comma-separated
  *   fleet qualify --machine claw-5 --dry-run   what would run; drains nothing
- *   fleet qualify --machine claw-5 --json      run the window, record the results
+ *   fleet qualify --machine claw-5 --json      the `stress` group, results recorded
  *   fleet qualify --next --json                the scheduled form: the most overdue node, or none
  *   fleet qualify --seed-baselines [--write]   learn each node's last ledger window into
  *                                              node-baselines.json (dry run without --write)
- *   fleet qualify --machine claw-9 --disks     the storage disk checks (SMR, SMART) on every
- *                                              candidate disk; read-only, drains nothing
+ *   fleet qualify --machine claw-9 --only disk the storage disk checks (SMR, SMART, link) on
+ *                                              every candidate disk; read-only, drains nothing
  *   fleet qualify --machine claw-9 --burn-in <serial> [--confirm] [--minutes N]
  *                                              burn ONE disk in, by serial: its plan without
  *                                              --confirm; with it, up to N (170) min under the
@@ -25,15 +30,18 @@
  *   (every disk form's step is read against the kernel log: a link error REJECTS the
  *   disk, persisted in disk-rejections.json; lib/qualify-disk-forms.mjs)
  *
- * A hosting node is never qualified, except for the disk-onboarding forms
+ * A claw that hosts an app runs the tests that hold nothing or drain only CI;
+ * the ones that need the whole machine are SKIPPED there with the reason,
+ * except for the disk-onboarding forms
  * (--burn-in, --disk-bench, --node-impact), which may run on a shared-slice
  * host whose every tenant has a fallback host (lib/qualify-prod-guard.mjs
  * onboardingHoldOf). The burn-in's plan says whether --confirm would run.
  *
  * `--machine` (or `--next`) is REQUIRED. A qualification drains a node for up to
- * QUALIFY_WINDOW_MINUTES; there is no fleet-wide form, by design (one node at a
+ * QUALIFY_WINDOW_MINUTES (`--full`: as long as its tests' budgets add up to,
+ * since a new machine carries nothing yet); there is no fleet-wide form, by design (one node at a
  * time for a window that drains, never the backstop — lib/qualify-runner.mjs
- * `refusal`; a read-only `--disks` run takes no capacity and skips the lock).
+ * `refusal`; a read-only `--only disk` run takes no capacity and skips the lock).
  *
  * Results go to `qualify-results.json` in the state directory
  * (lib/qualify-results.mjs). Nothing here writes the manifest; a derived
@@ -52,21 +60,12 @@
  * EXIT: 0 when every test passed; 1 on any fail or could-not-look; 2 refused.
  */
 import process from 'node:process';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { stateDir } from '../dist/lib/fleet-paths.js';
 import { createEmitter } from './lib/emit.mjs';
 import { runAbortHooks } from './lib/qualify-abort.mjs';
-import { deferralFor, readDrainDoc, readDrains } from './lib/expected-down.mjs';
-import {
-	busyCount,
-	DRAIN_TIMEOUT_MS,
-	drain,
-	isDrained,
-	undrain,
-	waitUntilDrained,
-} from './lib/drain-wait.mjs';
+import { readDrainDoc, readDrains } from './lib/expected-down.mjs';
+import { DRAIN_TIMEOUT_MS, undrain } from './lib/drain-wait.mjs';
 import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
 import {
 	HOSTING_PROBE_SCRIPT,
@@ -75,29 +74,44 @@ import {
 	onboardingHoldOf,
 	prodHoldOf,
 } from './lib/qualify-prod-guard.mjs';
-import { loadManifest, machineArg, runOn } from './lib/fleet-exec.mjs';
-import { QUALIFY_TESTS } from './lib/qualify-playlist.mjs';
+import { loadManifest, machineArg } from './lib/fleet-exec.mjs';
+import { liveDeps } from './lib/qualify-live.mjs';
+import { catalogue, inFullBatch, QUALIFY_TESTS, selectTests } from './lib/qualify-playlist.mjs';
 import { readDiskRejections, recordDiskRejections } from './lib/disk-rejections.mjs';
 import { DISK_VALUE_FLAGS, selectDiskForm } from './lib/qualify-disk-forms.mjs';
 import { readDeclared } from './lib/garage-layout-declared.mjs';
 import { mountPointFor } from './lib/storage-format.mjs';
 import { ROOT_ZONE_DIR } from '../dist/lib/capability-registry-storage.js';
-import { QUALIFY_WINDOW_MINUTES } from './lib/qualify-registry.mjs';
+import { GROUPS, QUALIFY_WINDOW_MINUTES } from './lib/qualify-registry.mjs';
 import { readQualifyResults, recordQualifyResults } from './lib/qualify-results.mjs';
 import { judgeWindow, seedFromLedger } from './lib/qualify-baseline.mjs';
 import { nodeQuantities, readNodeBaselines, recordNodeBaselines } from './lib/node-baselines.mjs';
 import { nextNode, runQualification } from './lib/qualify-runner.mjs';
-import { spawnJsonToFile } from './lib/spawn-json.mjs';
 
 const emitter = createEmitter({ argv: process.argv });
 const log = (m) => emitter.log(m);
 const DRY_RUN = process.argv.includes('--dry-run');
-const PROVE_JOB = join(dirname(fileURLToPath(import.meta.url)), 'prove-job.mjs');
 
 const finish = (doc, code) => {
 	if (emitter.json) emitter.emit(doc);
 	process.exit(code);
 };
+if (process.argv.includes('--list')) {
+	const tests = catalogue().map((t) => ({
+		id: t.id,
+		group: t.group,
+		hold: t.hold,
+		minutes: t.minutes,
+		ttlDays: t.ttlDays,
+		full: inFullBatch(t),
+	}));
+	for (const t of tests)
+		log(
+			`${t.group.padEnd(7)} ${t.id.padEnd(24)} hold=${t.hold.padEnd(5)} up to ${String(t.minutes).padStart(3)} min` +
+				(t.full ? '' : '   (not in --full)')
+		);
+	finish({ ok: true, tests }, 0);
+}
 if (process.argv.includes('--seed-baselines')) {
 	// One-off: learn each node's last ledger window into a store that never saw
 	// it (#129). Dry run unless --write; a node the store already knows is skipped.
@@ -146,26 +160,42 @@ const NEXT = process.argv.includes('--next');
  * Prod work on `n` by the fleet's own data, through the longest this run can
  * hold it: the wait for quiet plus the window (qualify-prod-guard.mjs).
  */
-const HOLD_MS = DRAIN_TIMEOUT_MS + QUALIFY_WINDOW_MINUTES * 60_000;
+const holdMs = (minutes) => DRAIN_TIMEOUT_MS + minutes * 60_000;
 const drainDoc = readDrainDoc();
 const hostingDoc = readHostingDoc(stateDir());
-const prodOf = (n) =>
+const prodOf = (n, minutes = QUALIFY_WINDOW_MINUTES) =>
 	prodHoldOf({
 		node: n,
 		hostings: hostingsOn(n, drainDoc, hostingDoc, Date.now()),
 		planned: drainDoc.planned,
 		nowMs: Date.now(),
-		windowMs: HOLD_MS,
+		windowMs: holdMs(minutes),
 	});
+/** Every read of a node here goes through the runner's own live deps. */
+const live = liveDeps();
 /** The node's hosting.slice, read from the kernel (qualify-prod-guard.mjs). */
 const probeHosting = (n) =>
-	runOn(n, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch((e) => ({
+	live.runOn(n, HOSTING_PROBE_SCRIPT, { as: 'admin', timeoutMs: 30_000 }).catch((e) => ({
 		ok: false,
 		stderr: e instanceof Error ? e.message : String(e),
 	}));
 /** Prod work on `n` by the node itself: live processes under its hosting.slice. */
 const observeHosting = async (n) => judgeHostingProbe(n, await probeHosting(n));
-let node = machineArg(process.argv.slice(2), { valueFlags: DISK_VALUE_FLAGS });
+let node = machineArg(process.argv.slice(2), { valueFlags: [...DISK_VALUE_FLAGS, '--only'] });
+const FULL = process.argv.includes('--full');
+const onlyAt = process.argv.indexOf('--only');
+/** `--only a,b`: the ids and groups asked for, or null. */
+const ONLY =
+	onlyAt < 0
+		? null
+		: (process.argv[onlyAt + 1] ?? '')
+				.split(',')
+				.map((x) => x.trim())
+				.filter(Boolean);
+if ((NEXT ? 1 : 0) + (FULL ? 1 : 0) + (ONLY ? 1 : 0) > 1) {
+	log('fleet qualify: --next, --full and --only each choose the tests; give one');
+	finish({ ok: false, error: '--next, --full and --only are exclusive' }, 2);
+}
 if (NEXT && node) {
 	log('fleet qualify: --next and --machine are exclusive; --next picks the node');
 	finish({ ok: false, error: '--next and --machine are exclusive' }, 2);
@@ -244,11 +274,35 @@ if (!machine) {
 
 // THE DISK FORMS (storage bootcamp F2 #137, admission #156): one node, never --next.
 let tests = [...QUALIFY_TESTS];
+if (FULL || ONLY) {
+	// A disk already rejected stays rejected in the scan (#156); an unreadable
+	// record is refused, never read as "nothing rejected".
+	const rej = readDiskRejections(stateDir());
+	const picked = selectTests(
+		catalogue({ rejected: rej.ok ? rej.rejected : {} }),
+		ONLY ?? GROUPS.filter((g) => inFullBatch({ group: g }))
+	);
+	if (!picked.ok) {
+		log(`fleet qualify: ${picked.reason}`);
+		finish({ ok: false, node, error: picked.reason }, 2);
+	}
+	tests = picked.tests;
+	if (!rej.ok && tests.some((t) => t.group === 'disk')) {
+		log(`fleet qualify: the disk rejections are unreadable: ${rej.reason}`);
+		finish({ ok: false, node, error: `the disk rejections are unreadable: ${rej.reason}` }, 1);
+	}
+}
+/** A new machine carries nothing yet, so its batch gets the time its budgets add up to. */
+const windowMinutes = FULL
+	? Math.max(
+			QUALIFY_WINDOW_MINUTES,
+			tests.reduce((n, t) => n + t.minutes, 0)
+		)
+	: QUALIFY_WINDOW_MINUTES;
 const form = await selectDiskForm({
 	argv: process.argv,
 	node,
 	next: NEXT,
-	rejected: () => readDiskRejections(stateDir()),
 	pool: () => {
 		const d = readDeclared();
 		const l = readQualifyResults(stateDir());
@@ -256,9 +310,13 @@ const form = await selectDiskForm({
 		return { ok: true, declared: d.declared, results: l.results };
 	},
 	zonePaths: { rootZoneDir: ROOT_ZONE_DIR, mountPointFor },
-	planExec: (script, o = {}) => runOn(node, script, { timeoutMs: 120_000, ...o, as: 'admin' }),
+	planExec: (script, o = {}) => live.runOn(node, script, { timeoutMs: 120_000, ...o, as: 'admin' }),
 	log,
 });
+if (form && (FULL || ONLY)) {
+	log('fleet qualify: a disk form runs one step; not with --full or --only');
+	finish({ ok: false, node, error: 'a disk form cannot be combined with --full or --only' }, 2);
+}
 if (form?.done && !form.wouldRun) finish(form.done.doc, form.done.code);
 if (form?.tests) tests = form.tests;
 // A plan (the burn-in without --confirm) is judged as the real run would be.
@@ -271,7 +329,7 @@ if (planOnly) tests = form.wouldRun;
 // (claw-resource-ranks step 6, qualify-prod-guard.mjs onboardingHoldOf), and
 // the node's own read then allows only those tenants. Every other window keeps
 // the rule that a hosting node is never qualified.
-let prod = prodOf(node);
+let prod = prodOf(node, windowMinutes);
 let observe = observeHosting;
 if (form?.onboarding) {
 	const now = Date.now();
@@ -286,7 +344,7 @@ if (form?.onboarding) {
 		drains: readDrains(),
 		planned: drainDoc.planned,
 		nowMs: now,
-		windowMs: HOLD_MS,
+		windowMs: holdMs(windowMinutes),
 	});
 	prod = hold;
 	if (tenants.length) {
@@ -319,37 +377,12 @@ const out = await runQualification({
 	machine,
 	manifest,
 	tests,
-	windowMinutes: QUALIFY_WINDOW_MINUTES,
+	windowMinutes,
 	dryRun: DRY_RUN || planOnly,
 	prod,
 	log,
 	state,
-	deps: {
-		readDrains: () => readDrains(),
-		isDrained,
-		drain,
-		undrain,
-		waitQuiet: (n) =>
-			waitUntilDrained({
-				node: n,
-				busy: busyCount,
-				clock: { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
-			}),
-		// A down node is said with the drain behind it when there is one
-		// (expected-down-guard pairs every runOn here with deferralFor).
-		runOn: async (n, script, o) => {
-			const r = await runOn(n, script, { ...o, as: o.as });
-			if (!r.ok && !r.stdout) {
-				const d = deferralFor(n, readDrains());
-				if (d.deferred) r.stderr = `${r.stderr ?? ''} (${d.why})`.trim();
-			}
-			return r;
-		},
-		proveJob: (args) =>
-			spawnJsonToFile(process.execPath, [PROVE_JOB, ...args], { timeoutMs: 60 * 60_000 }),
-		observeHosting: observe,
-		now: Date.now,
-	},
+	deps: { ...live, observeHosting: observe },
 });
 
 if (out.status === 'refused') {
@@ -366,11 +399,15 @@ if (planOnly) {
 }
 
 const at = new Date().toISOString();
+/** What was judged; a test that does not apply to this node is no result of it. */
+const judgedResults = (out.results ?? []).filter((r) => r.status !== 'skipped');
+for (const r of out.results ?? [])
+	if (r.status === 'skipped' && out.status !== 'dry-run') log(`   skipped ${r.id}: ${r.reason}`);
 // A window that never opened is recorded too: it is a fact about the node, and
 // `--next` reads `last.at` to put a node that was too busy behind the others.
 const recorded =
 	out.status === 'ran' || out.status === 'could-not-look'
-		? recordQualifyResults(stateDir(), node, out.results, at)
+		? recordQualifyResults(stateDir(), node, judgedResults, at)
 		: { ok: true };
 if (!recorded.ok) log(`✗ results not recorded: ${recorded.reason}`);
 // A disk an onboarding step rejected is persisted by serial (#156), so the next
@@ -388,7 +425,7 @@ const baselines = judging ? readNodeBaselines(stateDir()) : { ok: true, store: n
 const judged = baselines.ok
 	? judgeWindow({
 			node,
-			results: judging ? out.results : [],
+			results: judging ? judgedResults : [],
 			quantities: baselines.store ? nodeQuantities(baselines.store, node) : {},
 		})
 	: null;

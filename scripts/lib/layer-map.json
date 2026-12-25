@@ -656,6 +656,11 @@
     "why": "Wave 5r lane D split of capability-registry.ts: the surface:'toolchain' entries, a pure move of data. Same layer as its neighbours above."
   },
   {
+    "glob": "src/lib/capability-registry-vibecheck.ts",
+    "layer": "config",
+    "why": "The avx2 and trunk-linters entries, a pure move out of capability-registry-label.ts for the 800-line ceiling (2026-12-25). Same layer as its neighbours."
+  },
+  {
     "glob": "src/lib/capability-registry-storage.ts",
     "layer": "config",
     "why": "Storage bootcamp F0 (fleet-manager#135): the `storage` capability entry, registry data that capability-registry.ts assembles into CAPABILITIES. Same layer as its neighbours above."
@@ -1297,9 +1302,8 @@
   },
   {
     "glob": "scripts/lib/proof-drain.mjs",
-    "layer": "domain",
-    "domain": "lifecycle",
-    "part": "core"
+    "layer": "config",
+    "why": "The idle hold and the drain-reason claim: pure over injected deps, with no imports of its own. bootcamp, qualify and prove-job (lifecycle) and the benchmark cadence (observation) hold a node through the one `underIdleHold`, so it sits where every domain may import it (2026-12-25, when the cadence dropped its own copy of the loop)."
   },
   {
     "glob": "scripts/lib/provisioning-converge.mjs",
@@ -2460,6 +2464,13 @@
     "layer": "domain",
     "domain": "observation",
     "part": "core"
+  },
+  {
+    "glob": "scripts/lib/benchmark-record.mjs",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "run",
+    "why": "The one keep-or-refuse write of a `$benchmark` measurement, shared by benchmark-fleet.mjs, its cadence and the catalogue's benchmark test. Same place as its neighbours."
   },
   {
     "glob": "scripts/lib/benchmark-measure.mjs",

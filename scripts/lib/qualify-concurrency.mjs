@@ -198,8 +198,8 @@ export function makeConcurrencyTest({
 } = {}) {
 	return {
 		id: 'concurrency-ramp',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'stress',
+		hold: 'node',
 		runsAs: 'ci',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: 75,

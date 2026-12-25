@@ -39,6 +39,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { promisify } from 'node:util';
 
+import { selfRepo } from '../dist/lib/fleet-config.js';
 import { writeFileAtomicSync } from '../dist/lib/atomic-json.js';
 import { loadManifest, runOn } from './lib/fleet-exec.mjs';
 import { READ_ATTEMPTS, describeReadFailure } from './lib/read-retry-policy.mjs';
@@ -84,7 +85,7 @@ const log = emitter.log;
  * drift and scanning them would dilute this signal with entries that are
  * never behind by construction.
  */
-const RESIDENT_REPO = 'WolffM/hadoku-fleet-manager';
+const RESIDENT_REPO = selfRepo();
 
 /**
  * REQUIRED/CLEAN, then the flag file's mtime, then the staged packages.

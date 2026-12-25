@@ -76,6 +76,11 @@ export function hubRepo(): string {
 	return fromEnv(FLEET_HUB_REPO_ENV, DEFAULT_HUB_REPO);
 }
 
+/** This package's own repo, `owner/repo`: where its CI canary and its resident runner live. */
+export function selfRepo(): string {
+	return qualifyRepo('hadoku-fleet-manager');
+}
+
 /** The hub repo as GitHub names it: `owner/repo`. */
 export function hubRepoFull(): string {
 	return qualifyRepo(hubRepo());

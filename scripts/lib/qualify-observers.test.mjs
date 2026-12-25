@@ -48,7 +48,7 @@ void test('busy-counters meets the registry contract, acts as admin, and outlive
 	assert.deepEqual(validateTest(observersTest), []);
 	assert.equal(observersTest.id, 'busy-counters');
 	assert.equal(observersTest.runsAs, 'admin');
-	assert.equal(observersTest.needsDrain, true);
+	assert.equal(observersTest.hold, 'node');
 	// The decoy must live through its start and the read beside it (each
 	// capped), and end by itself inside the test's own budget, which holds
 	// both reads, the start and the stop.

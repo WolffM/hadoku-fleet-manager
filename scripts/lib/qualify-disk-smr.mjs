@@ -164,8 +164,8 @@ export function judgeSmr(d) {
 
 export const test = {
 	id: 'disk-smr',
-	track: 'qualify',
-	needsDrain: false,
+	group: 'disk',
+	hold: 'none',
 	runsAs: 'admin',
 	ttlDays: QUALIFY_TTL_DAYS,
 	minutes: 3,

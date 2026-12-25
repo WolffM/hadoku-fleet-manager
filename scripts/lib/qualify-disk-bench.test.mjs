@@ -160,7 +160,7 @@ void test('the script refuses a target that is not a zone directory', () => {
 void test('the test benches the root zone of a root-only node, and refuses nothing it did not reach', async () => {
 	const t = makeBenchTest({ zoneDisks: [{ serial: null, root: true }], pool: [], ...PATHS });
 	assert.deepEqual(validateTest(t), []);
-	assert.equal(t.needsDrain, true);
+	assert.equal(t.hold, 'node');
 	const scripts = [];
 	const ctx = {
 		node: 'claw-1',

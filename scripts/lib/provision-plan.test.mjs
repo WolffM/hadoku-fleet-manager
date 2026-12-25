@@ -269,14 +269,18 @@ test('a node that IS due is still measured — the skip must not swallow the wor
 	assert.equal(benchmarkStep(report({ due: [{ node: 'claw-2' }] }), 'claw-9').action, 'none');
 });
 
-test('never-measured and unreadable records both MEASURE, never skip', () => {
+test('a never-benchmarked node runs the FULL batch; a stale one is re-measured; neither is skipped', () => {
 	// `coverage.never` holds bare node names and carries BOTH "no record at all"
 	// and "the record exists and cannot be read" — benchmark-fleet's own
 	// noRecordFinding keeps them apart in prose. Either way the answer is
 	// measure: a box nobody measured is not a box that is fresh.
 	assert.equal(
-		benchmarkStep(report({ coverage: { never: ['claw-9'], stale: [] } }), 'claw-9').action,
-		'measure'
+		benchmarkStep(
+			report({ due: [{ node: 'claw-9' }], coverage: { never: ['claw-9'], stale: [] } }),
+			'claw-9'
+		).action,
+		'full',
+		'a never-measured node is also due, and the full batch must win'
 	);
 	assert.equal(
 		benchmarkStep(

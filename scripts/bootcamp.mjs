@@ -155,8 +155,6 @@
  *
  * @guards scripts/capability-probe.sh
  */
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 import {
@@ -206,7 +204,12 @@ import {
 import { runIdlePass2 } from './lib/bootcamp-idle.mjs';
 import { runPass3 } from './lib/bootcamp-judge.mjs';
 import { computeRevocationChanges } from './lib/bootcamp-revoke.mjs';
-import { deadlineOf, proveWorkloads, printProveResults } from './lib/bootcamp-canary.mjs';
+import {
+	deadlineOf,
+	printProveResults,
+	proveWorkloads,
+	settleProofs,
+} from './lib/bootcamp-canary.mjs';
 import { createRunStop } from './lib/bootcamp-stop.mjs';
 import { printReport } from './lib/bootcamp-report-print.mjs';
 import { describeBootcamp, judgeBootcamp } from './lib/bootcamp-baseline.mjs';
@@ -305,7 +308,6 @@ const DUE_DAYS =
 	dueFlagAt > -1 && Number.isFinite(Number(process.argv[dueFlagAt + 1]))
 		? Number(process.argv[dueFlagAt + 1])
 		: WORKLOAD_PROOF_DUE_DAYS;
-const PROVE_JOB_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'prove-job.mjs');
 /**
  * When `--prove` must have finished (#198): the caller's kill time, read
  * from `HADOKU_KILL_AT_MS` (epoch ms; mgmt-api sets it on every cron
@@ -540,7 +542,6 @@ const ctx = {
 	CHECK_ONLY,
 	DUE_DAYS,
 	IDLE_TIMING,
-	PROVE_JOB_SCRIPT,
 	deadline: DEADLINE,
 	stop,
 	log,
@@ -724,6 +725,7 @@ if (_reallyUnreachable.length) {
 const written = await writeManifestFacet(ctx);
 
 printProveResults(ctx, proveResults);
+const settled = settleProofs(ctx);
 
 if (emitter.json)
 	emitter.emit({
@@ -750,7 +752,7 @@ if (emitter.json)
 		written,
 		...(proofLedger.ok ? {} : { jobProofLedgerError: proofLedger.reason }),
 		...(benchLedgerError ? { benchmarkLedgerError: benchLedgerError } : {}),
-		...(PROVE ? { prove: proveResults } : {}),
+		...(PROVE ? { prove: proveResults, settled } : {}),
 	});
 else if (!ctx.findings) log(`\n✓ every declared label is backed by a passing probe`);
 

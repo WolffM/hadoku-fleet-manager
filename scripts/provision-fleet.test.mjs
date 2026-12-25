@@ -22,7 +22,7 @@ test('the step asks the report BEFORE it measures, and asks the cron’s questio
 	// named positionally is measured unconditionally, which is the whole bug.
 	const reportAt = phase.indexOf("'--report'");
 	const decideAt = phase.indexOf('benchmarkStep(');
-	const measureAt = phase.indexOf("'--write'");
+	const measureAt = phase.indexOf("'qualify-node.mjs'");
 	assert.ok(reportAt >= 0 && decideAt > reportAt, 'the report is read before the decision');
 	assert.ok(measureAt > decideAt, 'nothing is measured before the decision');
 	assert.ok(

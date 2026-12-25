@@ -56,8 +56,6 @@
 
 import {
 	AV1_NVENC_CAPABILITY,
-	AVX2_CAPABILITY,
-	TRUNK_LINTERS_CAPABILITY,
 	BACKSTOP_CAPABILITY,
 	BUILDER_LABEL_CAPABILITY,
 	CARGO_BEVY_CAPABILITY,
@@ -72,6 +70,7 @@ import {
 	SERVICE_HOST_CAPABILITY,
 	TASKAUTO_CAPABILITY,
 } from './capability-registry-label.js';
+import { AVX2_CAPABILITY, TRUNK_LINTERS_CAPABILITY } from './capability-registry-vibecheck.js';
 import {
 	CUDA_CAPABILITY,
 	JAVA21_CAPABILITY,
@@ -274,6 +273,13 @@ export interface JobProofBudget {
 	factor: number;
 	/** Fresh-passing nodes required before the budget applies at all. */
 	minProven: number;
+	/**
+	 * How recent a peer's pass must be to be compared with, in days, when it is
+	 * not the default (`WORKLOAD_BUDGET_PEER_DAYS`). Only for a canary whose
+	 * work is pinned: any other suite grows, and an old pass then sets a bar
+	 * nobody can meet.
+	 */
+	peerDays?: number;
 	/**
 	 * SHADOW: the canary runs, its verdict is recorded and reported, and nothing
 	 * acts on it. `nodeOffer` keeps offering the label whatever the proof says,

@@ -98,8 +98,8 @@ export function judgeSmart(d) {
 
 export const test = {
 	id: 'disk-smart',
-	track: 'qualify',
-	needsDrain: false,
+	group: 'disk',
+	hold: 'none',
 	runsAs: 'admin',
 	ttlDays: QUALIFY_TTL_DAYS,
 	minutes: 3,

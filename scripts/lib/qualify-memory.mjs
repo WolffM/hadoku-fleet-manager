@@ -308,8 +308,8 @@ export function makeTmpfsTest({
 } = {}) {
 	return {
 		id: 'tmpfs-headroom',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'stress',
+		hold: 'node',
 		runsAs: 'ci',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: Math.ceil(fillBoundSec(settleSec) / 60) + 3,

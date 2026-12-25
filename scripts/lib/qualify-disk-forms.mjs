@@ -3,7 +3,6 @@
  * the flags ask for, its plan without `--confirm`, and its test with it
  * (storage bootcamp F2, #137; data-driven admission, #156).
  *
- *   --disks                    SMR, SMART, link: read-only, every candidate
  *   --wipe <serial>            what it carries; --confirm records it and clears it
  *   --burn-in <serial>         the plan; --confirm burns it in (resumable)
  *   --disk-bench               the zone's performance, judged against the pool (drains)
@@ -12,6 +11,9 @@
  * Every step that touches a disk is wrapped in `withLinkCheck`: the kernel log
  * over the step's own window is read after it, and a link error, reset or
  * device-disable for the disk REJECTS it (#156), whatever the step said.
+ *
+ * The read-only checks (SMR, SMART, link) are the catalogue's `disk` group, not
+ * a form: `--only disk`.
  *
  * `selectDiskForm` returns `{ tests }` to run, `{ done: { doc, code } }` when
  * the form ends without a window (a plan, a refusal), or null when no disk
@@ -23,7 +25,6 @@ import { makeWipeTest, planWipe } from './qualify-disk-wipe.mjs';
 import { makeBenchTest } from './qualify-disk-bench.mjs';
 import { makeImpactTest } from './qualify-disk-impact.mjs';
 import { poolReadings } from './qualify-disk-bench-judge.mjs';
-import { diskTests } from './qualify-playlist.mjs';
 import { QUALIFY_WINDOW_MINUTES } from './qualify-registry.mjs';
 
 /** Value flags of the disk forms, for `machineArg`'s `valueFlags`. */
@@ -87,21 +88,12 @@ export function withLinkCheck(test, serials, { now = Date.now } = {}) {
 }
 
 /**
- * @param {{ argv: string[], node: string, next: boolean, rejected: () => ({ ok: true, rejected: object } | { ok: false, reason: string }),
+ * @param {{ argv: string[], node: string, next: boolean,
  *   pool?: () => ({ ok: true, declared: object, results: object } | { ok: false, reason: string }),
  *   zonePaths?: { rootZoneDir: string, mountPointFor: (serial: string) => string },
  *   planExec: (script: string, o?: object) => Promise<any>, log: (m: string) => void }} a
  */
-export async function selectDiskForm({
-	argv,
-	node,
-	next,
-	rejected,
-	pool,
-	zonePaths,
-	planExec,
-	log,
-}) {
+export async function selectDiskForm({ argv, node, next, pool, zonePaths, planExec, log }) {
 	const flagValue = (name) => {
 		const i = argv.indexOf(name);
 		return i < 0 ? null : (argv[i + 1] ?? '');
@@ -109,10 +101,9 @@ export async function selectDiskForm({
 	const confirm = argv.includes('--confirm');
 	const burnIn = flagValue('--burn-in');
 	const wipe = flagValue('--wipe');
-	const disks = argv.includes('--disks');
 	const bench = argv.includes('--disk-bench');
 	const impact = argv.includes('--node-impact');
-	const asked = [disks, burnIn !== null, wipe !== null, bench, impact].filter(Boolean).length;
+	const asked = [burnIn !== null, wipe !== null, bench, impact].filter(Boolean).length;
 	if (!asked) return null;
 	const refuse = (error, code = 2) => {
 		log(`fleet qualify: ${error}`);
@@ -120,18 +111,8 @@ export async function selectDiskForm({
 	};
 	if (next) return refuse('a disk form names one node with --machine, never --next');
 	if (asked > 1)
-		return refuse(
-			'--disks, --wipe, --burn-in, --disk-bench and --node-impact are one step each; give one'
-		);
+		return refuse('--wipe, --burn-in, --disk-bench and --node-impact are one step each; give one');
 	const planCtx = { node, nowMs: Date.now(), exec: planExec };
-
-	if (disks) {
-		// A disk already rejected stays rejected in the scan (#156); an unreadable
-		// record is refused, never read as "nothing rejected".
-		const rej = rejected();
-		if (!rej.ok) return refuse(`the disk rejections are unreadable: ${rej.reason}`, 1);
-		return { tests: diskTests({ rejected: rej.rejected }) };
-	}
 
 	if (bench || impact) {
 		// The node's declared zone, and every OTHER zone's last bench: the pool

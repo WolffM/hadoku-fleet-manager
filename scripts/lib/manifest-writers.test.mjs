@@ -126,7 +126,11 @@ const MANIFEST_EDIT_FILE = 'scripts/lib/manifest-edit.mjs';
  * no commit to land and no deploy tree to refuse.
  */
 const STATE_WRITERS = [
-	{ file: 'scripts/benchmark-fleet.mjs', facet: 'benchmark — `fleet benchmark --write`' },
+	{
+		file: 'scripts/lib/benchmark-record.mjs',
+		facet:
+			'benchmark — `fleet benchmark --write`, its cadence and `fleet qualify --only benchmark`',
+	},
 	{ file: 'scripts/lib/doctor-run.mjs', facet: 'health — `fleet doctor --write`' },
 ];
 

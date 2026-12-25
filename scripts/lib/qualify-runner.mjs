@@ -11,20 +11,25 @@
  * claim `prove-job --under-own-drain` honours, so `ctx.mintJob` can put real
  * jobs on the node it holds.
  *
- * NO HOLD when no test in the window `needsDrain`: the playlist runs on the
- * node as it is. The refusals below still apply.
+ * NO HOLD when every test in the window is `hold: 'none'`: they run on the node
+ * as it is. The refusals below still apply.
+ *
+ * SKIPPED, test by test, so one selection runs what it can on any claw: a test
+ * whose `appliesTo` says it does not apply here, and a `hold: 'node'` test on a
+ * claw that carries PROD WORK (operator, 2026-11-29): a declared tenant, a
+ * drain planned inside the window, or a live process under its hosting.slice.
+ * qualify-prod-guard.mjs says why. A window with nothing left is REFUSED.
  *
  * REFUSED, before anything is drained:
- *   - the backstop. "hokon remains the backstop" (operator, 2026-11-11).
- *   - a node that carries PROD WORK, when the window drains (operator,
- *     2026-11-29): a declared tenant, a drain planned inside the window, or a
- *     live process under its hosting.slice. qualify-prod-guard.mjs says why.
+ *   - the backstop ("hokon remains the backstop", operator 2026-11-11), unless
+ *     every test is declared `onBackstop`: a label canary runs one real job
+ *     there, as the backstop does anyway.
  *   - a node someone else already holds. A qualification measures a node it
  *     emptied itself; a maintenance or reboot drain is a human's, not ours.
  *   - a second qualification anywhere in the fleet, when this window DRAINS.
  *     One node at a time exists so two qualifications never take two nodes'
  *     CI capacity at once; every test that loads or writes a disk declares
- *     `needsDrain`. A window that drains nothing (the read-only `--disks`
+ *     a hold. A window that drains nothing (the read-only `disk`
  *     checks) takes no capacity, so it runs while another node is held: a
  *     multi-hour burn-in on one node locked every other node out of its
  *     SMR/SMART read (#144).
@@ -42,14 +47,12 @@ const reasonOf = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Why `node` may not be qualified right now, or null. Pure.
- * `drainsNode` false (no test in the window needsDrain) skips the fleet-wide
- * one-at-a-time lock and the prod-work refusal; the backstop and own-node
- * refusals hold either way. `prod` is `prodHoldOf`'s reason (or null).
+ * `drainsNode` false (every test is `hold: 'none'`) skips the fleet-wide
+ * one-at-a-time lock; the backstop and own-node refusals hold either way.
  */
-export function refusal({ node, machine, drains, drainsNode = true, prod = null }) {
-	if (machine?.role === 'backstop')
+export function refusal({ node, machine, drains, drainsNode = true, onBackstop = false }) {
+	if (machine?.role === 'backstop' && !onBackstop)
 		return `${node} is the backstop and is never qualified ("hokon remains the backstop", operator 2026-11-11)`;
-	if (drainsNode && prod) return prod;
 	const own = drains?.[node];
 	if (own)
 		return (
@@ -128,6 +131,33 @@ export function nextNode({ manifest, results, drains, tests, nowMs, prod = {} })
 }
 
 /**
+ * Why `node` may not run a `hold: 'node'` test, or null: prod work by the
+ * fleet's data, then by the node itself. `blind` marks a read that failed,
+ * which also keeps the test off but is "could not look", not "it hosts".
+ */
+async function prodWhy({ node, prod, deps }) {
+	if (prod) return { why: prod, blind: false };
+	let seen;
+	try {
+		seen = deps.observeHosting
+			? await deps.observeHosting(node)
+			: { prod: null, why: 'no observeHosting dep is wired, so the hosting.slice was never read' };
+	} catch (e) {
+		seen = { prod: null, why: `the hosting.slice read threw: ${reasonOf(e)}` };
+	}
+	if (seen?.prod === false) return null;
+	return seen?.prod
+		? {
+				why: `${seen.why}; a qualification never drains or reboots a hosting node`,
+				blind: false,
+			}
+		: {
+				why: `${seen?.why ?? 'the hosting.slice read returned nothing'}; refusing rather than drain a node that may carry prod work`,
+				blind: true,
+			};
+}
+
+/**
  * Run one qualification window.
  *
  * @param {object} a
@@ -138,13 +168,14 @@ export function nextNode({ manifest, results, drains, tests, nowMs, prod = {} })
  * @param {number} a.windowMinutes
  * @param {boolean} [a.dryRun] report what would run; drain nothing, run nothing
  * @param {string|null} [a.prod] `prodHoldOf`'s reason from the fleet's own data
+ * @param {string[]} [a.earned] the labels the node earned; the manifest's record when absent
  * @param {(m: string) => void} a.log
  * @param {{ held?: string|null }} [a.state] `held` names the node while drained, for a signal handler
  * @param {object} a.deps
  *   readDrains() → node → row; isDrained/drain/undrain/waitQuiet (underIdleHold's);
  *   observeHosting(node) → {prod: boolean|null, why} (qualify-prod-guard.mjs, read
- *   from the node; REQUIRED for a window that drains, and null refuses);
- *   runOn(node, script, {as, timeoutMs}) → {ok, stdout, stderr} (a test reaches it only as ctx.exec); proveJob(args) → doc|null with why;
+ *   from the node; REQUIRED for a `hold: 'node'` test, and null keeps it off);
+ *   runOn(node, script, {as, timeoutMs}) → {ok, stdout, stderr} (a test reaches it only as ctx.exec); runScript(name, args) → {doc|null, why} (one of this package's scripts, --json);
  *   now() → ms
  * @returns {Promise<{ status: 'ran'|'refused'|'could-not-look'|'dry-run', reason: string|null,
  *   results: {id: string, status: string, reason: string, metrics: object}[], undrainFailed?: string }>}
@@ -163,32 +194,10 @@ export async function runQualification(a) {
 		const reason = `could not read the drain state: ${reasonOf(e)}`;
 		return { status: 'could-not-look', reason, results: notRun(reason) };
 	}
-	const drainsNode = tests.some((t) => t?.needsDrain !== false);
-	const refused = refusal({ node, machine, drains, drainsNode, prod: a.prod ?? null });
+	const drainsNode = (list) => list.some((t) => t?.hold !== 'none');
+	const onBackstop = tests.length > 0 && tests.every((t) => t?.onBackstop === true);
+	const refused = refusal({ node, machine, drains, drainsNode: drainsNode(tests), onBackstop });
 	if (refused) return { status: 'refused', reason: refused, results: [] };
-	// THE NODE ITSELF, before anything drains (a dry run reads it too, so it
-	// says what a real run would do). "Could not look" refuses.
-	if (drainsNode) {
-		let seen;
-		try {
-			seen = deps.observeHosting
-				? await deps.observeHosting(node)
-				: {
-						prod: null,
-						why: 'no observeHosting dep is wired, so the hosting.slice was never read',
-					};
-		} catch (e) {
-			seen = { prod: null, why: `the hosting.slice read threw: ${reasonOf(e)}` };
-		}
-		if (seen?.prod !== false)
-			return {
-				status: 'refused',
-				reason: seen?.prod
-					? `${seen.why}; a qualification never drains or reboots a hosting node`
-					: `${seen?.why ?? 'the hosting.slice read returned nothing'}; refusing rather than drain a node that may carry prod work`,
-				results: [],
-			};
-	}
 
 	const invalid = tests
 		.map((t) => [t?.id ?? '(no id)', validateTest(t)])
@@ -204,9 +213,41 @@ export async function runQualification(a) {
 			results: [],
 		};
 
+	// WHAT DOES NOT APPLY HERE, before anything drains (a dry run judges it too,
+	// so it says what a real run would do). `apart` holds those results by id.
+	const apart = new Map();
+	const earned = a.earned ?? machine?.$capabilities?.earned ?? [];
+	for (const t of tests) {
+		const why = t.appliesTo?.({ node, machine, manifest, earned }) ?? null;
+		if (why) apart.set(t.id, { id: t.id, status: 'skipped', reason: why, metrics: {} });
+	}
+	const whole = tests.filter((t) => t.hold === 'node' && !apart.has(t.id));
+	if (whole.length) {
+		const kept = await prodWhy({ node, prod: a.prod ?? null, deps });
+		for (const t of kept ? whole : [])
+			apart.set(t.id, {
+				id: t.id,
+				status: kept.blind ? 'could-not-look' : 'skipped',
+				reason: kept.why,
+				metrics: {},
+			});
+	}
+	const runnable = tests.filter((t) => !apart.has(t.id));
+	if (!runnable.length)
+		return {
+			status: 'refused',
+			reason: [...new Set([...apart.values()].map((r) => r.reason))].join('; '),
+			results: [],
+		};
+	/** The window's results with the ones set apart, back in the asked order. */
+	const inOrder = (ran) => {
+		const by = new Map([...apart, ...ran.map((r) => [r.id, r])]);
+		return tests.map((t) => by.get(t.id));
+	};
+
 	if (dryRun) {
 		let used = 0;
-		const results = tests.map((t) => {
+		const results = runnable.map((t) => {
 			used += t.minutes;
 			return {
 				id: t.id,
@@ -218,41 +259,36 @@ export async function runQualification(a) {
 				metrics: {},
 			};
 		});
-		return { status: 'dry-run', reason: `${tests.length} test(s), ${used} min budgeted`, results };
+		return {
+			status: 'dry-run',
+			reason: `${runnable.length} test(s), ${used} min budgeted`,
+			results: inOrder(results),
+		};
 	}
 
+	const play = () =>
+		runPlaylist({ node, machine, manifest, tests: runnable, windowMinutes, log, deps });
 	// A window of read-only tests (the disk SMR and SMART checks: seconds, no
 	// load) drains nothing; the refusals above still hold.
-	if (!tests.some((t) => t.needsDrain))
-		return {
-			status: 'ran',
-			reason: null,
-			results: await runPlaylist({ node, machine, manifest, tests, windowMinutes, log, deps }),
-		};
+	if (!drainsNode(runnable)) return { status: 'ran', reason: null, results: inOrder(await play()) };
 
-	const held = await underIdleHold(
-		node,
-		tests.map((t) => t.id),
-		deps,
-		() => runPlaylist({ node, machine, manifest, tests, windowMinutes, log, deps }),
-		state,
-		{
-			reason: `${QUALIFY_DRAIN_REASON_PREFIX} ${tests.map((t) => t.id).join(', ')} (returns when the window ends)`,
-		}
-	);
+	const ids = runnable.map((t) => t.id);
+	const held = await underIdleHold(node, ids, deps, play, state, {
+		reason: `${QUALIFY_DRAIN_REASON_PREFIX} ${ids.join(', ')} (returns when the window ends)`,
+	});
 	if (held.status !== 'measured') {
 		const reason = `the qualification window never opened: ${held.reason}`;
 		return {
 			status: 'could-not-look',
 			reason,
-			results: notRun(reason),
+			results: inOrder(notRun(reason).filter((r) => !apart.has(r.id))),
 			...(held.undrainFailed ? { undrainFailed: held.undrainFailed } : {}),
 		};
 	}
 	return {
 		status: 'ran',
 		reason: null,
-		results: held.result,
+		results: inOrder(held.result),
 		...(held.undrainFailed ? { undrainFailed: held.undrainFailed } : {}),
 	};
 }
@@ -305,6 +341,8 @@ function testContext({ node, machine, manifest, test, deps, log, samplers }) {
 		log,
 		nowMs: deps.now(),
 		exec,
+		/** One of this package's own scripts with --json: `{ doc, why }`, doc null when it gave none. */
+		script: (name, args) => deps.runScript(name, args),
 		/**
 		 * `count` copies of one real job, side by side, on this node, through
 		 * `fleet prove-job --under-own-drain --no-record`. Each entry is the run's
@@ -324,7 +362,9 @@ function testContext({ node, machine, manifest, test, deps, log, samplers }) {
 				ref,
 			];
 			args.push('--timeout-min', String(timeoutMin), '--under-own-drain', '--no-record', '--json');
-			const runs = await Promise.all(Array.from({ length: count }, () => deps.proveJob(args)));
+			const runs = await Promise.all(
+				Array.from({ length: count }, () => deps.runScript('prove-job.mjs', args))
+			);
 			return runs.map((r) =>
 				r.doc === null
 					? {

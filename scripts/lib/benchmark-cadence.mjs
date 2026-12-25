@@ -8,6 +8,7 @@ import { measuredFacets } from '../../dist/lib/measured.js';
 // chain do TO this box" is asked there and nowhere else; three gates that each
 // grew their own `if (node === 'hokon')` are why.
 import { nodeRole } from '../../dist/lib/node-role.js';
+import { underIdleHold } from './proof-drain.mjs';
 import { errText } from './term.mjs';
 
 /**
@@ -250,7 +251,7 @@ export function cadenceBands({ due, measuredNode, dueDays, graceDays }) {
  * @param {object} p
  * @param {Array<{node:string, ageDays:number|null}>} p.candidates  oldest first
  * @param {object} p.deps  isDrained(node), busy(node), drain(node,{kind,reason}),
- *   waitDrained(node), undrain(node)
+ *   waitQuiet(node), undrain(node)
  * @param {(node:string) => Promise<object>} p.measure  resolves with the
  *   measured record, or REJECTS — a throw and a rejection are the same signal,
  *   which is what lets a test prove the `finally` with a fake that just throws.
@@ -302,90 +303,40 @@ export async function runCadence({ candidates, deps, measure, log = () => {}, st
 	if (!picked) return { node: null, record: null, error: null, skipped, undrained: null };
 
 	log(`cadence: ${picked} is the most overdue idle node — draining to measure it`);
-	let drained;
-	try {
-		drained = await deps.drain(picked, {
-			kind: 'training',
-			reason: 'benchmark cadence (automated); returns after measuring',
-		});
-	} catch (e) {
-		// Mirrors refresh-cycle's own recovery: nothing to undo unless the write
-		// landed before the failure surfaced.
-		let landed = false;
-		try {
-			landed = await deps.isDrained(picked);
-		} catch {
-			landed = true;
-		}
-		if (landed) {
-			try {
-				await deps.undrain(picked);
-			} catch {
-				// Best effort; the finding below still names the drain failure.
-			}
-		}
-		return {
-			node: null,
-			record: null,
-			error: null,
-			skipped: [...skipped, { node: picked, reason: `drain failed: ${errText(e)}` }],
-			undrained: null,
-		};
-	}
-	if (drained?.ok === false) {
-		return {
-			node: null,
-			record: null,
-			error: null,
-			skipped: [...skipped, { node: picked, reason: `drain refused: ${drained.reason}` }],
-			undrained: null,
-		};
-	}
-
-	// WE HOLD THIS NODE FROM HERE. Named in `state` so a signal handler
-	// installed around this call can put it back even if the process is
-	// killed before this function's own `finally` ever runs — see the param
-	// doc above and `cadenceSignalHandler`.
-	state.held = picked;
-
-	let record = null;
+	// THE ONE HOLD (proof-drain.mjs): drain, wait for quiet, measure, and
+	// undrain on every path. `state.held` names the node for the signal handler.
 	let error = null;
-	let undrained = false;
-	let undrainReason = null;
-	try {
-		let w;
-		try {
-			w = await deps.waitDrained(picked);
-		} catch (e) {
-			w = { drained: false, reason: errText(e) };
-		}
-		if (!w?.drained) {
-			error = `not drained in time: ${w?.reason ?? 'unknown'}; nothing was measured`;
-		} else {
+	const held = await underIdleHold(
+		picked,
+		['benchmark'],
+		deps,
+		async () => {
 			try {
-				record = await measure(picked);
+				return await measure(picked);
 			} catch (e) {
 				error = `measurement failed: ${errText(e)}`;
+				return null;
 			}
-		}
-	} finally {
-		// Cleared BEFORE the undrain attempt, not after: once execution has
-		// reached here normally (not killed), the signal handler's recovery is
-		// no longer the thing that will catch a problem — an undrain failure
-		// from this point on is reported as `undrainReason` below, a different,
-		// already-visible finding. Mirrors `runRefreshCycle`'s `putBack`.
-		state.held = null;
-		try {
-			const u = await deps.undrain(picked);
-			undrained = u?.ok !== false;
-			if (!undrained) undrainReason = u?.reason ?? 'undrain refused';
-		} catch (e) {
-			undrained = false;
-			undrainReason = errText(e);
-		}
+		},
+		state,
+		{ reason: 'benchmark cadence (automated); returns after measuring' }
+	);
+	const undrained = held.undrainFailed === undefined;
+	const undrainReason = held.undrainFailed ?? null;
+	if (held.status !== 'measured') {
+		// The drain itself was refused or failed: nothing was held.
+		if (/^(drain (refused|failed)|could not read)/.test(held.reason))
+			return {
+				node: undrained ? null : picked,
+				record: null,
+				error: null,
+				skipped: [...skipped, { node: picked, reason: held.reason }],
+				undrained: undrained ? null : false,
+				undrainReason,
+			};
+		error = `${held.reason}; nothing was measured`;
 	}
-
-	return { node: picked, record, error, skipped, undrained, undrainReason };
+	return { node: picked, record: held.result ?? null, error, skipped, undrained, undrainReason };
 }
 
 /**

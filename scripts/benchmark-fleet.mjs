@@ -35,7 +35,6 @@ import process from 'node:process';
 // reader/writer that merges it with the manifest's copy while the migration is
 // in flight. See src/lib/measured.ts; the BUILT copy, for the reason
 // `lib/paths.mjs` gives.
-import { measuredFacets, writeFacet } from '../dist/lib/measured.js';
 import { backstopNodeNames } from '../dist/lib/node-role.js';
 import { createEmitter } from './lib/emit.mjs';
 import { ARGV_SPECS } from './lib/argv-specs.mjs';
@@ -55,13 +54,13 @@ import {
 	coverageFindings,
 	coverageJson,
 	coverageOf,
-	decideRecord,
 	degradedFinding,
 	fleetMachines,
 	fleetNodes,
 	ROWS,
 } from './lib/benchmark-inventory.mjs';
 import { measureOneNode } from './lib/benchmark-measure.mjs';
+import { keepBenchmarks } from './lib/benchmark-record.mjs';
 // THE SAME DRAIN `ci:toolchain-refresh` (#69) USES, reused rather than
 // reimplemented: `drain`/`undrain`/`isDrained` already wrap drain-node.mjs
 // and `waitUntilDrained` the wait-until-quiet poll; `busyCount` is the
@@ -158,7 +157,7 @@ async function runCadenceCli({ dueDays, jsonOut, passthru, force, refuseIf, log,
 				// BOUNDED (the manager's safety finding on this lane): `--cadence`
 				// runs off a cron with a real, enforced ceiling; see
 				// `CADENCE_WAIT_TIMEOUT_MS`'s own comment for the full budget.
-				waitDrained: (n) =>
+				waitQuiet: (n) =>
 					waitUntilDrained({ node: n, busy: busyCount, clock, timeoutMs: CADENCE_WAIT_TIMEOUT_MS }),
 				undrain: (n) => undrain(n),
 			},
@@ -188,24 +187,14 @@ async function runCadenceCli({ dueDays, jsonOut, passthru, force, refuseIf, log,
 	let measuredNode = null;
 
 	if (outcome.node && outcome.record) {
-		const stored = measuredFacets('benchmark', machines);
-		const decided = decideRecord(outcome.node, outcome.record, { stored, force });
-		if (decided.ok) {
-			const w = await writeFacet(
-				'benchmark',
-				{ [outcome.node]: decided.record },
-				{ extra: { [outcome.node]: { raw: outcome.record } } }
-			);
-			if (w.ok) {
-				measuredNode = outcome.node;
-				results[outcome.node] = outcome.record;
-				if (!jsonOut)
-					log(`\nbenchmark recorded for ${outcome.node} in ${w.path}; logged to ${w.logPath}`);
-			} else {
-				unsaved.push(`${w.path}: ${w.reason} — ${w.why}`);
-			}
-		} else {
-			degraded.push({ node: outcome.node, lost: decided.lost, rooted: decided.rooted });
+		const kept = await keepBenchmarks({ [outcome.node]: outcome.record }, { machines, force });
+		degraded.push(...kept.degraded);
+		unsaved.push(...kept.unsaved);
+		if (kept.written.length) {
+			measuredNode = outcome.node;
+			results[outcome.node] = outcome.record;
+			if (!jsonOut)
+				log(`\nbenchmark recorded for ${outcome.node} in ${kept.path}; logged to ${kept.logPath}`);
 		}
 	} else if (outcome.node && outcome.error) {
 		failures.push({ node: outcome.node, why: outcome.error });
@@ -622,44 +611,29 @@ async function main() {
 		// capture, append-only and never rotated — which is a longer history than the
 		// ledger's rolling twelve runs ever was.
 		const machines = fleetMachines();
-		const stored = measuredFacets('benchmark', machines);
 		// A DEGRADED RUN MUST NOT ERASE WHAT A BETTER ONE MEASURED. See
-		// `decideRecord`/`lostFacets` (top of file, shared with `--cadence`) for the
+		// `keepBenchmarks` (lib/benchmark-record.mjs, shared with `--cadence`) for the
 		// guard; hokon has no passwordless sudo, so ANY unattended run there falls
 		// back to unprivileged and comes back with no disk timings, no SMART and no
 		// DIMM data -- silently deleting the numbers an operator had to type a
 		// password to obtain. "I could not look" would become "there is nothing
 		// there", which is the inversion this repo keeps re-learning.
-		const records = {};
-		const raw = {};
-		for (const [node, r] of Object.entries(results)) {
-			if (!machines[node]) continue;
-			const decided = decideRecord(node, r, { stored, force: hasFlag('--force') });
-			if (!decided.ok) {
-				degraded.push({ node, lost: decided.lost, rooted: decided.rooted });
-				log(
-					`\n${YEL}${node}: not overwriting $benchmark — this run measured less than the stored one${OFF}\n` +
-						`  lost: ${decided.lost.slice(0, 6).join(', ')}${decided.lost.length > 6 ? ` (+${decided.lost.length - 6} more)` : ''}\n` +
-						(decided.rooted === 'no'
-							? '  re-run with root (hokon: sudo sh scripts/benchmark-node.sh > F, then --from F), or --force'
-							: '  the capture ran as root; if the field genuinely went away, --force replaces the record')
-				);
-				continue;
-			}
-			records[node] = decided.record;
-			raw[node] = { raw: r };
-		}
-		if (Object.keys(records).length) {
-			const w = await writeFacet('benchmark', records, { extra: raw });
-			if (w.ok) {
-				log(
-					`\nbenchmark recorded for ${w.written.length} node(s) in ${w.path}; logged to ${w.logPath}`
-				);
-			} else {
-				log(`\n${YEL}benchmark NOT recorded${OFF} — ${w.reason}: ${w.why}`);
-				unsaved.push(`${w.path}: ${w.reason} — ${w.why}`);
-			}
-		}
+		const kept = await keepBenchmarks(results, { machines, force: hasFlag('--force') });
+		degraded.push(...kept.degraded);
+		unsaved.push(...kept.unsaved);
+		for (const d of kept.degraded)
+			log(
+				`\n${YEL}${d.node}: not overwriting $benchmark — this run measured less than the stored one${OFF}\n` +
+					`  lost: ${d.lost.slice(0, 6).join(', ')}${d.lost.length > 6 ? ` (+${d.lost.length - 6} more)` : ''}\n` +
+					(d.rooted === 'no'
+						? '  re-run with root (hokon: sudo sh scripts/benchmark-node.sh > F, then --from F), or --force'
+						: '  the capture ran as root; if the field genuinely went away, --force replaces the record')
+			);
+		if (kept.written.length)
+			log(
+				`\nbenchmark recorded for ${kept.written.length} node(s) in ${kept.path}; logged to ${kept.logPath}`
+			);
+		for (const u of kept.unsaved) log(`\n${YEL}benchmark NOT recorded${OFF} — ${u}`);
 	}
 	// A busy node is a normal outcome, not a failed run. Only something that could
 	// not be measured for a reason worth investigating sets a non-zero status.

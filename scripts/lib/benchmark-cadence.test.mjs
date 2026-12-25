@@ -142,7 +142,7 @@ function cadenceDeps(over = {}) {
 			drained.add(node);
 			return { ok: true };
 		},
-		waitDrained: async (node) => {
+		waitQuiet: async (node) => {
 			events.push(`waitDrained ${node}`);
 			if (over.waitThrows) throw new Error('poll died');
 			if (over.neverDrains) return { drained: false, reason: 'still 1 job(s) running' };
@@ -267,7 +267,7 @@ test('a node that never settles is not measured, but is still undrained', async 
 		false,
 		'measuring a node that never went quiet would skew the numbers'
 	);
-	assert.match(out.error, /not drained in time/);
+	assert.match(out.error, /never went quiet/);
 	assert.ok(events.includes('undrain claw-oldest'));
 	assert.ok(out.undrained);
 });

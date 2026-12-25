@@ -42,8 +42,8 @@ void test('validateTest names every breach', () => {
 	assert.deepEqual(validateTest(null), ['not an object']);
 	const bad = validateTest({
 		id: 'x',
-		track: 'nightly',
-		needsDrain: 'yes',
+		group: 'nightly',
+		hold: 'yes',
 		runsAs: 'root',
 		ttlDays: 0,
 	});
@@ -244,7 +244,7 @@ void test('--dry-run lists the real playlist with budgets, exit 0, and drains no
 void test('a node with live processes under hosting.slice is refused, exit 2, nothing drained (claw-9, 2026-11-29)', () => {
 	for (const extra of [['--dry-run'], []]) {
 		const r = cli(
-			['--machine', 'claw-fixture', ...extra, '--json'],
+			['--machine', 'claw-fixture', '--only', 'reboot-requalify', ...extra, '--json'],
 			{ 'claw-fixture': { role: 'claw' } },
 			{
 				hosting: [
@@ -273,7 +273,7 @@ void test('a node with live processes under hosting.slice is refused, exit 2, no
 void test('a node the hosting record names is refused without reaching it', () => {
 	// The record alone refuses: the live read is the second answer, not the only one.
 	const r = cli(
-		['--machine', 'claw-fixture', '--json'],
+		['--machine', 'claw-fixture', '--only', 'concurrency-ramp,reboot-requalify', '--json'],
 		{ 'claw-fixture': { role: 'claw' } },
 		{
 			hostingDoc: {
@@ -333,6 +333,41 @@ void test('a node with NO live job still reports every field: pgrep -c prints 0 
 	} finally {
 		rmSync(bin, { recursive: true, force: true });
 	}
+});
+
+void test('--full on a hosting claw plans the canaries and skips what needs the whole machine', () => {
+	const live = [
+		'HOSTING-SLICE present',
+		'UNREADABLE-DIRS 0',
+		'LIVE hosting-x.slice/a 1',
+		'HOSTING-END',
+	];
+	const r = cli(
+		['--machine', 'claw-fixture', '--full', '--dry-run', '--json'],
+		{ 'claw-fixture': { role: 'claw' } },
+		{ hosting: live.join('\n') }
+	);
+	assert.equal(r.code, 0, r.err);
+	const by = Object.fromEntries(r.doc.results.map((x) => [x.id, x]));
+	assert.match(by['canary-hadoku-builder'].reason, /^dry run: would run as ci/);
+	assert.match(by.benchmark.reason, /^dry run: would run/);
+	assert.match(by['canary-jdk21'].reason, /does not hold jdk21/);
+	for (const id of ['concurrency-ramp', 'reboot-requalify'])
+		assert.equal(by[id].status, 'skipped', id);
+	assert.ok(!('disk-smr' in by), 'a node with no spare disk is not asked about one');
+	assert.deepEqual(JSON.parse(r.drain), { nodes: {} });
+});
+
+void test('--list names every test and reaches nothing; an unknown --only is refused', () => {
+	const l = cli(['--list', '--json'], { 'claw-fixture': { role: 'claw' } });
+	assert.equal(l.code, 0, l.err);
+	assert.ok(l.doc.tests.some((t) => t.id === 'canary-trunk-linters' && t.group === 'canary'));
+	assert.deepEqual(l.ssh, []);
+	const bad = cli(['--machine', 'claw-fixture', '--only', 'ramp', '--json'], {
+		'claw-fixture': { role: 'claw' },
+	});
+	assert.equal(bad.code, 2);
+	assert.match(bad.doc.error, /no such test or group: ramp/);
 });
 
 void test('--next with only a backstop: none due, exit 0, nothing drained', () => {

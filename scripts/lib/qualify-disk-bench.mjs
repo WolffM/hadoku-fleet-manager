@@ -18,7 +18,7 @@
  * The directory's filesystem must sit on the disk the target names (by
  * serial): a bench of the wrong disk is refused before a byte is written.
  *
- * It drains the node (needsDrain): a bench beside CI measures CI. Garage is
+ * It drains the node (hold: 'node'): a bench beside CI measures CI. Garage is
  * left running. Each reading is learned per serial and per model in
  * node-baselines (qualify-baseline.mjs `disk-bench`).
  */
@@ -155,8 +155,8 @@ export function makeBenchTest({ zoneDisks, pool, rootZoneDir, mountPointFor }) {
 	const minutes = 30 * Math.max(1, zoneDisks?.length ?? 1);
 	return {
 		id: 'disk-bench',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'disk',
+		hold: 'node',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes,

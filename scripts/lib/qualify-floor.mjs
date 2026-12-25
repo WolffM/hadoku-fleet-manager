@@ -352,7 +352,7 @@ const loudRepairs = (ctx) =>
 	applicableRepairs(ctx.machine, ctx.node).filter(([, t]) => !isAdvisory(t));
 
 export function makeFloorTests({ readPackages = readDeclared } = {}) {
-	const base = { track: 'qualify', needsDrain: false, ttlDays: QUALIFY_TTL_DAYS, minutes: 15 };
+	const base = { group: 'stress', hold: 'none', ttlDays: QUALIFY_TTL_DAYS, minutes: 15 };
 	const floorAdmin = {
 		...base,
 		id: 'floor-admin',

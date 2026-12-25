@@ -171,8 +171,8 @@ export function makeImpactTest({
 }) {
 	return {
 		id: 'disk-node-impact',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'disk',
+		hold: 'node',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: 45 * Math.max(1, zoneDisks?.length ?? 1),

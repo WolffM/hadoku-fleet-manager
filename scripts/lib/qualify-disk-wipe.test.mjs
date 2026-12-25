@@ -145,15 +145,15 @@ void test('a refusal on the node writes nothing and is could-not-look', async ()
 
 void test('the forms: one step at a time, never --next, the plan writes nothing', async () => {
 	const log = () => {};
-	const base = { node: 'claw-10', next: false, rejected: () => ({ ok: true, rejected: {} }), log };
+	const base = { node: 'claw-10', next: false, log };
 	assert.equal(await selectDiskForm({ ...base, argv: ['--json'], planExec: null }), null);
 	const both = await selectDiskForm({
 		...base,
-		argv: ['--disks', '--wipe', 'X1234'],
+		argv: ['--disk-bench', '--wipe', 'X1234'],
 		planExec: null,
 	});
 	assert.equal(both.done.code, 2);
-	const nxt = await selectDiskForm({ ...base, next: true, argv: ['--disks'], planExec: null });
+	const nxt = await selectDiskForm({ ...base, next: true, argv: ['--disk-bench'], planExec: null });
 	assert.equal(nxt.done.code, 2);
 	const { ctx, calls } = fakeCtx([[...LISTED, 'WIPE_END'].join('\n')]);
 	const plan = await selectDiskForm({
@@ -188,13 +188,4 @@ void test('the forms: one step at a time, never --next, the plan writes nothing'
 		const f = await selectDiskForm({ ...base, argv: [flag], pool, zonePaths: {}, planExec: null });
 		assert.equal(f.onboarding, true, flag);
 	}
-	const scan = await selectDiskForm({ ...base, argv: ['--disks'], planExec: null });
-	assert.equal(scan.onboarding, undefined, 'the read-only scan drains nothing');
-	const torn = await selectDiskForm({
-		...base,
-		argv: ['--disks'],
-		rejected: () => ({ ok: false, reason: 'torn' }),
-		planExec: null,
-	});
-	assert.equal(torn.done.code, 1);
 });

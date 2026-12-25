@@ -300,7 +300,7 @@ test('benchmark runs on the ci:fleet-benchmark window, so the first night is not
 		'the report is read BEFORE the decision'
 	);
 	assert.ok(
-		phase.indexOf('benchmarkStep(') < phase.indexOf("'--write'"),
+		phase.indexOf('benchmarkStep(') < phase.indexOf("'qualify-node.mjs'"),
 		'nothing is measured before the decision'
 	);
 });

@@ -337,6 +337,11 @@ export function jobProofBudgetFindings(cap: Capability): CapabilityFinding[] {
 				`positive integer, or the budget can never bootstrap.`
 		);
 	}
+	if (budget.peerDays !== undefined && !(budget.peerDays > 0)) {
+		add(
+			`"${cap.id}"'s workload-proof budget.peerDays is ${budget.peerDays}: no peer could match it.`
+		);
+	}
 	try {
 		new RegExp(proof.evidence, 'i');
 	} catch (err) {

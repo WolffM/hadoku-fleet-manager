@@ -16,40 +16,20 @@
  *
  * The rule: bootcamp drains FIRST and waits for quiet. Being busy is a reason
  * to wait, not to skip. `prove-job`, told `--under-own-drain`, treats the node
- * as undrained ONLY when the drain row is bootcamp's own canary drain (kind
- * `training`, reason with {@link OWN_DRAIN_REASON_PREFIX}). A maintenance drain,
+ * as undrained ONLY when the drain row is the window's own drain (kind
+ * `training`, reason with {@link QUALIFY_DRAIN_REASON_PREFIX}). A maintenance drain,
  * or anyone else's, still refuses. The flag is a claim the drain file must
  * back; it is not a bypass.
  */
 
-/** The reason prefix bootcamp writes on its canary drain. */
-export const OWN_DRAIN_REASON_PREFIX = 'fleet bootcamp --prove:';
-
 /**
- * The reason prefix `fleet qualify` writes on its qualification drain
- * (wave bootcamp2, 2026-11-11). Like {@link OWN_DRAIN_REASON_PREFIX} it is a
- * claim `prove-job --under-own-drain` honours: a qualification mints real jobs
- * onto the node it holds. Kept separate so `fleet drain --status` and every
- * reader can tell a qualification window from a canary.
+ * The reason prefix every window of `runQualification` writes on its drain
+ * (qualify-runner.mjs): `fleet qualify`, and `fleet bootcamp --prove`, whose
+ * canaries are tests of the same catalogue. It is the claim `prove-job
+ * --under-own-drain` honours, since a window mints real jobs onto the node it
+ * holds.
  */
 export const QUALIFY_DRAIN_REASON_PREFIX = 'fleet qualify:';
-
-/**
- * What `--prove` does with one node before a canary.
- *
- * @param {{ alreadyDrained: boolean|null, busy: number|null }} s
- *   `alreadyDrained`: is there a drain row before we write ours (null: could
- *   not read). `busy`: running jobs (null: could not reach the node).
- * @returns {{ action: 'drain' } | { action: 'skip', reason: string }}
- */
-export function canaryPlan({ alreadyDrained, busy }) {
-	if (alreadyDrained) return { action: 'skip', reason: 'already drained by someone else' };
-	if (busy === null)
-		return { action: 'skip', reason: 'could not reach it to check for running jobs' };
-	// Busy is NOT a skip: the drain stops new work, and `waitUntilDrained` lets
-	// the running jobs finish before the canary starts.
-	return { action: 'drain' };
-}
 
 /**
  * Whether `prove-job` should treat the node as drained.
@@ -71,12 +51,11 @@ export function proofDrainState(row, underOwnDrain) {
 	const own =
 		row.kind === 'training' &&
 		typeof row.reason === 'string' &&
-		(row.reason.startsWith(OWN_DRAIN_REASON_PREFIX) ||
-			row.reason.startsWith(QUALIFY_DRAIN_REASON_PREFIX));
+		row.reason.startsWith(QUALIFY_DRAIN_REASON_PREFIX);
 	if (!own) {
 		return {
 			error:
-				`--under-own-drain was given but the drain is not bootcamp's canary drain ` +
+				`--under-own-drain was given but the drain is not a qualification window's ` +
 				`(kind=${row.kind ?? 'unset'}, reason=${JSON.stringify(row.reason ?? '')}) — ` +
 				'someone else holds this node out of service',
 		};
@@ -87,7 +66,7 @@ export function proofDrainState(row, underOwnDrain) {
 /**
  * The reason prefix bootcamp writes on the drain it takes to MEASURE an
  * idle-only capability (2026-10-10). Deliberately NOT
- * {@link OWN_DRAIN_REASON_PREFIX}: that one is a claim `prove-job
+ * {@link QUALIFY_DRAIN_REASON_PREFIX}: that one is a claim `prove-job
  * --under-own-drain` honours to mint a canary, and a measurement drain must
  * not be able to make it.
  */

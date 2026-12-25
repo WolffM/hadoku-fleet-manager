@@ -4,22 +4,20 @@
  * ceiling. Takes the CLI's flags and run-scoped state through `ctx`; never
  * imports the CLI.
  */
-import { dirname, join } from 'node:path';
-import process from 'node:process';
-import { canaryPlan, OWN_DRAIN_REASON_PREFIX } from './proof-drain.mjs';
-import { DRAIN_TIMEOUT_MS, busyCount, waitUntilDrained } from './drain-wait.mjs';
-import { createLiveDeps } from './refresh-cycle-live.mjs';
-import { spawnJsonToFile } from './spawn-json.mjs';
+import { DRAIN_TIMEOUT_MS } from './drain-wait.mjs';
+import { canaryFor, canarySkip, holdsLabel } from './qualify-canary.mjs';
+import { liveDeps } from './qualify-live.mjs';
+import { QUALIFY_WINDOW_MINUTES } from './qualify-registry.mjs';
+import { runQualification } from './qualify-runner.mjs';
 import { capability } from '../../dist/lib/capability-registry.js';
 import {
-	jobProofRepo,
+	settledChanges,
 	WORKLOAD_PROOF_DUE_DAYS,
 	workloadGatedCapabilities,
 	workloadProofOf,
 } from '../../dist/lib/workload-gate.js';
-import { readProof } from '../../dist/lib/measured-proof.js';
+import { readProof, readProofsForCapability } from '../../dist/lib/measured-proof.js';
 import { stateDir } from '../../dist/lib/fleet-paths.js';
-import { qualifiesForCanary } from './toolchain-floor.mjs';
 
 /** The ceiling on one `fleet prove-job` canary, its own timeout. */
 export const CANARY_TIMEOUT_MS = 45 * 60_000;
@@ -53,163 +51,61 @@ export function deadlineOf(raw) {
 }
 
 /**
- * `fleet bootcamp --prove`'s one node/capability attempt: drain, wait for
- * quiet, run the REAL canary through `fleet prove-job` (which records
- * `$proof` itself — see that script's own header), undrain on every path.
+ * One window's answer as this pass's outcome. The statuses are a contract:
+ * mgmt-api's `ci:bootcamp` counts fail, error, inconclusive and deferred.
  *
- * SHELLS OUT rather than calling `proveJob` in-process, the same way
- * `refresh-cycle.mjs`'s `drainCli` and `benchmark-fleet.mjs`'s cadence already
- * shell out to `drain-node.mjs`: `scripts/prove-job.mjs` already owns the
- * mint/dispatch/teardown orchestration, the in-process host install it needs,
- * and the `$proof` write — reimplementing that here would be a second,
- * untested copy of all three.
+ * @param {{ status: string, reason: string|null, results: object[], undrainFailed?: string }} out
  */
-async function runCanary(ctx, name, id) {
-	const live = createLiveDeps();
-	let alreadyDrained;
-	try {
-		alreadyDrained = await live.isDrained(name);
-	} catch {
-		alreadyDrained = null;
-	}
-	let busy;
-	try {
-		busy = busyCount(name);
-	} catch {
-		busy = null;
-	}
-	// Busy is a reason to drain and wait, never to skip — see lib/proof-drain.mjs.
-	const plan = canaryPlan({ alreadyDrained, busy });
-	if (plan.action === 'skip') {
-		return { node: name, capability: id, status: 'skipped', reason: plan.reason };
-	}
-	let drained;
-	try {
-		drained = live.drain(name, {
-			kind: 'training',
-			reason: `${OWN_DRAIN_REASON_PREFIX} ${id} workload canary`,
-		});
-	} catch (e) {
-		return { node: name, capability: id, status: 'deferred', reason: `drain failed: ${e.message}` };
-	}
-	if (drained?.ok === false) {
-		return {
-			node: name,
-			capability: id,
-			status: 'deferred',
-			reason: `drain refused: ${drained.reason}`,
-		};
-	}
-	// A run stopped by a signal lifts this drain on its way out (#198).
-	const offStop = ctx.stop.onStop(() => live.undrain(name));
-	try {
-		// Both waits end by the run's deadline: the drain wait leaves the proof
-		// PROOF_MIN_MS, and the proof gets what is left, never past it.
-		const wait = await waitUntilDrained({
-			node: name,
-			busy: busyCount,
-			clock: { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
-			timeoutMs: Math.min(DRAIN_TIMEOUT_MS, ctx.deadline.ms - Date.now() - PROOF_MIN_MS),
-		});
-		if (!wait.drained) {
-			return {
-				node: name,
-				capability: id,
-				status: 'deferred',
-				reason: `never went quiet: ${wait.reason ?? 'timed out'}`,
-			};
-		}
-		// STDOUT TO A FILE, NEVER A PIPE (F6, #33): `fleet prove-job`'s `evidence`
-		// and `findings` arrays are long enough that the old `execFileSync` pipe
-		// capture here measurably lost data on a large doc (reproduced: a plain
-		// 1,000,000-byte child write landed as 146,176 through a pipe, intact
-		// through a file). `spawnJsonToFile` also drops the throw/catch dance:
-		// `prove-job.mjs` exits non-zero for everything but a pass and ALWAYS
-		// prints its one JSON document first, and parseable stdout wins over the
-		// exit code regardless of how the child ended.
-		const run = await spawnJsonToFile(
-			process.execPath,
-			[ctx.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'],
-			{
-				timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadline.ms - Date.now())),
-				onChild: (child) => ctx.stop.track(child),
-			}
-		);
-		const doc = run.doc;
-		if (doc === null) {
-			return {
-				node: name,
-				capability: id,
-				status: 'error',
-				reason: `fleet prove-job did not produce JSON: ${run.why}`,
-			};
-		}
-		// An inconclusive canary (it never ran on the node) recorded nothing and
-		// is NOT a fail — see `proofConclusive` in src/runners/prove-job.ts.
-		if (doc.proofInconclusive) {
-			return {
-				node: name,
-				capability: id,
-				status: 'inconclusive',
-				runId: doc.runId ?? null,
-				reason: doc.proofInconclusive,
-			};
-		}
-		const verdict = doc.proofRecord?.verdict ?? (doc.ok ? 'pass' : 'fail');
-		return {
-			node: name,
-			capability: id,
-			status: verdict,
-			runId: doc.runId ?? null,
-			why: doc.proofRecord?.why ?? doc.findings?.map((f) => f.message).join('; ') ?? null,
-		};
-	} finally {
-		offStop();
-		try {
-			live.undrain(name);
-		} catch {
-			// Best effort; a drain this process could not lift expires on its own
-			// (`fleet drain` is dated), and the outcome above still names what
-			// happened — an undrain failure is not a reason to hide the result.
-		}
-	}
+export function outcomeOf(node, id, out) {
+	const o = (status, rest) => ({
+		node,
+		capability: id,
+		status,
+		...rest,
+		...(out.undrainFailed ? { undrainFailed: out.undrainFailed } : {}),
+	});
+	if (out.status === 'refused') return o('skipped', { reason: out.reason });
+	const r = out.results[0];
+	// The window never opened: the drain was refused, or the node never went quiet.
+	if (out.status !== 'ran') return o('deferred', { reason: out.reason });
+	const run = { runId: r.metrics.runId ?? null };
+	if (r.status === 'skipped') return o('skipped', { reason: r.reason });
+	if (r.status === 'could-not-look')
+		return o(r.metrics.outcome ?? 'error', { ...run, reason: r.reason });
+	return o(r.status, { ...run, why: r.reason });
 }
 
 /**
- * A NODE PROOF's one attempt (`nodeProof`, 2026-12-11): the capability's own
- * rehearsal script over ssh, not a CI job, so there is no runner to mint and
- * no dispatch race. NO DRAIN: it holds a 256 MiB shared slice beside CI for
- * under a minute, exactly as a real shared declaration sits beside CI, and a
- * drain would wait out every running job for it. The script speaks
- * `prove-job`'s JSON contract and writes the `$proof` itself; `proofSkipped`
- * (the node hosts a slice, or is the backstop) is `skipped`, not a verdict.
+ * One due canary: the catalogue's own test (qualify-canary.mjs) in a window of
+ * its own, inside the run's deadline. The drain wait leaves the proof
+ * PROOF_MIN_MS, and the proof gets what is left, never past it.
  */
-async function runNodeProof(ctx, name, id) {
-	const script = join(dirname(ctx.PROVE_JOB_SCRIPT), capability(id).nodeProof.script);
-	const run = await spawnJsonToFile(process.execPath, [script, '--node', name, '--json'], {
-		timeoutMs: Math.max(1, Math.min(CANARY_TIMEOUT_MS, ctx.deadline.ms - Date.now())),
+async function runCanary(ctx, name, machine, id) {
+	const leftMs = () => ctx.deadline.ms - Date.now();
+	const state = { held: null };
+	const deps = liveDeps({
+		waitMs: () => Math.min(DRAIN_TIMEOUT_MS, leftMs() - PROOF_MIN_MS),
+		scriptMs: () => Math.min(CANARY_TIMEOUT_MS, leftMs()),
 		onChild: (child) => ctx.stop.track(child),
 	});
-	const doc = run.doc;
-	if (doc === null) {
-		return {
+	// A run stopped by a signal lifts this drain on its way out (#198).
+	const offStop = ctx.stop.onStop(() => state.held && deps.undrain(state.held));
+	try {
+		const out = await runQualification({
 			node: name,
-			capability: id,
-			status: 'error',
-			reason: `${capability(id).nodeProof.script} did not produce JSON: ${run.why}`,
-		};
+			machine,
+			manifest: ctx.manifest,
+			tests: [canaryFor(id)],
+			windowMinutes: QUALIFY_WINDOW_MINUTES,
+			earned: ctx.report[name].earned,
+			log: ctx.log,
+			state,
+			deps,
+		});
+		return outcomeOf(name, id, out);
+	} finally {
+		offStop();
 	}
-	if (doc.proofSkipped)
-		return { node: name, capability: id, status: 'skipped', reason: doc.proofSkipped };
-	if (doc.proofInconclusive) {
-		return { node: name, capability: id, status: 'inconclusive', reason: doc.proofInconclusive };
-	}
-	return {
-		node: name,
-		capability: id,
-		status: doc.proofRecord?.verdict ?? (doc.ok ? 'pass' : 'fail'),
-		why: doc.proofRecord?.why ?? doc.findings?.map((f) => f.message).join('; ') ?? null,
-	};
 }
 
 /**
@@ -227,29 +123,10 @@ export async function proveWorkloads(ctx) {
 		const r = report[name];
 		if (!r) continue; // this run could not reach it at all
 		for (const id of workloadGatedCapabilities()) {
-			if (!r.earned.includes(id)) continue; // tool not earned here, this run
-			// A node that declines the canary's own repo (`excludeRepos`) would
-			// never be routed the workload, so a proof there means nothing, and the
-			// canary would drain it for nothing. claw-1/3/5 decline cardtable.
-			// An unnamed repo skips nothing here: prove-job refuses it with the reason.
-			const named = jobProofRepo(id, ctx.manifest.proofRepos);
-			const canaryRepo = named.ok ? named.repo : null;
-			if (canaryRepo && canaryRepo in (m.excludeRepos ?? {})) {
-				outcomes.push({
-					node: name,
-					capability: id,
-					status: 'skipped',
-					reason: `${canaryRepo} is excluded on this node`,
-				});
-				continue;
-			}
-			if (!qualifiesForCanary(id, m)) {
-				outcomes.push({
-					node: name,
-					capability: id,
-					status: 'skipped',
-					reason: `CPU floor not met for the canary (cores=${m.cores ?? 'unmeasured'})`,
-				});
+			if (!holdsLabel(capability(id), m, r.earned)) continue;
+			const skip = canarySkip(id, m, ctx.manifest);
+			if (skip) {
+				outcomes.push({ node: name, capability: id, status: 'skipped', reason: skip });
 				continue;
 			}
 			// A VERDICT ABOUT THE NODE waits out `--due`: a pass is re-proved and a
@@ -271,7 +148,12 @@ export async function proveWorkloads(ctx) {
 					continue;
 				}
 			}
-			due.push({ name, id, passAgeDays: existing?.verdict === 'pass' ? ageDays : null });
+			due.push({
+				name,
+				machine: m,
+				id,
+				passAgeDays: existing?.verdict === 'pass' ? ageDays : null,
+			});
 		}
 	}
 	// MOST URGENT FIRST, AND NONE PAST THE CALLER'S KILL (#198). A new
@@ -283,8 +165,10 @@ export async function proveWorkloads(ctx) {
 	// starts them first if they are then the most urgent. A postponed proof is
 	// a finding only when its pass lapses before the next nightly run could
 	// renew it.
-	due.sort((a, b) => (b.passAgeDays ?? -1) - (a.passAgeDays ?? -1));
-	for (const { name, id, passAgeDays } of due) {
+	// A shadow proof gates nothing, so it takes only the time the enforced ones leave.
+	const quiet = (d) => (workloadProofOf(capability(d.id))?.budget?.shadow ? 1 : 0);
+	due.sort((a, b) => quiet(a) - quiet(b) || (b.passAgeDays ?? -1) - (a.passAgeDays ?? -1));
+	for (const { name, machine, id, passAgeDays } of due) {
 		const leftMs = ctx.deadline.ms - Date.now();
 		if (leftMs < CANARY_MIN_MS) {
 			outcomes.push({
@@ -300,9 +184,7 @@ export async function proveWorkloads(ctx) {
 			});
 			continue;
 		}
-		outcomes.push(
-			capability(id)?.nodeProof ? await runNodeProof(ctx, name, id) : await runCanary(ctx, name, id)
-		);
+		outcomes.push(await runCanary(ctx, name, machine, id));
 	}
 	return outcomes.map(shadowed);
 }
@@ -327,6 +209,14 @@ export function printProveResults(ctx, proveResults) {
 	if (!proveResults.length) return;
 	log('\n── workload canaries (--prove) ──');
 	for (const p of proveResults) {
+		if (p.undrainFailed) {
+			ctx.finding(
+				p.node,
+				'still-drained',
+				`STILL DRAINED after ${p.capability}: ${p.undrainFailed}`
+			);
+			log(`   STILL DRAINED: ${p.node} — ${p.undrainFailed}`);
+		}
 		if (p.status === 'pass') log(`   PASS: ${p.capability}@${p.node} — ${p.why ?? ''}`);
 		else if (p.status === 'fail') {
 			ctx.finding(p.node, 'canary-fail', `${p.capability}: ${p.why ?? 'no reason given'}`);
@@ -364,4 +254,21 @@ export function printProveResults(ctx, proveResults) {
 			log(`   INCONCLUSIVE: ${p.capability}@${p.node} — ${p.reason} (no $proof written)`);
 		} else log(`   ${p.status}: ${p.capability}@${p.node} — ${p.reason ?? p.why ?? ''}`);
 	}
+}
+
+/**
+ * The recorded verdicts that change once every claw's run is counted
+ * (`settledChanges`, workload-gate.ts). Shadow: said, in the log and the
+ * document, and never a finding.
+ */
+export function settleProofs(ctx) {
+	if (!ctx.PROVE) return [];
+	const changes = workloadGatedCapabilities().flatMap((id) =>
+		settledChanges(capability(id), readProofsForCapability(id, { dir: stateDir() }))
+	);
+	for (const c of changes)
+		ctx.log(
+			`   shadow, judged with every claw in: ${c.capability}@${c.node} ${c.recorded} -> ${c.settled} — ${c.why}`
+		);
+	return changes;
 }

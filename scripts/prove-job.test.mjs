@@ -550,7 +550,7 @@ esac
 // --under-own-drain (2026-10-08): bootcamp --prove drains the node for its
 // canary, and prove-job must not then refuse the mint because the node is
 // drained, yet the flag must never bypass someone else's drain.
-test('--under-own-drain: refused with no drain row, or a drain that is not bootcamp’s, before anything is reached', () => {
+test('--under-own-drain: refused with no drain row, or a drain that is not a window’s own, before anything is reached', () => {
 	const f = fixture();
 	try {
 		const none = run(
@@ -568,21 +568,21 @@ test('--under-own-drain: refused with no drain row, or a drain that is not bootc
 			f.env
 		);
 		assert.equal(other.code, 2);
-		assert.match(JSON.parse(other.out).error, /not bootcamp's canary drain/);
+		assert.match(JSON.parse(other.out).error, /not a qualification window's/);
 		assert.deepEqual(f.calls(), [], 'neither a node nor GitHub was reached');
 	} finally {
 		rmSync(f.root, { recursive: true, force: true });
 	}
 });
 
-test('--under-own-drain under bootcamp’s own drain gets past admission (the mint is attempted)', () => {
+test('--under-own-drain under the window’s own drain gets past admission (the mint is attempted)', () => {
 	const f = fixture();
 	try {
 		writeFileSync(
 			join(f.stateDir, 'fleet-drain.json'),
 			JSON.stringify({
 				nodes: {
-					[CLAW]: { kind: 'training', reason: 'fleet bootcamp --prove: taskauto workload canary' },
+					[CLAW]: { kind: 'training', reason: 'fleet qualify: canary-taskauto' },
 				},
 			})
 		);

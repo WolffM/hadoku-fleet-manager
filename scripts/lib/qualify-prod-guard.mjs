@@ -24,7 +24,7 @@
  * subtree the probe could not read with no live process found elsewhere: each
  * is `prod: null`, which every caller treats as "do not take this node".
  *
- * Read-only windows (the disk SMR/SMART checks, no `needsDrain`) load nothing
+ * Read-only windows (the disk SMR/SMART checks, `hold: 'none'`) load nothing
  * and are not refused by this. Disk-onboarding windows (burn-in, bench,
  * node-impact) are judged by {@link onboardingHoldOf} and
  * {@link judgeOnboardingProbe} instead: allowed on a shared-slice host whose

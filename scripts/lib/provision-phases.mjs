@@ -419,26 +419,23 @@ function benchmarkPhase(node, { confirm }) {
 		P(`   · ${verdict.why} — nothing to do`);
 		return { status: 0 };
 	}
+	// ONE DOOR (lib/qualify-playlist.mjs): a node never benchmarked runs the whole
+	// catalogue, and one whose record went stale only the benchmark itself.
+	const what = verdict.action === 'full' ? ['--full'] : ['--only', 'benchmark'];
 	if (!confirm) {
-		P(`   · dry run: would measure (${verdict.why})`);
+		P(`   · dry run: would run \`fleet qualify ${what.join(' ')}\` (${verdict.why})`);
 		return { status: 0 };
 	}
-	P(`   · ${verdict.why} — measuring`);
-	const s = run(process.execPath, [
-		resolve(HERE, 'benchmark-fleet.mjs'),
-		node,
-		'--due',
-		String(BENCHMARK_DUE_DAYS),
-		'--write',
-	]);
+	P(`   · ${verdict.why} — running \`fleet qualify ${what.join(' ')}\``);
+	const s = run(process.execPath, [resolve(HERE, 'qualify-node.mjs'), '--machine', node, ...what]);
 	if (s.status !== 0)
 		return {
 			status: 1,
 			remedy:
-				'benchmark failed or left this node never-measured — its findings above name which. ' +
-				'A node the guard refused to overwrite (a degraded record) needs a rooted capture by ' +
-				'hand: on the node, `sudo sh scripts/benchmark-node.sh > F`, then ' +
-				'`fleet benchmark <node> --from F --write`.',
+				'a test failed or could not look; the output above names which and why. Fix the node, then ' +
+				`re-run only those: \`fleet qualify --machine ${node} --only <test>\`. A benchmark refused as ` +
+				'a degraded record needs a rooted capture by hand: on the node, ' +
+				'`sudo sh scripts/benchmark-node.sh > F`, then `fleet benchmark <node> --from F --write`.',
 		};
 	return { status: 0 };
 }

@@ -1,0 +1,107 @@
+# THE GENERAL CI CANARY: one ordinary CI job, the same work every time, run on
+# ONE claw chosen by the dispatcher. It is the job proof of `hadoku-builder`
+# (capability-registry-label.ts), the label every ordinary job routes on, and a
+# test of the catalogue: `fleet qualify --machine <claw> --only canary-hadoku-builder`.
+#
+# Why (2026-12-25): every other canary proves a special label. A claw whose
+# clock was stuck at 1.4 GHz passed all of the ones it holds and then ran two
+# ordinary jobs into their time limits.
+#
+# THE WORK IS PINNED so claws, and one claw's months, compare: this repo's src
+# suite at one commit, whatever the branch holds now, then one Playwright
+# version driving a page. Both were checked against a clock 60 and 365 days
+# ahead, so the pinned suite does not rot by date. Moving either pin makes old
+# timings incomparable: move them together, then re-run it on every claw.
+#
+# Dispatch only, read-only, no report: `fleet prove-job` reads the run.
+name: CI canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs_on:
+        description: JSON label array for the job
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  PLAYWRIGHT_VERSION: 1.65.2
+
+jobs:
+  canary:
+    name: general CI (canary)
+    runs-on: ${{ fromJSON(inputs.runs_on || vars.CI_RUNNER) }}
+    timeout-minutes: 25
+    steps:
+      - name: Widen a workspace an earlier sparse checkout narrowed
+        run: if [ -d .git ]; then git config --local core.sparseCheckout false; fi
+
+      - uses: actions/checkout@v6
+        with:
+          ref: b82d13ff22440ce5450a283d1c963e984bbda677
+
+      - uses: WolffM/hadoku-actions/setup-pnpm@v1
+        id: pnpm
+        with:
+          node-version: '24.22.2'
+          vault-key: ${{ secrets.KEY_SERVICE_FLEET_MANAGER }}
+
+      - name: Install
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.pnpm.outputs.npm-token }}
+        run: pnpm install --frozen-lockfile
+
+      - name: The suite (typecheck, build, src tests)
+        run: |
+          t=$(date +%s)
+          pnpm run build
+          pnpm run test:src
+          echo "SUITE_S=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
+
+      # Its own directory: the pinned checkout declares no Playwright.
+      - name: Install the browser
+        run: |
+          mkdir -p "$RUNNER_TEMP/canary" && cd "$RUNNER_TEMP/canary"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --only-shell chromium
+
+      - name: The browser
+        run: |
+          cd "$RUNNER_TEMP/canary"
+          cat > canary.mjs <<'JS'
+          import { chromium } from 'playwright';
+          const t = Date.now();
+          const browser = await chromium.launch();
+          for (let i = 0; i < 5; i++) {
+            const page = await browser.newPage();
+            await page.setContent('<button id="go">go</button><ul id="list"></ul>');
+            await page.evaluate(() => {
+              document.querySelector('#go').addEventListener('click', () => {
+                const list = document.querySelector('#list');
+                for (let n = 0; n < 5000; n++) {
+                  const li = document.createElement('li');
+                  li.textContent = `row ${(n * 7919) % 5000}`;
+                  list.append(li);
+                }
+                [...list.children]
+                  .sort((a, b) => a.textContent.localeCompare(b.textContent))
+                  .forEach((li) => list.append(li));
+              });
+            });
+            await page.click('#go');
+            const rows = await page.locator('#list li').count();
+            if (rows !== 5000) throw new Error(`the page drew ${rows} of 5000 rows`);
+            const shot = await page.screenshot({ fullPage: true });
+            if (shot.length < 10_000) throw new Error(`the screenshot is ${shot.length} bytes`);
+            await page.close();
+          }
+          await browser.close();
+          const secs = ((Date.now() - t) / 1000).toFixed(1);
+          console.log(`ci-canary ok suite=${process.env.SUITE_S}s browser=${secs}s`);
+          JS
+          node canary.mjs

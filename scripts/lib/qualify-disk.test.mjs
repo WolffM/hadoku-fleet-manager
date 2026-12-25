@@ -50,8 +50,8 @@ void test('every disk test meets the qualify contract, and none is in the nightl
 	assert.ok(
 		!QUALIFY_TESTS.some((t) => t.id.startsWith('disk-smr') || t.id.startsWith('disk-smart'))
 	);
-	assert.ok(!diskTests().some((t) => t.needsDrain), 'the read-only checks drain nothing');
-	assert.equal(burnin.needsDrain, true);
+	assert.ok(!diskTests().some((t) => t.hold !== 'none'), 'the read-only checks drain nothing');
+	assert.equal(burnin.hold, 'node');
 });
 
 void test('candidates: never the root disk, never an empty card-reader slot', () => {

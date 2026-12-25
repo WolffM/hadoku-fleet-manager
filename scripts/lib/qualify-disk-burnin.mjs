@@ -302,8 +302,8 @@ export function makeBurninTest({
 	const chunkBytes = chunkMb * MB;
 	return {
 		id: 'disk-burnin',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'disk',
+		hold: 'node',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: budgetMinutes + 5,

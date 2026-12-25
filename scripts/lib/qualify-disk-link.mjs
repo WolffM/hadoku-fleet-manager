@@ -25,7 +25,7 @@
  * pattern count: a boot's `SATA link up` and `configured for UDMA/133` are not
  * errors, and an empty port's `SATA link down` names no device.
  *
- * The standalone test (`fleet qualify --disks`) reads the current boot. Each
+ * The standalone test (`fleet qualify --only disk`) reads the current boot. Each
  * onboarding step that touches a disk (wipe, burn-in, bench, node-impact)
  * reads only its own window (`sinceSec`).
  */
@@ -266,8 +266,8 @@ export function rejectionOf(serial, link, step) {
 export function makeLinkTest({ rejected = {} } = {}) {
 	return {
 		id: 'disk-link',
-		track: 'qualify',
-		needsDrain: false,
+		group: 'disk',
+		hold: 'none',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: 3,

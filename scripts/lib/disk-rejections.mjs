@@ -11,7 +11,7 @@
  * never un-rejected by a later pass; remove its entry by hand (with the reason
  * in the commit or issue that says why) to let it be onboarded again.
  *
- * Readers: `fleet qualify --disks` (disk-link lists it as rejected),
+ * Readers: `fleet qualify --only disk` (disk-link lists it as rejected),
  * storage-format and garage-layout (`qualifiedFor` / `diskQualified` refuse
  * it). SOLE WRITER: this module (f3-one-writer.json). A missing file is an
  * empty record; an UNREADABLE one is said and never overwritten.

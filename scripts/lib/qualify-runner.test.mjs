@@ -44,8 +44,8 @@ function rig({
 				};
 			return { ok: true, stdout: 'ok\n' };
 		},
-		proveJob: async (args) => {
-			calls.push(['proveJob', ...args]);
+		runScript: async (script, args) => {
+			calls.push([script, ...args]);
 			return {
 				doc: {
 					ok: true,
@@ -71,8 +71,8 @@ function rig({
 
 const T = (id, run, extra = {}) => ({
 	id,
-	track: 'qualify',
-	needsDrain: true,
+	group: 'stress',
+	hold: 'node',
 	runsAs: 'ci',
 	ttlDays: 21,
 	minutes: 10,
@@ -115,12 +115,12 @@ void test('one qualification at a time, fleet-wide', () => {
 		'claw-other': { kind: 'training', reason: `${QUALIFY_DRAIN_REASON_PREFIX} concurrency-ramp` },
 	};
 	assert.match(refusal({ node: NODE, machine: CLAW, drains }), /claw-other is being qualified now/);
-	// A bootcamp canary elsewhere is not a qualification.
+	// Another kind of drain elsewhere is not a qualification.
 	assert.equal(
 		refusal({
 			node: NODE,
 			machine: CLAW,
-			drains: { x: { kind: 'training', reason: 'fleet bootcamp --prove: jdk21' } },
+			drains: { x: { kind: 'training', reason: 'fleet bootcamp: idle measurement: cargo-bevy' } },
 		}),
 		null
 	);
@@ -136,7 +136,7 @@ void test('a window that drains nothing runs while another node is being qualifi
 	const r = rig({ drains: { ...held } });
 	const out = await go(r, [
 		T('disk-smr', async (ctx) => (await ctx.exec('true'), { status: 'pass', reason: 'cmr' }), {
-			needsDrain: false,
+			hold: 'none',
 		}),
 	]);
 	assert.equal(out.status, 'ran', out.reason);
@@ -170,7 +170,7 @@ void test('an empty playlist is could-not-look, never a pass, and drains nothing
 
 void test('a test that breaks the contract stops the window before it opens', async () => {
 	const r = rig();
-	const out = await go(r, [{ id: 'Bad Id', track: 'qualify', run: () => {} }]);
+	const out = await go(r, [{ id: 'Bad Id', group: 'stress', run: () => {} }]);
 	assert.equal(out.status, 'could-not-look');
 	assert.match(
 		out.reason,
@@ -285,7 +285,7 @@ void test('mintJob runs `count` real jobs on this node under the window, recordi
 			return { status: 'pass', reason: 'x' };
 		}),
 	]);
-	const proves = r.calls.filter((c) => c[0] === 'proveJob');
+	const proves = r.calls.filter((c) => c[0] === 'prove-job.mjs');
 	assert.equal(proves.length, 3);
 	for (const p of proves) {
 		assert.equal(p[p.indexOf('--node') + 1], NODE);
@@ -418,7 +418,7 @@ void test('--next: a drained node is skipped, and nothing runs while another qua
 void test('a window of read-only tests drains nothing and still runs them', async () => {
 	const r = rig();
 	const out = await go(r, [
-		T('disk-check', async () => ({ status: 'pass', reason: 'read only' }), { needsDrain: false }),
+		T('disk-check', async () => ({ status: 'pass', reason: 'read only' }), { hold: 'none' }),
 	]);
 	assert.equal(out.status, 'ran');
 	assert.deepEqual(
@@ -429,7 +429,7 @@ void test('a window of read-only tests drains nothing and still runs them', asyn
 	// The refusals still apply: a backstop is refused even for a read.
 	const b = await go(
 		rig(),
-		[T('d', async () => ({ status: 'pass', reason: 'x' }), { needsDrain: false })],
+		[T('d', async () => ({ status: 'pass', reason: 'x' }), { hold: 'none' })],
 		{
 			machine: { role: 'backstop' },
 		}
@@ -510,20 +510,12 @@ void test('a read-only window on a prod node still runs: it loads and drains not
 	const r = rig({ hosting: { prod: true, why: 'live tenant' } });
 	const out = await go(
 		r,
-		[T('disk-smr', async () => ({ status: 'pass', reason: 'cmr' }), { needsDrain: false })],
+		[T('disk-smr', async () => ({ status: 'pass', reason: 'cmr' }), { hold: 'none' })],
 		{ prod: 'claw-fixture hosts prod work (cardtable; shared)' }
 	);
 	assert.equal(out.status, 'ran', out.reason);
 	assert.deepEqual(r.observed, [], 'a read-only window has no reason to look');
 	assert.ok(!r.calls.some(([c]) => c === 'drain'));
-	assert.equal(
-		refusal({ node: NODE, machine: CLAW, drains: {}, drainsNode: false, prod: 'x' }),
-		null
-	);
-	assert.equal(
-		refusal({ node: NODE, machine: CLAW, drains: {}, drainsNode: true, prod: 'x' }),
-		'x'
-	);
 });
 
 void test('--next skips a node the fleet data names as prod work, and says so', () => {
@@ -554,4 +546,63 @@ void test('--next skips a node the fleet data names as prod work, and says so', 
 		all.skipped.map((s) => s.node),
 		['claw-a', 'claw-b']
 	);
+});
+
+// ── one selection, any claw (2026-12-25): each test's hold decides ───────────
+
+void test('a hosting claw runs the ci-hold tests of a mixed selection and skips the node-hold ones', async () => {
+	const r = rig({ hosting: { prod: true, why: 'claw-fixture runs prod work' } });
+	const ran = [];
+	const mk = (id, hold) =>
+		T(id, async () => (ran.push(id), { status: 'pass', reason: 'ok' }), { hold });
+	const out = await go(r, [mk('ramp', 'node'), mk('canary-x', 'ci'), mk('read', 'none')]);
+	assert.equal(out.status, 'ran', out.reason);
+	assert.deepEqual(ran, ['canary-x', 'read']);
+	assert.deepEqual(
+		out.results.map((x) => [x.id, x.status]),
+		[
+			['ramp', 'skipped'],
+			['canary-x', 'pass'],
+			['read', 'pass'],
+		],
+		'the results keep the asked order'
+	);
+	assert.match(out.results[0].reason, /runs prod work; a qualification never drains/);
+	const drain = r.calls.find((c) => c[0] === 'drain');
+	assert.doesNotMatch(drain[3], /ramp/, 'the drain names what runs under it');
+});
+
+void test('a hosting read that failed keeps a node-hold test off as could-not-look, never skipped', async () => {
+	const r = rig({ hosting: { prod: null, why: 'timed out' } });
+	const ok = async () => ({ status: 'pass', reason: 'ok' });
+	const out = await go(r, [T('ramp', ok), T('read', ok, { hold: 'none' })]);
+	assert.deepEqual(
+		out.results.map((x) => x.status),
+		['could-not-look', 'pass']
+	);
+});
+
+void test('ci-hold tests never read the hosting.slice, and the backstop takes only tests declared for it', async () => {
+	const ok = async () => ({ status: 'pass', reason: 'ok' });
+	const r = rig({ hosting: { prod: true, why: 'live tenant' } });
+	assert.equal((await go(r, [T('c', ok, { hold: 'ci' })])).status, 'ran');
+	assert.deepEqual(r.observed, []);
+	const backstop = { machine: { role: 'backstop' } };
+	const c = T('c', ok, { hold: 'ci', onBackstop: true });
+	assert.equal((await go(rig(), [c], backstop)).status, 'ran');
+	assert.equal((await go(rig(), [c, T('ramp', ok)], backstop)).status, 'refused');
+});
+
+void test('a test that does not apply is skipped with its reason; nothing left is a refusal', async () => {
+	const ok = async () => ({ status: 'pass', reason: 'ok' });
+	const no = T('jdk', ok, {
+		hold: 'ci',
+		appliesTo: ({ earned }) => (earned.includes('jdk21') ? null : 'jdk21 is not earned'),
+	});
+	const r = rig();
+	const out = await go(r, [no]);
+	assert.equal(out.status, 'refused');
+	assert.match(out.reason, /jdk21 is not earned/);
+	assert.deepEqual(r.calls, []);
+	assert.equal((await go(rig(), [no], { earned: ['jdk21'] })).status, 'ran');
 });

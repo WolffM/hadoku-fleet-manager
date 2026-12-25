@@ -232,5 +232,15 @@ test('benchmark-fleet.mjs writes no manifest tree, so it has nothing left to for
 		/writeFileSync\([^)]*JSON\.stringify\(/,
 		'a raw JSON.stringify write is back — that is exactly what #12 was'
 	);
-	assert.match(src, /writeFacet\('benchmark'/, 'the benchmark record must go through writeFacet');
+	assert.match(
+		src,
+		/await keepBenchmarks\(/,
+		'the benchmark record has one write, lib/benchmark-record.mjs'
+	);
+	const record = readFileSync(new URL('./benchmark-record.mjs', import.meta.url), 'utf8');
+	assert.match(
+		record,
+		/writeFacet\('benchmark'/,
+		'the benchmark record must go through writeFacet'
+	);
 });

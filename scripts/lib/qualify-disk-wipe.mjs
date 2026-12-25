@@ -173,8 +173,8 @@ export function makeWipeTest({ serial }) {
 	assertSerial(serial);
 	return {
 		id: 'disk-wipe',
-		track: 'qualify',
-		needsDrain: false,
+		group: 'disk',
+		hold: 'none',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: 5,

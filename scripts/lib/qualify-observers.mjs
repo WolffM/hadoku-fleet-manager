@@ -440,8 +440,8 @@ const tail = (r) =>
 export function makeObserversTest({ counters = COUNTERS } = {}) {
 	return {
 		id: 'busy-counters',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'stress',
+		hold: 'node',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: 6,

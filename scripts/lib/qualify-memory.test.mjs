@@ -57,7 +57,7 @@ void test('tmpfs-headroom meets the test contract and runs as ci', () => {
 	assert.deepEqual(validateTest(tmpfsTest), []);
 	assert.equal(tmpfsTest.id, 'tmpfs-headroom');
 	assert.equal(tmpfsTest.runsAs, 'ci');
-	assert.equal(tmpfsTest.needsDrain, true);
+	assert.equal(tmpfsTest.hold, 'node');
 });
 
 // ── the fill target ────────────────────────────────────────────────────────

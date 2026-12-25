@@ -199,7 +199,9 @@ export function healthStep(stored, { capabilities = null, nowMs = Date.now() } =
  * was due is the bug.
  *
  *   none     the node is not due — the step is DONE, and a re-run does nothing
- *   measure  the node is due, never measured, or its record is unreadable
+ *   full     the node was never measured, or its record is unreadable: it runs
+ *            the whole test catalogue (`fleet qualify --full`)
+ *   measure  its record is stale: the benchmark alone
  *   fail     the report could not be READ. "I could not look" is never
  *            "nothing is wrong": a step that skipped on an unparseable report
  *            would silently stop measuring the fleet and report green.
@@ -234,12 +236,9 @@ export function benchmarkStep(report, node) {
 	const due = report.due.map(name);
 	const never = (report.coverage?.never ?? []).map(name);
 	const stale = (report.coverage?.stale ?? []).map(name);
-	if (due.includes(node)) return { action: 'measure', why: 'the node is DUE' };
 	if (never.includes(node))
-		return {
-			action: 'measure',
-			why: 'the node has no usable benchmark record (never / unreadable)',
-		};
+		return { action: 'full', why: 'the node has never been benchmarked (no usable record)' };
+	if (due.includes(node)) return { action: 'measure', why: 'the node is DUE' };
 	if (stale.includes(node)) return { action: 'measure', why: 'the stored record is STALE' };
 	return {
 		action: 'none',
@@ -447,8 +446,8 @@ export const ONBOARDING_STEPS = [
 	{
 		id: 'benchmark',
 		kind: 'spawn',
-		script: 'benchmark-fleet.mjs',
-		why: 'the ci:fleet-benchmark freshness window, so the first night is not a page',
+		script: 'qualify-node.mjs',
+		why: 'a new node runs the whole test catalogue (fleet qualify --full); a stale one is re-measured, so the first night is not a page',
 	},
 	{
 		id: 'health',

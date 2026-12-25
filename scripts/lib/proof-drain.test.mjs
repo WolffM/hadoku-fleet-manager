@@ -2,24 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-	canaryPlan,
 	MEASURE_DRAIN_REASON_PREFIX,
-	OWN_DRAIN_REASON_PREFIX,
 	proofDrainState,
+	QUALIFY_DRAIN_REASON_PREFIX,
 	underIdleHold,
 } from './proof-drain.mjs';
 
-const own = { kind: 'training', reason: `${OWN_DRAIN_REASON_PREFIX} jdk21 workload canary` };
-
-test('a busy node is drained and waited for, never skipped (claw-4/8/9 on 2026-10-08)', () => {
-	assert.deepEqual(canaryPlan({ alreadyDrained: false, busy: 2 }), { action: 'drain' });
-	assert.deepEqual(canaryPlan({ alreadyDrained: false, busy: 0 }), { action: 'drain' });
-});
-
-test('someone else’s drain, or an unreachable node, is still a skip', () => {
-	assert.equal(canaryPlan({ alreadyDrained: true, busy: 0 }).action, 'skip');
-	assert.equal(canaryPlan({ alreadyDrained: false, busy: null }).action, 'skip');
-});
+const own = { kind: 'training', reason: `${QUALIFY_DRAIN_REASON_PREFIX} canary-jdk21` };
 
 test('under its own canary drain, prove-job sees the node as undrained and can mint', () => {
 	assert.deepEqual(proofDrainState(own, true), { drained: false });
@@ -41,19 +30,6 @@ test('the flag is a claim the drain file must back, not a bypass', () => {
 		'error' in proofDrainState(undefined, true),
 		'no drain at all: the canary is unprotected'
 	);
-});
-
-// The live drain → prove-job path cannot run in a fixture (it drains a real
-// node over ssh), so the two links that make it work are guarded at the
-// source: bootcamp passes the flag, and drains with the reason the flag checks.
-test('bootcamp passes --under-own-drain and drains with the reason prove-job accepts', async () => {
-	const { readFileSync } = await import('node:fs');
-	// Moved to lib/bootcamp-canary.mjs (wave 5p lane D): bootcamp.mjs hands its
-	// flags and run-scoped state into `runCanary` through `ctx`.
-	const src = readFileSync(new URL('./bootcamp-canary.mjs', import.meta.url), 'utf8');
-	assert.match(src, /PROVE_JOB_SCRIPT,[^\]]*'--under-own-drain'/);
-	assert.match(src, /reason: `\$\{OWN_DRAIN_REASON_PREFIX\} \$\{id\} workload canary`/);
-	assert.match(src, /canaryPlan\(\{ alreadyDrained, busy \}\)/);
 });
 
 // ── underIdleHold: the drain around an IDLE-ONLY measurement (2026-10-10) ────

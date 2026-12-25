@@ -162,7 +162,7 @@ void test('reboot-requalify meets the test contract, runs as admin and needs the
 	assert.deepEqual(validateTest(rebootTest), []);
 	assert.equal(rebootTest.id, 'reboot-requalify');
 	assert.equal(rebootTest.runsAs, 'admin');
-	assert.equal(rebootTest.needsDrain, true);
+	assert.equal(rebootTest.hold, 'node');
 	// The test's budget covers the whole wait it may do, or the runner cuts it short.
 	assert.ok(rebootTest.minutes * 60_000 > BOOT_TIMEOUT_MS + SERVICES_TIMEOUT_MS);
 });

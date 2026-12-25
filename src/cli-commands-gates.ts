@@ -27,11 +27,13 @@ export const commandsGates: Record<string, Command> = {
 		flags: [
 			'--json',
 			'--dry-run',
+			'--list',
+			'--full',
+			'--only=',
 			'--next',
 			'--machine=',
 			'--seed-baselines',
 			'--write',
-			'--disks',
 			'--burn-in=',
 			'--wipe=',
 			'--disk-bench',
@@ -40,8 +42,9 @@ export const commandsGates: Record<string, Command> = {
 			'--minutes=',
 		],
 		summary:
-			'hold ONE node out of service and run the qualification playlist against it (--dry-run: drain nothing;' +
-			' --disks: the storage SMR/SMART/link checks; --wipe <serial> --confirm: clear an old filesystem;' +
+			'run tests from the one catalogue on ONE node, holding it out of service when they need it (--list: every test;' +
+			' --full: the first-benchmark batch; --only <tests or groups>: any part of it; --dry-run: drain nothing;' +
+			' --wipe <serial> --confirm: clear an old filesystem;' +
 			' --disk-bench / --node-impact: the zone bench and the node soak;' +
 			' --burn-in <serial> --confirm: burn one disk in)',
 	},

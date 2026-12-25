@@ -352,8 +352,8 @@ export function makeIoTest({
 	const boundSec = runBoundSec({ segments, segmentDeadlineSec, randSec });
 	return {
 		id: 'disk-sync-writes',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'stress',
+		hold: 'node',
 		runsAs: 'ci',
 		ttlDays: QUALIFY_TTL_DAYS,
 		minutes: Math.ceil(boundSec / 60) + 3,

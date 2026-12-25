@@ -356,8 +356,8 @@ export function makeRebootTest({
 } = {}) {
 	return {
 		id: 'reboot-requalify',
-		track: 'qualify',
-		needsDrain: true,
+		group: 'stress',
+		hold: 'node',
 		runsAs: 'admin',
 		ttlDays: QUALIFY_TTL_DAYS,
 		// The boot wait and the services wait, plus the reads either side.

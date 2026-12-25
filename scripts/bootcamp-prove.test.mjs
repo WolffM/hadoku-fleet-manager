@@ -63,7 +63,9 @@ function proveFixture({ cores = 8, excludeRepos, extraClaw = false, busy = null 
 						minFreeMb: 1024,
 						cores,
 						ramGb: 8, // below JDK21_MIN_INSTALLED_MB (12 GiB) — no install attempt
-						...(excludeRepos ? { excludeRepos } : {}),
+						// General CI's own canary applies to every claw; these tests are
+						// about jdk21's, so the fixture declines its repo (`proved` drops it).
+						excludeRepos: { 'WolffM/hadoku-fleet-manager': 'fixture', ...excludeRepos },
 					},
 					// A second claw, so the real drain-node capacity guard lets CLAW go.
 					...(extraClaw
@@ -131,6 +133,9 @@ function proveFixture({ cores = 8, excludeRepos, extraClaw = false, busy = null 
 	};
 }
 
+/** A run's outcomes for the capability under test. */
+const proved = (out) => JSON.parse(out).prove.filter((p) => p.capability === 'jdk21');
+
 test('--prove is OFF by default — no CPU check, no $proof read, no canary, byte-identical to before this wave', () => {
 	const f = proveFixture({ cores: 4 });
 	try {
@@ -149,7 +154,7 @@ test("--prove skips an undersized node's canary on the CPU floor — one probe, 
 	try {
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--json'], f.env);
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
+		const doc = { prove: proved(r.out) };
 		assert.deepEqual(doc.prove, [
 			{
 				node: CLAW,
@@ -189,7 +194,7 @@ test('--prove --due <n> skips a node with an existing FRESH pass — "not due ye
 		);
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--due', '30', '--json'], f.env);
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
+		const doc = { ...JSON.parse(r.out), prove: proved(r.out) };
 		assert.equal(doc.prove.length, 1);
 		assert.equal(doc.prove[0].status, 'not-due');
 		assert.match(doc.prove[0].reason, /last pass .* \(1\.0\/30d\)/);
@@ -220,7 +225,7 @@ test('--prove waits out --due after a FAIL too, so a failing node is not drained
 		);
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--json'], f.env);
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
+		const doc = { ...JSON.parse(r.out), prove: proved(r.out) };
 		assert.equal(doc.prove[0].status, 'not-due');
 		assert.match(doc.prove[0].reason, /last fail .* \(3\.0\/25d\)/);
 		assert.deepEqual(f.calls(), ['PROBE']);
@@ -249,7 +254,7 @@ test('--prove retries at once after an ERROR: it says nothing about the node, so
 			{ dir: f.stateDir }
 		);
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--due', '25', '--json'], f.env);
-		const doc = JSON.parse(r.out);
+		const doc = { ...JSON.parse(r.out), prove: proved(r.out) };
 		assert.notEqual(doc.prove[0].status, 'not-due', JSON.stringify(doc.prove));
 	} finally {
 		rmSync(f.root, { recursive: true, force: true });
@@ -264,7 +269,7 @@ test("--prove skips a node that excludes the canary's repo — never drained for
 	try {
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--json'], f.env);
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
+		const doc = { prove: proved(r.out) };
 		assert.deepEqual(doc.prove, [
 			{
 				node: CLAW,
@@ -330,71 +335,18 @@ test('a SHADOW proof (cargo-bevy) reports its failure as shadow-fail, which is n
 	assert.ok(lines.some((l) => /shadow-fail: cargo-bevy@claw-6 — over budget/.test(l)));
 });
 
-// ── the canary's capture is file-based, not a pipe (F6, #33) ───────────────
-//
-// `runCanary` is not exported from the CLI; since wave 5p lane D it lives in
-// `scripts/lib/bootcamp-canary.mjs` (bootcamp.mjs passes its flags and
-// run-scoped state in through `ctx`), and the comment above this block
-// already explains why a real drain + a real prove-job subprocess is not
-// re-driven from this fixture: it would stand up a second copy of that
-// machinery. The CORRECTNESS of the file-vs-pipe fix is proven directly
-// against the shared helper in `spawn-json.test.mjs` ("a large document
-// survives whole"); this is the TOPOLOGY half — that `runCanary` actually
-// calls through that helper, with the same argv and ceiling the old
-// `execFileSync` call used, so a revert to the pipe-capturing shape is caught
-// here even though no fixture drives a real canary this big.
-test('the canary reads fleet prove-job through spawnJsonToFile, not a pipe', () => {
+// The canary itself is a test of the catalogue: `qualify-catalogue.test.mjs`
+// covers what it asks and how its answer maps to an outcome, and
+// `qualify-runner.test.mjs` the drain around it. What is left to guard here is
+// that this pass has no second copy of either.
+test('the prove pass runs catalogue canaries through the one runner, inside the deadline', () => {
 	const src = readFileSync(join(SCRIPTS, 'lib', 'bootcamp-canary.mjs'), 'utf8');
-	assert.match(src, /import \{ spawnJsonToFile \} from '\.\/spawn-json\.mjs';/);
-	assert.ok(
-		!src.includes("from 'node:child_process'"),
-		'execFileSync is no longer imported at all'
-	);
-	const canary = src.slice(
-		src.indexOf('async function runCanary'),
-		src.indexOf('async function proveWorkloads')
-	);
-	assert.doesNotMatch(
-		canary,
-		/execFileSync\(/,
-		'the prove-job spawn must not go back to a pipe-capturing execFileSync call'
-	);
-	assert.match(
-		canary,
-		/spawnJsonToFile\(\s*process\.execPath,\s*\[ctx\.PROVE_JOB_SCRIPT, '--node', name, '--capability', id, '--json', '--under-own-drain'\],\s*\{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadline\.ms - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),\s*\}\s*\)/,
-		"the same argv, the 45-minute ceiling cut to the caller's kill (#198), and the child tracked by the run stop"
-	);
+	assert.match(src, /await runQualification\(\{/);
+	assert.match(src, /tests: \[canaryFor\(id\)\]/);
+	assert.doesNotMatch(src, /child_process|spawnJsonToFile|waitUntilDrained|prove-job\.mjs'/);
 	assert.match(src, /export const CANARY_TIMEOUT_MS = 45 \* 60_000;/);
-	assert.match(
-		canary,
-		/doc === null/,
-		'parseable stdout — not the exit code — decides the outcome'
-	);
-});
-
-test("a NODE proof (service-host) runs the registry's script with no drain and no --under-own-drain", () => {
-	const src = readFileSync(new URL('./lib/bootcamp-canary.mjs', import.meta.url), 'utf8');
-	const nodeProof = src.slice(
-		src.indexOf('async function runNodeProof'),
-		src.indexOf('async function', src.indexOf('async function runNodeProof') + 1)
-	);
-	assert.match(
-		nodeProof,
-		/spawnJsonToFile\(process\.execPath, \[script, '--node', name, '--json'\], \{\s*timeoutMs: Math\.max\(1, Math\.min\(CANARY_TIMEOUT_MS, ctx\.deadline\.ms - Date\.now\(\)\)\),\s*onChild: \(child\) => ctx\.stop\.track\(child\),/,
-		'the same ceiling and stop tracking as a job canary'
-	);
-	assert.doesNotMatch(
-		nodeProof,
-		/\b(?:drain|undrain|waitUntilDrained|isDrained)\(|--under-own-drain/,
-		'it holds a 256 MiB slice beside CI for under a minute; a drain would wait out every job'
-	);
-	assert.match(nodeProof, /doc\.proofSkipped/, 'a skip is not a verdict');
-	assert.match(
-		src,
-		/capability\(id\)\?\.nodeProof \? await runNodeProof\(ctx, name, id\) : await runCanary\(ctx, name, id\)/
-	);
-	const fail = { node: 'claw-1', capability: 'service-host', status: 'fail', why: 'x' };
-	assert.equal(shadowed(fail).status, 'shadow-fail', "service-host's nodeProof budget is shadow");
+	assert.match(src, /scriptMs: \(\) => Math\.min\(CANARY_TIMEOUT_MS, leftMs\(\)\)/);
+	assert.match(src, /onChild: \(child\) => ctx\.stop\.track\(child\)/);
 });
 
 // ── the caller's kill time (#198) ───────────────────────────────────────────
@@ -426,7 +378,7 @@ test('HADOKU_KILL_AT_MS: a due canary too close to the kill is postponed, never 
 		await writeProof(proofAt('error', 1), { dir: f.stateDir });
 		const r = run(['--machine', CLAW, '--no-push', '--prove', '--json'], killSoon(f.env));
 		assert.equal(r.code, 0, `${r.out}\n${r.err}`);
-		const [p] = JSON.parse(r.out).prove;
+		const [p] = proved(r.out);
 		assert.equal(p.status, 'postponed');
 		assert.match(
 			p.reason,
@@ -452,7 +404,7 @@ test('HADOKU_KILL_AT_MS: postponing a pass that lapses before the next run IS a 
 			killSoon(f.env)
 		);
 		assert.equal(r.code, 1, `${r.out}\n${r.err}`);
-		const doc = JSON.parse(r.out);
+		const doc = { ...JSON.parse(r.out), prove: proved(r.out) };
 		assert.equal(doc.prove[0].status, 'postponed');
 		assert.equal(doc.prove[0].lapsing, true);
 		assert.ok(doc.findings.some((x) => x.kind === 'canary-postponed' && x.node === CLAW));
@@ -483,7 +435,7 @@ test('killed mid-canary, bootcamp lifts the canary drain and exits 143 (#198)', 
 			assert.ok(Date.now() < deadline, 'bootcamp never drained the canary node');
 			await new Promise((r) => setTimeout(r, 25));
 		}
-		assert.match(drained().reason, /jdk21 workload canary/);
+		assert.match(drained().reason, /^fleet qualify: canary-jdk21 /);
 		child.kill('SIGTERM');
 		assert.equal(await exited, 143);
 		assert.ok(!drained(), 'a killed bootcamp left the canary node drained');

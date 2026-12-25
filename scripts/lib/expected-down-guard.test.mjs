@@ -185,6 +185,11 @@ const EXEMPT = new Map([
 			'the fact actually being provisioned.',
 	],
 	[
+		'qualify-node.mjs',
+		'reads its node only through lib/qualify-live.mjs `liveDeps().runOn`, which asks ' +
+			'deferralFor for every caller and says the drain behind an unreachable node.',
+	],
+	[
 		'seed-node-cache.mjs',
 		'A WRITE operation. Invoked either by an operator directly, or by ' +
 			"`provision-fleet`'s onboarding chain scoped to the ONE node it is " +
