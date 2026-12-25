@@ -69,3 +69,13 @@ void test('an unread repo keeps its limits, a vanished one goes, a torn file is 
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+void test('a run that read no repo keeps the last record', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'time-limits-none-'));
+	const limits = { r: [{ name: 'ci', minutes: 5 }] };
+	assert.equal((await writeJobTimeLimits(dir, limits, [], '2026-12-25T00:00:00Z')).ok, true);
+	assert.equal((await writeJobTimeLimits(dir, {}, [], '2026-12-26T00:00:00Z')).ok, false);
+	const read = readJobTimeLimits(dir);
+	assert.deepEqual(read.ok && read.doc?.repos, limits);
+	rmSync(dir, { recursive: true, force: true });
+});

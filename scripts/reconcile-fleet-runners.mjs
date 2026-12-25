@@ -396,20 +396,6 @@ async function main() {
 		}
 	);
 
-	// --- job time limits ------------------------------------------------------
-	// Each job's own `timeout-minutes`, from the same bodies, for the
-	// dispatcher's time-limit check (src/runners/time-limit.ts).
-	const bodies = [...workflowBodies];
-	const limitsWritten = await writeJobTimeLimits(
-		stateDir(),
-		Object.fromEntries(
-			bodies.filter(([, b]) => b.ok).map(([name, b]) => [name, deriveTimeLimits(b.files)])
-		),
-		bodies.filter(([, b]) => !b.ok).map(([name]) => name),
-		new Date().toISOString()
-	);
-	if (!limitsWritten.ok) log(`job time limits not recorded: ${limitsWritten.reason}`);
-
 	const repos = [...desired.keys()].filter((r) => !ONLY_REPO || r === ONLY_REPO);
 	const retiredScoped = retired.filter((r) => !ONLY_REPO || r.repo === ONLY_REPO);
 
@@ -431,6 +417,21 @@ async function main() {
 				'NOTHING is covered. A reconciler with nothing to reconcile has not verified anything.'
 		);
 	}
+
+	// --- job time limits ------------------------------------------------------
+	// Each job's own `timeout-minutes`, from the same bodies, for the
+	// dispatcher's time-limit check (src/runners/time-limit.ts). After the
+	// nothing-covered refusals above: a run that looked at nothing records nothing.
+	const bodies = [...workflowBodies];
+	const limitsWritten = await writeJobTimeLimits(
+		stateDir(),
+		Object.fromEntries(
+			bodies.filter(([, b]) => b.ok).map(([name, b]) => [name, deriveTimeLimits(b.files)])
+		),
+		bodies.filter(([, b]) => !b.ok).map(([name]) => name),
+		new Date().toISOString()
+	);
+	if (!limitsWritten.ok) log(`job time limits not recorded: ${limitsWritten.reason}`);
 
 	log(`Enumerating runners on ${repos.length + retiredScoped.length} repos...`);
 	const probeList = [...repos, ...retiredScoped.map((r) => r.repo)];

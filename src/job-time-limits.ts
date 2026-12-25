@@ -56,6 +56,8 @@ export async function writeJobTimeLimits(
 	unread: readonly string[],
 	at: string
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
+	if (!Object.keys(read).length)
+		return { ok: false, reason: 'no repo was read, so the last record is kept' };
 	const prev = readJobTimeLimits(dir);
 	const kept = prev.ok ? (prev.doc?.repos ?? {}) : {};
 	const repos: Record<string, JobTimeLimit[]> = {};

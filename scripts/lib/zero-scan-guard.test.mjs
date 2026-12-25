@@ -27,7 +27,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tempDir } from './test-tmpdir.mjs';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,16 @@ function fakeGhDir(repoList = '[]') {
 
 /** Run `fleet reconcile --json` against a fake gh. Returns {code, out}. */
 function reconcileWith(dir) {
+	const before = '{"at":"2026-01-01T00:00:00Z","repos":{"r":[{"name":"ci","minutes":5}]}}';
+	writeFileSync(join(dir, 'job-time-limits.json'), before);
+	const r = spawnReconcile(dir);
+	// On 2026-12-25 a run of this very test emptied the live record: the write came
+	// before the refusal, and the test named no state dir of its own.
+	assert.equal(readFileSync(join(dir, 'job-time-limits.json'), 'utf8'), before);
+	return r;
+}
+
+function spawnReconcile(dir) {
 	try {
 		return {
 			code: 0,
@@ -57,6 +67,7 @@ function reconcileWith(dir) {
 				env: {
 					...process.env,
 					PATH: `${dir}:${process.env.PATH}`,
+					HADOKU_STATE_DIR: dir,
 					// Pinned, or this result moves with whatever checkout the default
 					// resolution finds. The fixtures are enough to get past manifest
 					// loading, which is all this needs.
