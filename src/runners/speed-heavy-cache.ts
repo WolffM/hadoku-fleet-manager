@@ -26,12 +26,15 @@ export const SPEED_MODEL_REBUILD_INTERVAL_MS = 10 * 60 * 1000;
 
 /**
  * Does placement act on a claw's BENCHMARK rating (`speed-benchmark.ts`)?
- * SHADOW since 2026-12-25: the rated model is built and logged, and read by the
- * time-limit shadow (`time-limit.ts`), while placement keeps the history-only
- * one. Promotable from 2027-01-01 on the `[speed-tier] shadow` lines: which
- * claws it rated, and whether their history agreed once it came back.
+ * ENFORCED since 2026-12-27 (fleet-manager#358), after two days of shadow from
+ * 12-25. Every one of its 239 `[speed-tier] shadow` lines named claw-5 alone,
+ * always slow at 3.33-3.49x, and no other claw. Meanwhile the history-only
+ * model read claw-5 `unknown` (1 qualifying kind), which places like
+ * `normal`: it held warm listeners and JIT work, and ran a 9-minute e2e suite
+ * into its 20-minute limit. Set this back to false to return placement to
+ * the history-only model; the rated one is still built and logged either way.
  */
-export const BENCHMARK_RATING_ENFORCED = false;
+export const BENCHMARK_RATING_ENFORCED = true;
 
 let cachedSpeedModel: SpeedModel | null = null;
 /** The same history with benchmark ratings filled in; rebuilt with the one above. */

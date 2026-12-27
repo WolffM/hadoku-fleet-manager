@@ -34,8 +34,8 @@ once it has waited as long as running there would cost. A node with too
 little recent job history to rate gets its speed from its CPU benchmark, so a
 node held off work does not lose its rating for running none. When the chosen
 node is expected to run the job past its own `timeout-minutes`, read from the
-workflow file, the decision is marked `timeLimit`. Both are shadow for now:
-they are logged and recorded, and change no placement. A heavy job may double
+workflow file, the decision is marked `timeLimit`. That mark is shadow for
+now: it is logged and recorded, and changes no placement. A heavy job may double
 up on a node already running one heavy job, but only after it has waited
 long enough. No job, heavy or light, doubles past the node's CI memory line: on a
 node that hosts a service, CI is throttled at a line below the node's RAM.
