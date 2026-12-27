@@ -24,6 +24,7 @@ import process from 'node:process';
 import { manifest, stateDir } from '../dist/lib/fleet-paths.js';
 import { jobSplitOf } from '../dist/lib/job-reserve.js';
 import { buildSpeedModel } from '../dist/runners/speed-tier.js';
+import { speedModelScores } from '../dist/runners/speed-benchmark-scores.js';
 import { buildHeavyModel } from '../dist/runners/heavy-model.js';
 import { buildCorpus } from '../dist/runners/sim-corpus.js';
 import { buildFleet } from '../dist/runners/sim-fleet.js';
@@ -218,6 +219,8 @@ const models = {
 	speed: buildSpeedModel(history.rows, {
 		nowMs: lastMs + 3_600_000,
 		nodes: fleet.map((s) => s.name),
+		// As placement rates a thin-history claw (fleet-manager#358).
+		cpuScores: speedModelScores(state),
 	}),
 	heavy: buildHeavyModel(history.rows),
 	reserves,

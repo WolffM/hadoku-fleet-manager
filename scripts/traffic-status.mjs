@@ -66,6 +66,7 @@ import process from 'node:process';
 import { orderCandidates } from '../dist/runners/traffic.js';
 import { idleSecondsFromRecords } from '../dist/job-history-stats.js';
 import { buildSpeedModel } from '../dist/runners/speed-tier.js';
+import { speedModelScores } from '../dist/runners/speed-benchmark-scores.js';
 import { ARGV_SPECS } from './lib/argv-specs.mjs';
 import { parseStrict } from './lib/argv.mjs';
 import { loadManifest, runOnSync } from './lib/fleet-exec.mjs';
@@ -248,7 +249,12 @@ const idle = idleByNode(rows.map((r) => r.name));
  * exactly 1.0 — shown here as `null`/`—`, not coerced to 1.0, so the table
  * can still say "unmeasured" rather than claim a number nobody has.
  */
-const speedModel = buildSpeedModel(historyRecords, { nowMs: Date.now(), nodes: nodeNames });
+const speedModel = buildSpeedModel(historyRecords, {
+	nowMs: Date.now(),
+	nodes: nodeNames,
+	// Placement rates a thin-history claw by its benchmark (fleet-manager#358).
+	cpuScores: speedModelScores(stateDir()),
+});
 const factorOf = (name) => speedModel.factorOf?.(name) ?? null;
 
 /** `—` for an unmeasured node, never a fabricated 1.0 — see `factorOf` above. */

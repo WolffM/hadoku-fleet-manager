@@ -90,6 +90,7 @@ import { warmCacheEligible, warmListenerSlots } from '../dist/lib/warm-eligibili
 import { warmRunnerName } from '../dist/lib/jit-naming.js';
 import { readHostingDoc, sharedMbOn } from '../dist/runners/hosting-record.js';
 import { buildSpeedModel } from '../dist/runners/speed-tier.js';
+import { speedModelScores } from '../dist/runners/speed-benchmark-scores.js';
 import { buildHeavyModel } from '../dist/runners/heavy-model.js';
 import { PROBE_CMD, parseProbe } from '../dist/lib/node-probe.js';
 import {
@@ -271,7 +272,8 @@ function main() {
 		history,
 		Object.keys(manifest.machines ?? {}),
 		buildSpeedModel,
-		Date.now()
+		Date.now(),
+		speedModelScores(stateDir())
 	);
 	const isSlow = (name) => slowTier.some((s) => s.node === name);
 	const notDrainedOrSlow = selected.filter(

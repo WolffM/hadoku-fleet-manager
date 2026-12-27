@@ -8,7 +8,7 @@ import { buildHeavyModel, type HeavyModel } from './heavy-model.js';
 import { describeKindFailure, failingKinds } from './kind-failures.js';
 import { describeHeavyHold, heavyHoldShadow } from './baseline-placement.js';
 import { readNodeBaselines } from '../node-baselines-read.js';
-import { readFacetFile } from '../lib/measured.js';
+import { BENCHMARK_RATING_ENFORCED, readCpuScores } from './speed-benchmark-scores.js';
 import { subCadence, __resetSubCadenceKeyForTesting } from '../lib/every.js';
 
 /**
@@ -23,18 +23,6 @@ import { subCadence, __resetSubCadenceKeyForTesting } from '../lib/every.js';
  * fleet already has one of rather than inventing a second.
  */
 export const SPEED_MODEL_REBUILD_INTERVAL_MS = 10 * 60 * 1000;
-
-/**
- * Does placement act on a claw's BENCHMARK rating (`speed-benchmark.ts`)?
- * ENFORCED since 2026-12-27 (fleet-manager#358), after two days of shadow from
- * 12-25. Every one of its 239 `[speed-tier] shadow` lines named claw-5 alone,
- * always slow at 3.33-3.49x, and no other claw. Meanwhile the history-only
- * model read claw-5 `unknown` (1 qualifying kind), which places like
- * `normal`: it held warm listeners and JIT work, and ran a 9-minute e2e suite
- * into its 20-minute limit. Set this back to false to return placement to
- * the history-only model; the rated one is still built and logged either way.
- */
-export const BENCHMARK_RATING_ENFORCED = true;
 
 let cachedSpeedModel: SpeedModel | null = null;
 /** The same history with benchmark ratings filled in; rebuilt with the one above. */
@@ -60,26 +48,13 @@ export function __resetSpeedModelForTesting(): void {
 	__resetSubCadenceKeyForTesting(SPEED_MODEL_CADENCE_NAME);
 }
 
-/**
- * node -> single-core `cpu.sha512SingleMBps` from `fleet benchmark`'s record,
- * the one CPU score every claw has. An unreadable record is SAID and rates
- * nobody; a node without a score is left out.
- */
+/** The benchmark CPU scores (`speed-benchmark-scores.ts`); an unreadable record is SAID and rates nobody. */
 function cpuScores(): Record<string, number | null> {
-	const file = readFacetFile('benchmark', { dir: stateDir() });
-	if (!file.ok) {
-		logger.warn(`[speed-tier] no benchmark ratings: ${file.why}`);
-		return {};
-	}
-	return Object.fromEntries(
-		Object.entries(file.nodes).map(([node, rec]) => {
-			const score = (rec.cpu as { sha512SingleMBps?: unknown } | undefined)?.sha512SingleMBps;
-			return [node, typeof score === 'number' ? score : null];
-		})
-	);
+	const { scores, why } = readCpuScores(stateDir());
+	if (why) logger.warn(`[speed-tier] no benchmark ratings: ${why}`);
+	return scores;
 }
 
-/** The model with thin-history claws rated by benchmark, whatever placement acts on. */
 export function getRatedSpeedModel(nowMs: number, nodeNames: readonly string[]): SpeedModel {
 	const model = getSpeedModel(nowMs, nodeNames);
 	return cachedRatedModel ?? model;

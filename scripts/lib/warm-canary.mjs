@@ -239,12 +239,15 @@ export function warmCanaryVerdict(measurements, fns, { setAside = [] } = {}) {
  *
  * @param {readonly object[]} records - job-history records
  * @param {readonly string[]} nodeNames - the declared node roster
- * @param {(records: readonly object[], opts: {nowMs: number, nodes: readonly string[]}) => {tierOf: (n: string) => string, describe: (n: string) => {p25: number|null}}} buildSpeedModel
+ * @param {(records: readonly object[], opts: {nowMs: number, nodes: readonly string[], cpuScores?: Record<string, number|null>}) => {tierOf: (n: string) => string, describe: (n: string) => {p25: number|null}}} buildSpeedModel
  * @param {number} nowMs
+ * @param {Record<string, number|null>} [cpuScores] - the benchmark scores placement rates a
+ *   thin-history claw by (`speedModelScores`). Without them a claw placement holds as slow
+ *   reads `unknown` here and the canary demands the listener it withholds (fleet-manager#358).
  * @returns {{node: string, p25: number|null}[]}
  */
-export function slowTierCandidates(records, nodeNames, buildSpeedModel, nowMs) {
-	const model = buildSpeedModel(records, { nowMs, nodes: nodeNames });
+export function slowTierCandidates(records, nodeNames, buildSpeedModel, nowMs, cpuScores = {}) {
+	const model = buildSpeedModel(records, { nowMs, nodes: nodeNames, cpuScores });
 	return nodeNames
 		.filter((n) => model.tierOf(n) === 'slow')
 		.map((n) => ({ node: n, p25: model.describe(n).p25 }));

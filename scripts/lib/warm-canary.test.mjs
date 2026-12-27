@@ -228,6 +228,21 @@ test('with no usable history no node is slow, so the canary stays strict', () =>
 	assert.deepEqual(slowTierCandidates([], ['claw-4', 'claw-5'], fakeModel({}), 0), []);
 });
 
+test('the benchmark scores placement rates by reach the canary model (fleet-manager#358)', () => {
+	// Placement held claw-5 slow on its benchmark while the canary, built
+	// without the scores, read it unknown and would demand its listener.
+	const seen = [];
+	const build = (records, opts) => {
+		seen.push(opts.cpuScores);
+		return fakeModel(opts.cpuScores?.['claw-5'] ? { 'claw-5': 'slow' } : {})();
+	};
+	const scores = { 'claw-5': 183, 'claw-4': 706 };
+	assert.deepEqual(slowTierCandidates([], ['claw-4', 'claw-5'], build, 0, scores), [
+		{ node: 'claw-5', p25: 2.04 },
+	]);
+	assert.deepEqual(seen, [scores]);
+});
+
 // #102.4: the warm cache withholds a listener from a node running a heavy-kind
 // job. The canary paged claw-4/8/9 for exactly that on 2026-11-02.
 const heavy = { isHeavyRepo: (r) => r === 'WolffM/hadoku-cardtable' };

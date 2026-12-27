@@ -1558,6 +1558,13 @@
     "why": "A claw's speed estimated from its CPU benchmark when its history is too thin. Pure, zero imports; buildSpeedModel (observation, below) is its only caller, so it sits beside it."
   },
   {
+    "glob": "src/runners/speed-benchmark-scores.ts",
+    "layer": "domain",
+    "domain": "observation",
+    "part": "run",
+    "why": "Reads the CPU scores from the benchmark record (state, lib/measured.ts) for every speed model, placement's and the scripts' that judge it (fleet-manager#358), so all of them rate a thin-history claw the same way. Beside speed-benchmark.ts, the pure rating it feeds."
+  },
+  {
     "glob": "src/runners/speed-tier.ts",
     "layer": "domain",
     "domain": "observation",
