@@ -92,7 +92,11 @@ export const CADENCE_WORST_CASE_MS =
  * reset — so the write needs no commit and may run from anywhere whose
  * `HADOKU_STATE_DIR` is mgmt-api's: on the mgmt-api host, that is the default.
  */
-export function byHandFor(dueDays) {
+export function byHandFor(dueDays, refused = []) {
+	// A REFUSED RECORD IS NOT CAUGHT UP BY RE-MEASURING (#359). The guard that
+	// refused it (`decideRecord`) refuses the same capture by hand too, so the
+	// plain command could never succeed: it must name the node and `--force`.
+	if (refused.length) return `fleet benchmark ${refused.join(' ')} --force --write`;
 	return `fleet benchmark --due ${dueDays} --write`;
 }
 

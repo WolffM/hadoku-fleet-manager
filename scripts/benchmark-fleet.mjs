@@ -242,7 +242,10 @@ async function runCadenceCli({ dueDays, jsonOut, passthru, force, refuseIf, log,
 		skippedByRole: leadAged.skippedByRole,
 		advisories,
 		degraded,
-		byHand: byHandFor(dueDays),
+		byHand: byHandFor(
+			dueDays,
+			degraded.map((d) => d.node)
+		),
 		findings,
 		ok: findings.length === 0,
 	};

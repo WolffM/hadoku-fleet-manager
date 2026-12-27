@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import {
+	byHandFor,
 	cadenceBands,
 	CADENCE_MEASURE_TIMEOUT_MS,
 	cadenceSignalHandler,
@@ -442,4 +443,10 @@ test("the cadence budget fits under mgmt-api's timeout AND under the cron's", ()
 	// `CADENCE_WAIT_TIMEOUT_MS`.
 	assert.equal(CADENCE_WAIT_TIMEOUT_MS, 5 * 60_000);
 	assert.equal(CADENCE_MEASURE_TIMEOUT_MS, 4 * 60_000);
+});
+
+test('a refused record is caught up with a command that can succeed: the node and --force (#359)', () => {
+	assert.equal(byHandFor(30), 'fleet benchmark --due 30 --write');
+	// The plain command re-measures and is refused by the same guard again.
+	assert.equal(byHandFor(30, ['claw-10']), 'fleet benchmark claw-10 --force --write');
 });

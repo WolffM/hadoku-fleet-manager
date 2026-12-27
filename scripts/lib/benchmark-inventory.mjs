@@ -192,6 +192,25 @@ function lostFacets(before, after, path = '') {
 }
 
 /**
+ * A DIFFERENT ROOT DRIVE IS A NEW MEASUREMENT, NOT A DEGRADED ONE (#359).
+ *
+ * `rootDisk` is compared field by field, which is only meaningful while it
+ * describes the same drive. claw-10's stored record named a data disk as root
+ * (the resolver bug below); after a reboot swapped its device letters the
+ * capture found the real root, an SSD with no SMART attribute 197, and
+ * `pendingSectors` 0 -> null was refused as lost every night. The drive is
+ * known by its model, because its kernel letter is not stable across boots.
+ * Returns `before` without `rootDisk` when the two records name different
+ * drives, so nothing of the old drive is read as missing from the new one.
+ */
+function sameDrivesOnly(before, after) {
+	if (!before?.rootDisk || !after?.rootDisk) return before;
+	if (before.rootDisk.model === after.rootDisk.model) return before;
+	const { rootDisk: _, ...rest } = before;
+	return rest;
+}
+
+/**
  * Decide whether a freshly measured record is safe to persist over whatever is
  * already stored for `node`. Pure: builds the candidate inventory entry and
  * compares it against the stored one, but writes nothing — the caller calls
@@ -200,7 +219,10 @@ function lostFacets(before, after, path = '') {
 export function decideRecord(node, r, { stored, force = false }) {
 	const next = inventoryEntry(r);
 	const prev = stored.nodes[node];
-	const lost = lostFacets(prev && !prev.unavailable ? prev.value : null, next);
+	const lost = lostFacets(
+		sameDrivesOnly(prev && !prev.unavailable ? prev.value : null, next),
+		next
+	);
 	if (lost.length && !force) return { ok: false, lost, rooted: r['capture.root'] ?? null };
 	return { ok: true, record: next };
 }
@@ -227,9 +249,21 @@ export function degradedFinding({ node, lost, rooted }) {
 // (not nested in `main()`) because `decideRecord` above calls `inventoryEntry`
 // and `decideRecord` is shared with `runCadenceCli`. See the comment above
 // `async function main()` for why everything STATEFUL starts there instead.
+/**
+ * The drive `/` is mounted from: a `disk.<dev>.mountpoints` list (comma-joined
+ * by storage-probe.sh, `none` when unmounted) with an entry that IS `/`. This
+ * read `.includes('/')`, which every mount path passes, so a data disk mounted
+ * under /srv/storage was "root" whenever it enumerated first (#359: claw-10,
+ * claw-4 and hokon all stored a data disk as root). No drive holding `/` is
+ * no root disk, never a guess.
+ */
 const rootDisk = (r) => {
 	const k = Object.keys(r).find(
-		(x) => /^disk\..*\.mountpoints$/.test(x) && (r[x] || '').includes('/')
+		(x) =>
+			/^disk\..*\.mountpoints$/.test(x) &&
+			String(r[x] ?? '')
+				.split(',')
+				.some((m) => m.trim() === '/')
 	);
 	return k ? k.split('.')[1] : null;
 };
