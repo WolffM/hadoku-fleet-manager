@@ -68,7 +68,7 @@ let ids = null;
 const labelIds = () => (ids ??= new Set(labelCapabilities().map((c) => c.id)));
 
 /** Every rule as `{ rule, why }`, for help text and refusals. */
-export function placementRules() {
+function placementRules() {
 	return [
 		...Object.entries(FIXED).map(([rule, r]) => ({ rule, why: r.why })),
 		...Object.entries(PARAM).map(([name, r]) => ({ rule: `${name}:<arg>`, why: r.why })),

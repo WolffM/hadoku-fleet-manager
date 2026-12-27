@@ -64,10 +64,10 @@ export const SNAPSHOT_REFRESH_MS = FAST_LOOP_SECONDS * 1000;
 export const PROBE_STALE_MS = 3 * FAST_LOOP_SECONDS * 1000;
 
 /** runner-health computes `starved` and the queue figures; it ticks every TICK_INTERVAL_MS. */
-export const HEALTH_STALE_MS = 2.5 * TICK_INTERVAL_MS;
+const HEALTH_STALE_MS = 2.5 * TICK_INTERVAL_MS;
 
 /** A lock older than this belongs to a fetcher that died holding it. */
-export const LOCK_STALE_MS = 30_000;
+const LOCK_STALE_MS = 30_000;
 
 /** Two reads, the reason carried — CLAUDE.md's READ_ATTEMPTS rule. */
 export const READ_ATTEMPTS = 2;
@@ -353,7 +353,7 @@ export async function fetchSnapshot(
 	};
 }
 
-export function readSnapshot(stateDir) {
+function readSnapshot(stateDir) {
 	try {
 		return JSON.parse(readFileSync(join(stateDir, 'snapshot.json'), 'utf8'));
 	} catch (err) {

@@ -29,7 +29,7 @@ export const LIB = fileURLToPath(new URL('./make-preseed.sh', import.meta.url));
 export const NODE_USB_PREP = fileURLToPath(new URL('../node-usb-prep.sh', import.meta.url));
 
 /** sfdisk/blkid live in /usr/sbin — not guaranteed on PATH for a test runner. */
-export const SBIN_PATH = `${process.env.PATH}:/usr/sbin:/sbin`;
+const SBIN_PATH = `${process.env.PATH}:/usr/sbin:/sbin`;
 export const sbinEnv = () => ({ ...process.env, PATH: SBIN_PATH });
 
 export function render({ ssid = '', psk = '' } = {}) {

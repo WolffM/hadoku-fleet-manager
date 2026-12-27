@@ -41,7 +41,7 @@ const STATE_FS = '/var/lib';
  * (lib/hosting-runtimes.mjs). Tools are executed with exactly this, not with
  * the login shell's PATH, so a tool only an interactive user can find fails here.
  */
-export const SERVICE_PATH = '/usr/local/bin:/usr/bin:/bin';
+const SERVICE_PATH = '/usr/local/bin:/usr/bin:/bin';
 
 /**
  * The runtime half of the offer: node's version and each named tool, EXECUTED

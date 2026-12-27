@@ -53,7 +53,7 @@ export function reserveFloor(env = process.env) {
  * The core pool as `gh` sees it: `{ remaining, resetAtMs }`, or `null` when it
  * cannot be read.
  */
-export function readCorePool() {
+function readCorePool() {
 	try {
 		const out = execFileSync(
 			'gh',

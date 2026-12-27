@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { provenanceDrift } from './script-provenance.mjs';
 
 /** The one "is this directory a runner install?" rule; see its header. */
-export const RUNNER_INSTALL_RULE = new URL('./runner-install.sh', import.meta.url);
+const RUNNER_INSTALL_RULE = new URL('./runner-install.sh', import.meta.url);
 
 /**
  * Ship the node-side script with its inputs.

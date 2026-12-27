@@ -53,7 +53,7 @@ export const ADVISORY_UNTIL_DEFAULT = 3;
 export const FLEET_MIN_NODES = 3;
 
 /** `availability.fence`: what keeps a moved singleton from becoming two writers. */
-export const FENCES = ['data-lease'];
+const FENCES = ['data-lease'];
 
 /**
  * `availability.backstop`: what the backstop (hokon, the hub) keeps of the
@@ -62,10 +62,10 @@ export const FENCES = ['data-lease'];
  * when no claw copy has held the lease for 5 minutes. The app layer builds it
  * (hadoku_site, hub `backstopRoot`); the fleet never places a slice on the hub.
  */
-export const BACKSTOPS = ['cold'];
+const BACKSTOPS = ['cold'];
 
 /** How traffic reaches the tenant. A closed set: each one is a firewall shape the fleet knows. */
-export const INGRESS = {
+const INGRESS = {
 	/** The coordinator on the controller calls it: LAN + the controller's tailnet; everyone else dropped. */
 	controller: 'reached only from the controller',
 	/** A public hostname through the node's own cloudflared; the port stays on loopback. */

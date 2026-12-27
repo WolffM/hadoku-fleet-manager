@@ -56,7 +56,7 @@ export function loadAllowlist(ctx) {
  * zero `repos` before it reads anything else, and a finding is the field it
  * already turns into a readable page.
  */
-export function refuse({ json, emitter, repoCount }, message) {
+function refuse({ json, emitter, repoCount }, message) {
 	if (json) {
 		emitter.emit({
 			error: message,

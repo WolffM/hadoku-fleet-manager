@@ -33,7 +33,7 @@ import { readTenantRegistry } from './tenant-registry.mjs';
  * not offered to a tenant either. A corrupt `$proof` withholds every gated
  * label, as it does at the mint.
  */
-export function offeredLabels(machines) {
+function offeredLabels(machines) {
 	const dir = stateDir();
 	const status = proofFileStatus({ dir });
 	const proofs = Object.fromEntries(

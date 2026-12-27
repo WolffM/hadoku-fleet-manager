@@ -20,7 +20,7 @@ import { readProof, readProofsForCapability } from '../../dist/lib/measured-proo
 import { stateDir } from '../../dist/lib/fleet-paths.js';
 
 /** The ceiling on one `fleet prove-job` canary, its own timeout. */
-export const CANARY_TIMEOUT_MS = 45 * 60_000;
+const CANARY_TIMEOUT_MS = 45 * 60_000;
 
 /**
  * The least time before the deadline a canary is STARTED with (#198). The 2026-12-03 avx2
@@ -28,7 +28,7 @@ export const CANARY_TIMEOUT_MS = 45 * 60_000;
  * with less than this would most likely be cut short by the deadline, which
  * records a finding and proves nothing.
  */
-export const CANARY_MIN_MS = 20 * 60_000;
+const CANARY_MIN_MS = 20 * 60_000;
 
 /** Of a canary's remaining time, what the drain wait leaves for the proof itself. */
 const PROOF_MIN_MS = 10 * 60_000;

@@ -22,7 +22,7 @@
  *
  * @param {Array<object>} history records with {repo, runId, jobId, name, runner}
  */
-export function indexHistory(history) {
+function indexHistory(history) {
 	const byJobId = new Map();
 	const byTriple = new Map();
 	const byRunner = new Map();

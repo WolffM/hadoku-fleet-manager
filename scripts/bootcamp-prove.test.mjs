@@ -344,7 +344,7 @@ test('the prove pass runs catalogue canaries through the one runner, inside the 
 	assert.match(src, /await runQualification\(\{/);
 	assert.match(src, /tests: \[canaryFor\(id\)\]/);
 	assert.doesNotMatch(src, /child_process|spawnJsonToFile|waitUntilDrained|prove-job\.mjs'/);
-	assert.match(src, /export const CANARY_TIMEOUT_MS = 45 \* 60_000;/);
+	assert.match(src, /const CANARY_TIMEOUT_MS = 45 \* 60_000;/);
 	assert.match(src, /scriptMs: \(\) => Math\.min\(CANARY_TIMEOUT_MS, leftMs\(\)\)/);
 	assert.match(src, /stop: ctx\.stop,/);
 });

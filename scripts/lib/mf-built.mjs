@@ -35,7 +35,7 @@
 import { READ_ATTEMPTS, describeReadFailure } from './read-retry-policy.mjs';
 
 /** React's element `$$typeof` key, either generation. */
-export const ELEMENT_KEY = /Symbol\.for\(\s*["']react\.(?:transitional\.)?element["']\s*\)/;
+const ELEMENT_KEY = /Symbol\.for\(\s*["']react\.(?:transitional\.)?element["']\s*\)/;
 
 /** A bare `react/jsx-runtime` import in built ESM, in every import form. */
 const JSX_RUNTIME_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)["']react\/jsx-runtime["']/;
@@ -76,7 +76,7 @@ export function judgeBuilt(files) {
 }
 
 /** Bounded so a chunk graph that loops or explodes cannot hang the gate. */
-export const MAX_FILES = 64;
+const MAX_FILES = 64;
 
 /**
  * GET with the same retry and diagnosis every fleet read uses. Resolves

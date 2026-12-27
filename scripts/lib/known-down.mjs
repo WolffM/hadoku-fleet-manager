@@ -11,7 +11,6 @@ export {
 	KNOWN_DOWN_MAX_AGE_MS,
 	PAGE_DUE_MS,
 	PAGED_BY,
-	knownDownLedgerPath,
 	knownDownNodes,
 	knownDownNote,
 } from '../../dist/lib/known-down.js';

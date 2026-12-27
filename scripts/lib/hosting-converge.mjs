@@ -79,7 +79,7 @@ import { REASON_PREFIX } from './reboot-hold.mjs';
 import { endingSlice } from '../../dist/lib/hosting-slice.js';
 
 /** A drain of another kind starting this long past the tenant's notice counts as now. */
-export const HORIZON_MARGIN_MS = 15 * 60_000;
+const HORIZON_MARGIN_MS = 15 * 60_000;
 
 /** A slice declared this recently is not yet in the tenant's release order on its merits. */
 export const YOUNG_SLICE_MS = 10 * 60_000;

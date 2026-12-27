@@ -41,7 +41,7 @@ import { LOCAL_THEME_MODULE, RAW_PICKER_IMPORT, THEME_PICKER_PROP } from './head
 
 /** Every directory under `templates/`, as a repo-relative path, sorted.
  *  @param {string} repoRoot @returns {string[]} */
-export function listTemplates(repoRoot) {
+function listTemplates(repoRoot) {
 	const dir = resolve(repoRoot, 'templates');
 	if (!existsSync(dir)) return [];
 	return readdirSync(dir, { withFileTypes: true })

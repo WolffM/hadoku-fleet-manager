@@ -44,10 +44,10 @@ import { stateDir } from '../../dist/lib/fleet-paths.js';
  * file only, never across a file boundary, so this is also what keeps that
  * guard able to see this module as the one declared writer.
  */
-export const HOLDINGS_FILE = 'label-floor-holdings.json';
+const HOLDINGS_FILE = 'label-floor-holdings.json';
 
 /** Where this run's label holdings are persisted, for the gate's own ctx. */
-export function holdingsPath() {
+function holdingsPath() {
 	return join(stateDir(), HOLDINGS_FILE);
 }
 

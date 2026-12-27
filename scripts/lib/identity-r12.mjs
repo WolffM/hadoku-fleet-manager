@@ -46,7 +46,7 @@ import {
 const CUSTODIANS = ['workers/prefs-api/', 'workers/edge-router/'];
 
 /** Is `rel` (repo-relative, hadoku_site when `label` is null) an R12 custodian? */
-export function isR12Custodian(label, rel) {
+function isR12Custodian(label, rel) {
 	return label === null && CUSTODIANS.some((c) => rel.startsWith(c));
 }
 

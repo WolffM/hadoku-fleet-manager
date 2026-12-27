@@ -25,7 +25,7 @@ import { readFile } from './header-source.mjs';
 export const SOURCE_EXTS = ['', '.tsx', '.jsx', '.ts', '.js', '/index.tsx', '/index.jsx'];
 
 /** `@a/b/c/d` -> `{ pkg: '@a/b', sub: './c/d' }`; `x` -> `{ pkg: 'x', sub: '.' }`. */
-export function splitSpecifier(spec) {
+function splitSpecifier(spec) {
 	const parts = spec.split('/');
 	const n = spec.startsWith('@') ? 2 : 1;
 	if (parts.length < n || parts.slice(0, n).some((p) => !p)) return null;
@@ -42,7 +42,7 @@ function parseJson(text) {
 }
 
 /** The `package.json` nearest `file`, walking up, among `files`; null at the root without one. */
-export function nearestManifest(files, file) {
+function nearestManifest(files, file) {
 	for (let dir = posix.dirname(file); ; dir = posix.dirname(dir)) {
 		const m = dir === '.' ? 'package.json' : `${dir}/package.json`;
 		if (files.includes(m)) return m;
@@ -54,7 +54,7 @@ export function nearestManifest(files, file) {
  * The name `pkg` is really published under, from the importer's own manifest:
  * `"@wolffm/game-ui": "npm:@hadoku/game-ui@0.1.70"` imports `@hadoku/game-ui`.
  */
-export function realPackageName(source, files, importer, pkg) {
+function realPackageName(source, files, importer, pkg) {
 	const m = nearestManifest(files, importer);
 	const manifest = m ? parseJson(readFile(source, m) ?? '') : null;
 	const range = { ...manifest?.devDependencies, ...manifest?.dependencies }[pkg];
@@ -70,7 +70,7 @@ function exportPath(v) {
 }
 
 /** The package-relative file `sub` names through `manifest.exports`; `sub` itself without a map. */
-export function exportTarget(manifest, sub) {
+function exportTarget(manifest, sub) {
 	const map = manifest?.exports;
 	if (map === undefined) return sub;
 	if (typeof map === 'string' || !Object.keys(map).some((k) => k.startsWith('.'))) {

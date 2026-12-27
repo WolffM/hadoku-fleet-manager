@@ -176,7 +176,7 @@ export function sliceRow(rec, probe, { notices = [], registeredPort = null, ci =
 }
 
 /** The converger's last pass, for this app, in the published shape; null when it never ran. */
-export function convergerView(last, app) {
+function convergerView(last, app) {
 	const t = last?.tenants?.[app];
 	if (!t) return null;
 	return {
@@ -199,7 +199,7 @@ export function convergerView(last, app) {
 }
 
 /** The tenant's registration, as published. */
-export function tenantView(request) {
+function tenantView(request) {
 	return {
 		kind: request.kind,
 		auto: request.placement?.auto === true,

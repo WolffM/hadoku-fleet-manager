@@ -23,7 +23,7 @@ import { join } from 'node:path';
 
 import { writeFileAtomicSync } from '../../dist/lib/atomic-json.js';
 
-export const PROOF_FILE = 'job-proofs.json';
+const PROOF_FILE = 'job-proofs.json';
 
 export const proofPath = (dir) => join(dir, PROOF_FILE);
 
@@ -33,7 +33,7 @@ export function proofKey(node, result) {
 }
 
 /** Everything a reader needs, nothing that grows (no logs, no attempt list). */
-export function slimProof(result) {
+function slimProof(result) {
 	return {
 		at: result.finishedAt,
 		verdict: result.verdict,

@@ -55,9 +55,9 @@
 import { execFile } from 'node:child_process';
 
 /** A read that never finishes is a read that never reports (#80). */
-export const GH_RUNNERS_READ_TIMEOUT_MS = 20_000;
+const GH_RUNNERS_READ_TIMEOUT_MS = 20_000;
 /** Long enough for a blip to pass, short enough to be invisible at the measured 0.13% rate. */
-export const GH_RUNNERS_RETRY_DELAY_MS = 1_000;
+const GH_RUNNERS_RETRY_DELAY_MS = 1_000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

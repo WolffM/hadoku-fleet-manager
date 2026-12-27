@@ -46,7 +46,7 @@ import { ROOT } from './header-source.mjs';
  * possibly have run. 24h covers the observed worst-case lag with room to
  * spare; past it, an absent roster entry is a real gap again.
  */
-export const NEW_REPO_GRACE_HOURS = 24;
+const NEW_REPO_GRACE_HOURS = 24;
 
 /**
  * @param {string[]} knownConsumers every covered repo's `wolffmConsumer` facet

@@ -154,7 +154,7 @@ export function checkNpmAuthForm(repo, source, files) {
  * A plain range is installed as itself. A manifest that names `@wolffm/` only
  * outside its dependency maps, or does not parse, keeps the old demand.
  */
-export function cooldownScopes(manifestTexts) {
+function cooldownScopes(manifestTexts) {
 	const scopes = new Set();
 	for (const text of manifestTexts) {
 		let pkg;
@@ -187,7 +187,7 @@ export function cooldownScopes(manifestTexts) {
  * first line back at or above the key's level that is not such an item ends
  * the value.
  */
-export function yamlKeyBlock(src, key) {
+function yamlKeyBlock(src, key) {
 	const lines = src.split('\n');
 	const head = new RegExp(`^(\\s*)${key}\\s*:(.*)$`);
 	for (let i = 0; i < lines.length; i++) {
@@ -358,7 +358,7 @@ export function checkTypesEntry(repo, source) {
  * and the checkout had simply not caught up.
  */
 let catalogueCache = null;
-export function catalogue() {
+function catalogue() {
 	if (catalogueCache) return catalogueCache;
 	const site = openRepo(hubRepo());
 	const labels = new Map();
@@ -402,7 +402,7 @@ export function catalogue() {
  * `>` after `title=` belongs to the BUTTON, not to <AppHeader>. Scanning to it
  * silently truncates the one shape this has to read.
  */
-export function appHeaderTitle(src, tag = 'AppHeader') {
+function appHeaderTitle(src, tag = 'AppHeader') {
 	const at = src.search(new RegExp(`<\\s*${tag}\\b`));
 	if (at < 0) return null;
 	const t = src.indexOf('title=', at);
