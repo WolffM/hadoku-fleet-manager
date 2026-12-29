@@ -11,6 +11,7 @@ import { choosePlacement } from '../runners/placement.js';
 import { planTick } from '../runners/dispatcher.js';
 import {
 	BURN_IN_SLOW_EVERY_HOURS,
+	BURN_IN_SLOW_RETRY_HOURS,
 	__resetBurnInSlowForTesting,
 	burnInSlowNodeFor,
 	noteBurnInSlowSent,
@@ -70,12 +71,14 @@ test('a job due its slow run is named the slow node; one that ran there today is
 	assert.equal(burnInSlowNodeFor(job, fleet(), old, limits, NOW), 'claw-5');
 });
 
-test('a placement this process made counts for the day, then lapses', () => {
+test('a mint holds the job back for the retry window only: a mint is not a run', () => {
 	const job = { repo: REPO, jobName: 'site-tests' };
 	noteBurnInSlowSent(REPO, 'site-tests', NOW);
-	assert.equal(burnInSlowNodeFor(job, fleet(), new Set(), limits, NOW + 3_600_000), undefined);
-	const later = NOW + BURN_IN_SLOW_EVERY_HOURS * 3_600_000;
-	assert.equal(burnInSlowNodeFor(job, fleet(), new Set(), limits, later), 'claw-5');
+	const hour = 3_600_000;
+	assert.equal(burnInSlowNodeFor(job, fleet(), new Set(), limits, NOW + hour), undefined);
+	const retry = NOW + BURN_IN_SLOW_RETRY_HOURS * hour;
+	assert.ok(BURN_IN_SLOW_RETRY_HOURS < BURN_IN_SLOW_EVERY_HOURS);
+	assert.equal(burnInSlowNodeFor(job, fleet(), new Set(), limits, retry), 'claw-5');
 });
 
 test('not sent: excluded repo, missing label, drained, no room in its limit, no tests posted', () => {

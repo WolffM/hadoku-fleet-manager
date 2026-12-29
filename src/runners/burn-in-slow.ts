@@ -18,8 +18,8 @@
  *   workflow by `fleet reconcile` beside its time limit). No other job earns
  *   anything on a slow node, so no other job is sent there.
  * - The job has not run on a slow-tier node in the last
- *   {@link BURN_IN_SLOW_EVERY_HOURS} (job history, plus the placements this
- *   process made since that history last loaded).
+ *   {@link BURN_IN_SLOW_EVERY_HOURS} (job history), and was not sent there in
+ *   the last {@link BURN_IN_SLOW_RETRY_HOURS}.
  * - Some slow-tier node can take it: healthy, not drained, the repo not
  *   excluded there (claw-5 excludes cardtable, so cardtable never comes here),
  *   carrying the job's labels.
@@ -76,6 +76,19 @@ export function slowRunsIn(
 	return out;
 }
 
+/**
+ * How long a burn-in mint stands in for the run job history has not recorded
+ * yet. NOT the day: a mint is not a run. GitHub gives a JIT runner whichever
+ * matching job of its repo it likes, and a warm listener may take the job
+ * first. The first live placement (2026-12-29 20:01Z, hadoku_site
+ * mgmt-api-tests) was minted on claw-5 while warm-claw-6 ran the job; held
+ * for the day, that job would have had no slow run and no second try. Two
+ * hours outlasts a test job and the 10-minute history re-read, so a run that
+ * did land on the slow node is in `recent` by then; one that did not is sent
+ * again.
+ */
+export const BURN_IN_SLOW_RETRY_HOURS = 2;
+
 /** The burn-in placements this process made, until job history shows them. */
 const sentAtMs = new Map<string, number>();
 
@@ -98,7 +111,7 @@ let cachedRecent: Set<string> | null = null;
 function sentRecently(key: string, nowMs: number): boolean {
 	const at = sentAtMs.get(key);
 	if (at === undefined) return false;
-	if (nowMs - at < BURN_IN_SLOW_EVERY_HOURS * 3_600_000) return true;
+	if (nowMs - at < BURN_IN_SLOW_RETRY_HOURS * 3_600_000) return true;
 	sentAtMs.delete(key);
 	return false;
 }
@@ -180,6 +193,8 @@ export function noteBurnInSlowMints(
 		const jobName = pending.find((p) => p.jobId === m.jobId)?.jobName;
 		if (jobName === undefined) continue;
 		noteBurnInSlowSent(m.repo, jobName, nowMs);
-		logger.info(`[burn-in] placed ${m.repo} ${jobName} on ${m.node}: its slow-tier run for today`);
+		logger.info(
+			`[burn-in] placed ${m.repo} ${jobName} on ${m.node}: its slow-tier run (retried after ${BURN_IN_SLOW_RETRY_HOURS}h unless job history shows it ran there)`
+		);
 	}
 }
