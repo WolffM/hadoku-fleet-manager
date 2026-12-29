@@ -13,9 +13,9 @@
  * and the `$proof` record written through the same `buildProofRecord` and
  * `writeProof` (unless `--no-record`). Exit 0 only for a pass.
  *
- * `proofSkipped` is a node the rehearsal does not apply to (it hosts a slice,
- * or is the backstop): nothing ran and nothing is recorded. `proofInconclusive`
- * is a run that could not look (the node did not answer, the port was taken):
+ * `proofSkipped` is a node the rehearsal does not apply to (the backstop, or a
+ * slice cgroup no record names): nothing ran and nothing is recorded. `proofInconclusive`
+ * is a run that could not look (no answer, a taken port, no memory to spare):
  * nothing is recorded either. Only a rehearsal that ran on the node is a
  * verdict about it.
  *
@@ -34,11 +34,13 @@ import { controllerIp } from './lib/hosting-controller.mjs';
 import { deployScript, leftoversScript, parseLeftovers, removeScript } from './lib/hosting.mjs';
 import {
 	REHEARSAL_RESOURCES,
+	beside,
 	evidenceLine,
 	forgetUserScript,
 	judgeRehearsal,
 	parseKv,
 	parseRehearsal,
+	preflightProblem,
 	preflightScript,
 	rehearsalScript,
 	rehearsalSpec,
@@ -48,7 +50,7 @@ import { stateDir } from '../dist/lib/fleet-paths.js';
 import { nodeUser } from '../dist/lib/node-users.js';
 import { isBackstopNode } from '../dist/lib/node-role.js';
 import { capability } from '../dist/lib/capability-registry.js';
-import { hostingsOn, readHostingDoc } from '../dist/runners/hosting-record.js';
+import { hostingsOn, readHostingDoc, sharedMbOn } from '../dist/runners/hosting-record.js';
 import { buildProofRecord } from '../dist/lib/workload-proof-record.js';
 import { readProofsForCapability, writeProof } from '../dist/lib/measured-proof.js';
 
@@ -112,11 +114,9 @@ const skip = (why) => {
 	finish();
 };
 if (isBackstopNode(machine)) skip(`${nodeName} is the backstop, which is never lent to a tenant`);
-const held = hostingsOn(nodeName, readDrainDoc(), readHostingDoc(stateDir()));
-if (held.length)
-	skip(
-		`${nodeName} hosts ${held.map((h) => h.tenant).join(', ')}: its live slices are its proof, judged hourly by hosting-verify`
-	);
+const hostingDoc = readHostingDoc(stateDir());
+const held = hostingsOn(nodeName, readDrainDoc(), hostingDoc);
+const { shared, othersMb, nodeMb } = beside(held, sharedMbOn(hostingDoc, nodeName));
 
 /** Could not look: recorded nowhere, a finding for the caller. */
 const inconclusive = (why) => {
@@ -135,12 +135,8 @@ const pre = parseKv(
 	(await runOn(nodeName, preflightScript(), { as: 'admin', timeoutMs: 30_000 })).stdout,
 	'PREFLIGHT-END'
 );
-if (!pre.complete) inconclusive(`${nodeName} did not answer the preflight`);
-if (Number(pre.kv.portBusy) > 0) inconclusive(`port ${spec.port} is already bound on ${nodeName}`);
-if (Number(pre.kv.slices) > 0)
-	skip(
-		`${nodeName} has a hosting slice cgroup that no record names; hosting-verify owns that question`
-	);
+const problem = preflightProblem(nodeName, pre, held, othersMb);
+if (problem) (problem.skip ? skip : inconclusive)(problem.why);
 
 const started = Date.now();
 const deploy = await runOn(
@@ -149,11 +145,7 @@ const deploy = await runOn(
 		spec,
 		REHEARSAL_RESOURCES,
 		{ lan: ctl.ip, tailnet4: '', tailnet6: '' },
-		{
-			shared: true,
-			ciUser,
-			nodeMb: REHEARSAL_RESOURCES.memoryMb,
-		}
+		{ shared, ciUser, nodeMb }
 	),
 	{ as: 'admin', timeoutMs: 120_000 }
 );
@@ -170,7 +162,7 @@ if (!deploy.stdout.includes('HOSTING-DEPLOYED')) {
 const seconds = Math.round((Date.now() - started) / 1000);
 
 // Teardown on every path from here: the door's own, its read-back, then the user.
-const removed = await runOn(nodeName, removeScript(spec, ctl.ip, { ciUser, othersMb: 0 }), {
+const removed = await runOn(nodeName, removeScript(spec, ctl.ip, { ciUser, othersMb }), {
 	as: 'admin',
 	timeoutMs: 60_000,
 });
@@ -179,7 +171,7 @@ if (!removed.stdout.includes('HOSTING-REMOVED'))
 const forgot = await runOn(nodeName, forgetUserScript(spec), { as: 'admin', timeoutMs: 30_000 });
 const left = parseLeftovers(
 	(
-		await runOn(nodeName, leftoversScript(spec, { ciUser, othersMb: 0 }), {
+		await runOn(nodeName, leftoversScript(spec, { ciUser, othersMb }), {
 			as: 'admin',
 			timeoutMs: 30_000,
 		})

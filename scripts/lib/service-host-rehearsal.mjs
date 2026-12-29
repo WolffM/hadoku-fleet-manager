@@ -34,29 +34,34 @@
  * loopback port; it does not prove the edge reaches the node (that is the
  * probe's `/ready` and hosting-verify's health probe on a placed service).
  *
- * ONLY ON A NODE THAT HOSTS NOTHING. A node with a slice is proven by that
- * slice, hourly, by hosting-verify; a rehearsal there would re-render the
- * parent slice and CI's headroom under live tenants. The backstop is never lent
- * to a tenant (the door refuses it), so it is never rehearsed either.
+ * BESIDE LIVE TENANTS TOO (operator, 2026-12-29). Until then a hosting node was
+ * skipped, and only hosting nodes hold the label, so no node ever proved it.
+ * The rehearsal's slice goes under the parent slice at the sum the tenants
+ * already hold ({@link beside}), so the parent, CI's headroom and every
+ * tenant's units stay as they are and there is nothing to put back. Its own
+ * 256 MiB is not added to the parent's protection: for under a minute, that is
+ * the rehearsal's loss and not a tenant's. {@link preflightProblem} refuses a
+ * node whose parent does not hold that sum. The backstop is never lent to a
+ * tenant (the door refuses it), so it is never rehearsed.
  */
 import { validateHostingRequest } from './hosting-request.mjs';
 import { REHEARSAL_TENANT_APP, tenantSpecFrom } from './tenant-registry.mjs';
 import { shellQuote } from './hosting.mjs';
 
-/** The tenant's app name (tenant-registry.mjs). Its user is `svc-canary-svc`, its slice `hosting-svc-canary.slice`. */
+/** The tenant's app name (tenant-registry.mjs). Its user is `svccanary-svc`, its slice `hosting-svccanary.slice`. */
 export const REHEARSAL_APP = REHEARSAL_TENANT_APP;
 
 /** A loopback port no tenant registers: checked free on the node before anything is placed. */
 export const REHEARSAL_PORT = 39187;
 
 /** A name no DNS answers: the rehearsal asks the tunnel's config about it and nothing else does. */
-export const REHEARSAL_HOSTNAME = 'svc-canary.invalid';
+export const REHEARSAL_HOSTNAME = 'svccanary.invalid';
 
 /** The slice declared: the door's floor (parseMemoryMb refuses under 256) and one core. */
 export const REHEARSAL_RESOURCES = Object.freeze({ memoryMb: 256, cores: 1 });
 
 /** What the app answers, so a reply from anything else on the port is not mistaken for it. */
-export const REHEARSAL_REPLY = 'svc-canary ok';
+export const REHEARSAL_REPLY = 'svccanary ok';
 
 /**
  * The hosting request the rehearsal tenant would have, normalized by the same
@@ -95,9 +100,49 @@ http
 export const TUNNEL_RULE_AWK =
 	'{ print } /^ingress:/ { print "  - hostname: " h; print "    service: http://127.0.0.1:" p }';
 
-/** Before anything is placed: is the port free, and does the node hold another tenant's slice cgroup. */
+/** MiB the node must have free before a rehearsal: its whole slice, twice. */
+export const REHEARSAL_FREE_MB = 2 * REHEARSAL_RESOURCES.memoryMb;
+
+/**
+ * What the door's scripts are told about the tenants a node already holds:
+ * `sharedMb` is `sharedMbOn` for the node, `held` is `hostingsOn`.
+ * `nodeMb` leaves the parent slice as it is, `othersMb` makes the teardown
+ * leave it and CI's headroom behind.
+ */
+export function beside(held, sharedMb) {
+	const whole = held.find((h) => h.mode === 'whole');
+	const othersMb = whole ? whole.memoryMb : sharedMb;
+	return { shared: !whole, othersMb, nodeMb: othersMb || REHEARSAL_RESOURCES.memoryMb };
+}
+
+/**
+ * Why nothing may be placed, from {@link preflightScript}'s answer, or null:
+ * `skip` is a node another check owns, otherwise the run could not look.
+ */
+export function preflightProblem(node, { complete, kv }, held, othersMb) {
+	if (!complete) return { why: `${node} did not answer the preflight` };
+	if (Number(kv.portBusy) > 0) return { why: `port ${REHEARSAL_PORT} is already bound on ${node}` };
+	if (Number(kv.slices) > held.length)
+		return {
+			skip: true,
+			why: `${node} has a hosting slice cgroup that no record names; hosting-verify owns that question`,
+		};
+	if (othersMb > 0 && Number(kv.parentMb) !== othersMb)
+		return {
+			why: `${node}'s parent slice protects ${kv.parentMb || 'unknown'} MiB and its records say ${othersMb}; a rehearsal would change it under live tenants`,
+		};
+	if (!(Number(kv.freeMb) >= REHEARSAL_FREE_MB))
+		return {
+			why: `${node} has ${kv.freeMb || 'unknown'} MiB available, under the ${REHEARSAL_FREE_MB} a rehearsal needs`,
+		};
+	return null;
+}
+
+/** Before anything is placed: the port, the slice cgroups, the parent's protection and the free memory. */
 export function preflightScript() {
 	return `PORT=${REHEARSAL_PORT}
+echo "parentMb=$(awk '{ print int($1 / 1048576) }' /sys/fs/cgroup/hosting.slice/memory.min 2>/dev/null)"
+echo "freeMb=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)"
 echo "portBusy=$(ss -ltnH "sport = :$PORT" 2>/dev/null | grep -c . || true)"
 echo "slices=$(ls -d /sys/fs/cgroup/hosting.slice/hosting-*.slice 2>/dev/null | grep -vc '/hosting-${REHEARSAL_APP}\\.slice$' || true)"
 echo PREFLIGHT-END
@@ -113,6 +158,8 @@ echo PREFLIGHT-END
 export function rehearsalScript(t) {
 	const app = Buffer.from(appJs()).toString('base64');
 	return `S="sudo -n"
+# pm2 starts an app in the directory its CLI ran from, and the unit's ProtectHome hides the admin's home.
+cd /
 U=${shellQuote(t.user)}
 H=${shellQuote(t.home)}
 SERVICE=${shellQuote(t.service)}
@@ -146,7 +193,7 @@ echo "resurrected=$(answers)"
 cfg=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "cloudflared" { for (i = 2; i < NF; i++) if ($i == "--config") { print $(i + 1); exit } }')
 cfg=\${cfg:-/etc/cloudflared/config.yml}
 echo "tunnel=$($S sed -n 's/^tunnel:[[:space:]]*\\([A-Za-z0-9-]*\\).*/\\1/p' "$cfg" 2>/dev/null | head -n1)"
-tmp=$($S mktemp /tmp/svc-canary-cfd.XXXXXX 2>/dev/null)
+tmp=$($S mktemp /tmp/svccanary-cfd.XXXXXX 2>/dev/null)
 if [ -n "$tmp" ]; then
 	$S sh -c 'awk -v h="$1" -v p="$2" "$3" "$4" >"$5"' sh "$NAME" "$PORT" "$RULE" "$cfg" "$tmp"
 	echo "route=$($S cloudflared tunnel --config "$tmp" ingress rule "https://$NAME" 2>/dev/null | awk '$1 == "service:" { print $2; exit }')"

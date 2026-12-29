@@ -311,17 +311,21 @@ moves its work off and names the slice in its release order.
 `scripts/lib/service-host-rehearsal.mjs`, 2026-12-11, in shadow). The probe
 only reads that pm2, cloudflared and the state root are present. On
 2026-11-24 claw-8 passed every probe line while holding a standby slice with
-no deploy, no dump and a tunnel answering 404. So at `bootcamp --prove`, on
-a node that hosts nothing, the rehearsal runs this door's `deployScript` for
-a `svc-canary` tenant. It starts a node app under that tenant's pm2 as
+no deploy, no dump and a tunnel answering 404. So at `bootcamp --prove`
+the rehearsal runs this door's `deployScript` for
+a `svccanary` tenant. It starts a node app under that tenant's pm2 as
 hadoku_site's deploy does, and checks from `/proc` that the listener runs as
 the tenant inside its slice. It restarts the unit and waits for the app to
 come back from the dump. It asks the running cloudflared, through a root
-temp copy of its config with one added rule, where `svc-canary.invalid`
+temp copy of its config with one added rule, where `svccanary.invalid`
 routes. Then `removeScript`, `leftoversScript` and a `userdel` undo it, and
-anything left over fails the proof. The live config is never touched: only
+anything left over fails the proof. On a node that already hosts tenants the
+canary's slice goes under the parent slice as it stands, so no tenant's
+limits, CI headroom or units change. A node whose parent slice does not hold
+the sum its records say, or with under 512 MiB available, is left alone
+(inconclusive). The live config is never touched: only
 a restart rereads it, and a restart drops every tenant's connections.
-`node-users` reports `svc-canary-svc` as advisory, not unclaimed: it exists
+`node-users` reports `svccanary-svc` as advisory, not unclaimed: it exists
 only during a run, and a run removes it.
 
 **A service is placed only on a node the fleet has watched stay up.** Every

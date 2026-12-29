@@ -112,8 +112,10 @@ export const TENANT_USER_SUFFIXES = Object.values(TENANT_RUNTIME_NAMES).map((nam
  * service that bootcamp's canary declares, serves and removes on a node in
  * under a minute. NEVER REGISTERED. Named here, below the tenancy domain, so
  * node-users (access) can tell its user from an unclaimed account.
+ * NO HYPHEN: systemd nests `hosting-a-b.slice` under `hosting-a.slice`, where
+ * `hostingSliceCgroup` does not look and no teardown stops the parent.
  */
-export const REHEARSAL_TENANT_APP = 'svc-canary';
+export const REHEARSAL_TENANT_APP = 'svccanary';
 export const REHEARSAL_TENANT_USER = TENANT_RUNTIME_NAMES.pm2(REHEARSAL_TENANT_APP).user;
 
 /** Every registered tenant's app and the user it runs as on a node. */

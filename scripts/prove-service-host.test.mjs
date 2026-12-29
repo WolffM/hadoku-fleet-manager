@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 import {
+	beside,
 	appJs,
 	REHEARSAL_HOSTNAME,
 	REHEARSAL_PORT,
@@ -35,6 +36,7 @@ import {
 	forgetUserScript,
 	judgeRehearsal,
 	parseRehearsal,
+	preflightProblem,
 	preflightScript,
 	rehearsalScript,
 	rehearsalSpec,
@@ -67,13 +69,22 @@ const kvText = (kv) =>
 		.join('\n')}\nREHEARSAL-END\n`;
 
 test('the rehearsal tenant is a pm2 service derived like a real one, with a cache home and no ingress', () => {
-	assert.equal(spec.user, 'svc-canary-svc');
+	assert.equal(spec.user, 'svccanary-svc');
 	assert.equal(spec.user, REHEARSAL_TENANT_USER, 'node-users reads the same name');
-	assert.equal(spec.service, 'pm2-svc-canary-svc.service');
-	assert.equal(spec.slice, 'hosting-svc-canary.slice');
+	assert.equal(spec.service, 'pm2-svccanary-svc.service');
+	assert.equal(spec.slice, 'hosting-svccanary.slice');
 	assert.equal(spec.homeIsCache, true, 'the teardown deletes its home');
 	assert.equal(spec.ingress, 'none', 'nothing opens a port to it');
 	assert.equal(spec.port, REHEARSAL_PORT);
+});
+
+test('its slice is one level under the parent, where hostingSliceCgroup looks', () => {
+	assert.doesNotMatch(spec.app, /-/, 'systemd nests a hyphenated slice name one level deeper');
+	assert.match(
+		rehearsalScript(spec),
+		/^cd \/$/m,
+		'the app never starts in a home ProtectHome hides'
+	);
 });
 
 test('service-host is workload-gated by its nodeProof, in shadow, and its evidence line matches', () => {
@@ -102,7 +113,7 @@ const freePort = () =>
 	});
 
 test('the app the tenant runs answers its reply on loopback', async () => {
-	const dir = mkdtempSync(join(tmpdir(), 'svc-canary-app-'));
+	const dir = mkdtempSync(join(tmpdir(), 'svccanary-app-'));
 	const port = await freePort();
 	writeFileSync(join(dir, 'server.js'), appJs(port));
 	const child = spawn(process.execPath, [join(dir, 'server.js')], { stdio: 'ignore' });
@@ -125,7 +136,7 @@ test('the app the tenant runs answers its reply on loopback', async () => {
 test('the tunnel edit adds exactly the rule service-tunnels would render for the rehearsal, before the others', () => {
 	const id = '11111111-2222-3333-4444-555555555555';
 	const live = [{ id: 'pygmalion', hostname: 'pygmalion.hadoku.me', port: '3010' }];
-	const canary = { id: 'svc-canary', hostname: REHEARSAL_HOSTNAME, port: String(REHEARSAL_PORT) };
+	const canary = { id: 'svccanary', hostname: REHEARSAL_HOSTNAME, port: String(REHEARSAL_PORT) };
 	const edited = execFileSync(
 		'awk',
 		['-v', `h=${REHEARSAL_HOSTNAME}`, '-v', `p=${REHEARSAL_PORT}`, TUNNEL_RULE_AWK],
@@ -142,11 +153,11 @@ test('judgeRehearsal: a full pass is no finding, and each step a placement needs
 		saved: ['no', /could not save its dump/],
 		served: ['no', /never answered/],
 		listenerUser: ['root', /runs as root/],
-		listenerInSlice: ['no', /not in hosting-svc-canary\.slice/],
+		listenerInSlice: ['no', /not in hosting-svccanary\.slice/],
 		restarted: ['no', /did not restart/],
 		resurrected: ['no', /did not come back from its dump/],
 		tunnel: ['', /no tunnel ID/],
-		route: ['', /routes svc-canary\.invalid to nothing/],
+		route: ['', /routes svccanary\.invalid to nothing/],
 	};
 	for (const [key, [value, want]] of Object.entries(cases)) {
 		const f = judgeRehearsal(spec, parseRehearsal(kvText({ ...PASSING, [key]: value })));
@@ -168,7 +179,8 @@ test('judgeRehearsal: a full pass is no finding, and each step a placement needs
 function fixture({
 	rehearsal = kvText(PASSING),
 	leftovers = '',
-	preflight = 'portBusy=0\nslices=0',
+	preflight = 'portBusy=0\nslices=0\nparentMb=0\nfreeMb=9000',
+	hosting = null,
 } = {}) {
 	const root = mkdtempSync(join(tmpdir(), 'fleet-prove-svc-'));
 	const manifestDir = join(root, 'manifests');
@@ -198,7 +210,9 @@ function fixture({
 			},
 		})
 	);
+	if (hosting) writeFileSync(join(stateDir, 'fleet-hosting.json'), JSON.stringify(hosting));
 	const calls = join(root, 'calls.log');
+	const sent = join(root, 'sent.log');
 	const answer = (marker, text) => {
 		const f = join(root, `${marker}.out`);
 		writeFileSync(f, `${text}\n${marker}\n`);
@@ -211,6 +225,7 @@ function fixture({
 		[
 			'#!/bin/sh',
 			'script="$(cat)"',
+			`printf '%s\\n' "$script" >>${JSON.stringify(sent)}`,
 			'case "$script" in',
 			answer('PREFLIGHT-END', preflight),
 			`  *"echo REHEARSAL-END"*) echo REHEARSAL-END >>${JSON.stringify(calls)}; cat ${JSON.stringify(rehearsalFile)} ;;`,
@@ -226,6 +241,7 @@ function fixture({
 	chmodSync(join(bin, 'ssh'), 0o755);
 	return {
 		stateDir,
+		sent: () => readFileSync(sent, 'utf8'),
 		calls: () => readFileSync(calls, 'utf8').trim().split('\n'),
 		run: (args = []) => {
 			const r = spawnSync(process.execPath, [SCRIPT, '--node', NODE, '--json', ...args], {
@@ -272,7 +288,7 @@ test('a rehearsal that serves and leaves nothing passes, prints its evidence and
 
 test('a teardown that leaves anything behind fails the proof, after a rehearsal that passed', () => {
 	const fx = fixture({
-		leftovers: 'LEFT unit file /etc/systemd/system/pm2-svc-canary-svc.service',
+		leftovers: 'LEFT unit file /etc/systemd/system/pm2-svccanary-svc.service',
 	});
 	try {
 		const { status, doc } = fx.run(['--no-record']);
@@ -317,4 +333,64 @@ test('a taken port is inconclusive and places nothing; an unrecorded slice cgrou
 	} finally {
 		sliced.cleanup();
 	}
+});
+
+test('beside live tenants it runs at the sum they already hold, and its teardown leaves the parent slice', () => {
+	const slice = (tenant, memoryMb, port) => ({
+		tenant,
+		memoryMb,
+		cores: 1,
+		port,
+		since: new Date().toISOString(),
+		reason: 'x',
+		by: 'test',
+	});
+	const hosting = {
+		nodes: { [NODE]: [slice('one', 1024, 3010), slice('two', 512, 3011)] },
+	};
+	const fx = fixture({
+		hosting,
+		preflight: 'portBusy=0\nslices=2\nparentMb=1536\nfreeMb=9000',
+	});
+	try {
+		const { status, doc } = fx.run(['--no-record']);
+		assert.equal(status, 0, JSON.stringify(doc.findings));
+		assert.equal(doc.verdict, 'pass');
+		const sent = fx.sent();
+		assert.match(sent, /NODE_MB='?1536'?/, "the parent keeps the tenants' own sum");
+		assert.doesNotMatch(sent, /NODE_MB='?(256|1792)'?/);
+		assert.doesNotMatch(sent, /MemoryHigh=infinity/, "CI's headroom is not reset");
+		assert.doesNotMatch(sent, /systemctl stop "\$SLICE" "\$PARENT"/, 'the parent is not stopped');
+	} finally {
+		fx.cleanup();
+	}
+	const drifted = fixture({
+		hosting,
+		preflight: 'portBusy=0\nslices=2\nparentMb=1024\nfreeMb=9000',
+	});
+	try {
+		const { doc } = drifted.run();
+		assert.equal(doc.verdict, 'inconclusive');
+		assert.match(doc.proofInconclusive, /protects 1024 MiB and its records say 1536/);
+		assert.deepEqual(drifted.calls(), ['PREFLIGHT-END'], 'nothing placed');
+	} finally {
+		drifted.cleanup();
+	}
+});
+
+test('beside and preflightProblem: an empty node, a whole-box host, and no memory to spare', () => {
+	assert.deepEqual(beside([], 0), { shared: true, othersMb: 0, nodeMb: 256 });
+	assert.deepEqual(beside([{ mode: 'whole', tenant: 'w', memoryMb: 8192 }], 0), {
+		shared: false,
+		othersMb: 8192,
+		nodeMb: 8192,
+	});
+	const pre = (kv) => ({
+		complete: true,
+		kv: { portBusy: '0', slices: '0', freeMb: '9000', ...kv },
+	});
+	assert.equal(preflightProblem('n', pre({}), [], 0), null);
+	assert.match(preflightProblem('n', pre({ freeMb: '300' }), [], 0).why, /300 MiB available/);
+	assert.match(preflightProblem('n', pre({ freeMb: '' }), [], 0).why, /unknown MiB available/);
+	assert.match(preflightProblem('n', { complete: false, kv: {} }, [], 0).why, /did not answer/);
 });

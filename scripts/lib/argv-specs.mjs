@@ -367,7 +367,7 @@ export const ARGV_SPECS = {
 			'',
 			"  service-host's workload proof: a throwaway pm2 tenant declared, served,",
 			'  restarted from its dump and removed by the hosting door, and the tunnel',
-			'  config (a copy) asked to route a name to it. Skips a node hosting a slice.',
+			'  config (a copy) asked to route a name to it. Runs beside live tenants.',
 			'',
 			'  --node <name>   required',
 			'  --json          one JSON document on stdout, whatever the exit code',
