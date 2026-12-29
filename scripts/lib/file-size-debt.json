@@ -10,7 +10,7 @@
   "scripts/lib/toolchain-doctor.test.mjs": 1470,
   "scripts/lib/toolchain-floor.mjs": 905,
   "scripts/lib/toolchain-floor.test.mjs": 1441,
-  "scripts/node-bootstrap.sh": 2703,
+  "scripts/node-bootstrap.sh": 2697,
   "scripts/runners-slice-install.sh": 975,
   "scripts/service-inventory.mjs": 950
 }

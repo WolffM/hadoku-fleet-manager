@@ -227,6 +227,18 @@ write_file() {
 	printf '%s\n' "$content" >"$dest"
 }
 
+# The watchdog's CPU sensor, found BY TYPE at every daemon start. A zone's index
+# is not stable: saved once here, it named the CPU when claw-8 was set up and
+# the Wi-Fi chip after a later boot (found 2026-12-23). No such zone (AMD):
+# no line, no check, rather than a check on a sensor that cannot trip.
+# systemd reads $$ as $ and %% as %.
+watchdog_sensor_dropin() {
+	cat <<'EOF'
+[Service]
+ExecStartPre=-/bin/sh -c 'z=$$(grep -lx x86_pkg_temp /sys/class/thermal/thermal_zone*/type | head -n1); sed -i "/^temperature-sensor/d" /etc/watchdog.conf; [ -z "$$z" ] || echo "temperature-sensor = $${z%%/type}/temp" >>/etc/watchdog.conf'
+EOF
+}
+
 # ── inference: the flags the operator does not have to type ─────────────────
 #
 # THESE TAKE OBSERVED VALUES AND DECIDE. Nothing below runs `hostname`, and
@@ -1720,19 +1732,6 @@ CORES="$(nproc)"
 # Physical cores (SMT siblings once): `fleet enroll` derives maxConcurrent from these.
 PHYS_CORES="$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)"; [ "$PHYS_CORES" = 0 ] && PHYS_CORES=""
 
-# Find the CPU PACKAGE sensor BY TYPE. thermal_zone0 was hardcoded in the
-# bazooka and is an AMBIENT zone on every node the fleet owns — it read 27C
-# against a 95C limit, so the one check meant to protect the hardware watched a
-# sensor that could never trip. The index is not stable either: the package zone
-# is 3 on claw-1, 7 on claw-2 and 8 on claw-3.
-WD_SENSOR=""
-for z in /sys/class/thermal/thermal_zone*/; do
-	if [ "$(cat "$z/type" 2>/dev/null)" = x86_pkg_temp ]; then
-		WD_SENSOR="${z}temp"
-		break
-	fi
-done
-
 {
 	echo "watchdog-device = $(preq .power.watchdog.device)"
 	echo "watchdog-timeout = $(preq .power.watchdog.timeoutSec)"
@@ -1743,17 +1742,11 @@ done
 	# The profile's power.watchdog.$why has the history.
 	echo "min-memory = $(preq .power.watchdog.minMemoryPages)"
 	echo "retry-timeout = $(preq .power.watchdog.retryTimeoutSec)"
-	if [ -n "$WD_SENSOR" ]; then
-		echo "temperature-sensor = $WD_SENSOR"
-		echo "max-temperature = $(preq .power.watchdog.maxTempMilliC)"
-	else
-		# No package sensor: omit the check entirely rather than point it at a zone
-		# that cannot trip. A check that never fires is worse than none, because it
-		# looks like coverage.
-		echo "# no x86_pkg_temp zone found — temperature check deliberately omitted"
-	fi
+	echo "max-temperature = $(preq .power.watchdog.maxTempMilliC)"
+	# NO temperature-sensor line: the drop-in below adds it at every start.
 } | write_file /etc/watchdog.conf
-log "  no load trigger; sensor=${WD_SENSOR:-none}"
+watchdog_sensor_dropin | write_file /etc/systemd/system/watchdog.service.d/50-cpu-sensor.conf
+run systemctl daemon-reload
 
 {
 	echo '[Manager]'
@@ -1768,6 +1761,7 @@ run systemctl enable watchdog >/dev/null 2>&1 || true
 # start is cancelled, leaving NOTHING running.
 run systemctl stop wd_keepalive >/dev/null 2>&1 || true
 run systemctl start watchdog >/dev/null 2>&1 || warn "the watchdog daemon did not start"
+log "  no load trigger; $(grep '^temperature-sensor' /etc/watchdog.conf 2>/dev/null || echo 'no CPU package sensor, so no temperature check')"
 
 # ════════════════════════════════════════════════════════════════════════════
 # 10. UNATTENDED SECURITY UPGRADES
