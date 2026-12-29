@@ -95,7 +95,7 @@ export interface Placement {
  * `orderCandidates` position — speed, idle time, schedulability, name.
  */
 export type WalkKey =
-	'heavy-jobs' | 'pace' | 'busy' | 'running-heavy' | 'warm-affinity' | 'baseline-order';
+	'burn-in' | 'heavy-jobs' | 'pace' | 'busy' | 'running-heavy' | 'warm-affinity' | 'baseline-order';
 
 /**
  * Pick a node, re-ranking `order` (the tick's once-per-pass baseline from
@@ -237,6 +237,13 @@ export function choosePlacement(
 		return Math.round((n.speedModel?.expectedExtraSec(n.name, repo, spill?.jobName) ?? 0) / band);
 	};
 	const compareWalk = (x: NodeState, y: NodeState): { key: WalkKey; diff: number } => {
+		// The job's burn-in run on the slow tier (fleet-manager#205,
+		// `burn-in-slow.ts`) goes to that node ahead of every other term. Its
+		// refusals still apply, so a full node passes the job on.
+		const burnIn = spill?.burnInSlow;
+		if (burnIn !== undefined && (x.name === burnIn) !== (y.name === burnIn)) {
+			return { key: 'burn-in', diff: x.name === burnIn ? -1 : 1 };
+		}
 		// 1. Fewest jobs in flight — THIS is the fix for "busy counted distinct
 		//    repos, not jobs" (#102.1): `jobsRunning` reads the actual running+live
 		//    count, and it is read fresh here, after whatever `planTick` has

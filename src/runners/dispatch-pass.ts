@@ -48,6 +48,7 @@ import { JitDecisionBook, recordWarmAssignments } from './decision-log-record.js
 import { liveCooldowns } from './node-cooldown.js';
 import { getRatedSpeedModel } from './speed-heavy-cache.js';
 import { getTimeLimits, timeLimitNote } from './time-limit.js';
+import { noteBurnInSlowMints, withBurnInSlow } from './burn-in-slow.js';
 import { makeCapacityOf, toJitObservation } from './dispatch-decision-flatten.js';
 import { satisfiesLabels } from './placement-node-state.js';
 import { isLaneLabel } from '../lib/capability-labels.js';
@@ -448,8 +449,11 @@ export async function runDispatchPass(
 	// WARM YIELD: which full nodes would take a long-waiting job if their idle
 	// warm listener gave its slot back (`warm-yield.ts`). It only reads.
 	const yieldPass = new WarmYieldPass(nowMs);
+	// BURN-IN ON THE SLOW TIER (fleet-manager#205): a job due its daily run on a
+	// slow node carries that node into placement.
+	const pending = withBurnInSlow(input.pending, nodes, limits, nowMs);
 	const plan = planTick(
-		byPriority(input.pending),
+		byPriority(pending),
 		nodes,
 		input.order,
 		{ jobIds: inFlightJobIds, runIds: inFlightRunIds },
@@ -569,6 +573,11 @@ export async function runDispatchPass(
 		}
 	}
 	book?.flush();
+	noteBurnInSlowMints(
+		plan.mint.filter((_, i) => outcomes[i].ok),
+		pending,
+		nowMs
+	);
 	recordHeavyUnits(mintedHeavyUnits, nowMs);
 	await closeWarmBesideHeavy(nodes, mintedHeavyOn, heavyModel, nowMs, token, gh, sh);
 	// A held run's refusal was said when it was last probed and is said again

@@ -82,6 +82,8 @@ export interface PendingRun extends RunIdentity {
 	 * the slot it was waiting for.
 	 */
 	held?: boolean;
+	/** The slow-tier node this job's burn-in run goes to (`burn-in-slow.ts`), when it is due one. */
+	burnInSlow?: string;
 }
 
 export interface MintAction {
@@ -131,6 +133,8 @@ export interface MintAction {
 	 * so that only this lane's jobs can take the runner (`isLaneLabel`).
 	 */
 	lanes?: readonly string[];
+	/** This mint is the job's burn-in run on the slow tier (`burn-in-slow.ts`). */
+	burnInSlow?: boolean;
 }
 
 export interface SkipReason {
@@ -413,6 +417,7 @@ export function planTick(
 		const spill = {
 			queuedSec: queuedAt !== undefined ? Math.max(0, (nowMs - queuedAt) / 1000) : undefined,
 			jobName: run.jobName,
+			...(run.burnInSlow ? { burnInSlow: run.burnInSlow } : {}),
 		};
 		// THE 4TH ARGUMENT IS THE WARM-AFFINITY TERM'S ONLY INPUT, and its absence
 		// here is what made `a6a19a4` inert for five days and ~2,000 jobs
@@ -514,6 +519,7 @@ export function planTick(
 			heavy: placed.heavy,
 			busyAtChoice,
 			lanes: laneLabelsOf(run.labels ?? []),
+			...(run.burnInSlow === placed.node ? { burnInSlow: true } : {}),
 		});
 	}
 	return { mint, skipped, reserved };

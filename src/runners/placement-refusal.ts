@@ -49,6 +49,11 @@ export interface SpillContext {
 	 *  job) lookup. `undefined` falls back to that function's own (repo), then
 	 *  node-ratio, fallback order — never an error. */
 	jobName?: string;
+	/**
+	 * The slow-tier node this job's burn-in run goes to (`burn-in-slow.ts`):
+	 * ranked first, and not held off by the slow-tier or per-kind holds.
+	 */
+	burnInSlow?: string;
 }
 
 /**
@@ -246,7 +251,8 @@ export function refusalFor(
 	// holds back the nodes measured slow, and a brand-new node with no history
 	// is `'unknown'`, which places like `'normal'` so it can EARN history
 	// rather than being judged on none (§B.3/§A.4 of the wave brief).
-	if (m.speedModel?.tierOf(m.name) === 'slow') {
+	const burnIn = spill?.burnInSlow === m.name;
+	if (!burnIn && m.speedModel?.tierOf(m.name) === 'slow') {
 		// `expectedExtraSec` needs `repo`; without one there is nothing to look
 		// up and the floor-times-ratio fallback below applies, exactly as it
 		// does when the lookup itself returns `null`.
@@ -283,7 +289,7 @@ export function refusalFor(
 	// exact job: hold until the job has waited as long as running here would
 	// cost it, then spill. A slow-tier node already held above.
 	const kind =
-		repo !== undefined && spill?.jobName !== undefined
+		!burnIn && repo !== undefined && spill?.jobName !== undefined
 			? slowKind(m.speedModel, m.name, repo, spill.jobName)
 			: null;
 	if (kind) {

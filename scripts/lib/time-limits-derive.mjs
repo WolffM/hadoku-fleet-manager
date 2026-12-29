@@ -8,6 +8,8 @@ import { stripYamlComments } from './yaml-comments.mjs';
 
 const TIME_LIMIT = /^ {4}timeout-minutes:[ \t]*['"]?(\d+(?:\.\d+)?)['"]?[ \t]*$/m;
 const LOCAL_WORKFLOW = /^ {4}uses:[ \t]*['"]?\.\/\.github\/workflows\/([\w.-]+)/m;
+/** A step posting the job's tests to the fleet test store (hadoku-actions report-tests). */
+const REPORTS_TESTS = /^ +(?:- )?uses:[ \t]*['"]?WolffM\/hadoku-actions\/report-tests@/m;
 
 /** A regular expression source for every name GitHub may display for this job. */
 function namePattern(jobId, jobText) {
@@ -25,7 +27,10 @@ function namePattern(jobId, jobText) {
 
 /**
  * Every job's own `timeout-minutes` in one repo's workflow files:
- * `[{ name, minutes }]`, `name` a pattern for the displayed job name. A job
+ * `[{ name, minutes, reportsTests? }]`, `name` a pattern for the displayed job
+ * name. `reportsTests` marks a job that posts its tests to the fleet test
+ * store, the only kind whose burn-in run on the slow tier earns anything
+ * (src/runners/burn-in-slow.ts). A job
  * without one, or with an expression, is left out. A job that calls a workflow
  * in the same repo is displayed as `caller / callee` and has the callee's.
  *
@@ -40,7 +45,9 @@ export function deriveTimeLimits(files) {
 	const limitsOf = (jobs) =>
 		jobs.flatMap((j) => {
 			const m = TIME_LIMIT.exec(j.text);
-			return m ? [{ name: namePattern(j.id, j.text), minutes: Number(m[1]) }] : [];
+			if (!m) return [];
+			const limit = { name: namePattern(j.id, j.text), minutes: Number(m[1]) };
+			return [REPORTS_TESTS.test(j.text) ? { ...limit, reportsTests: true } : limit];
 		});
 	return [...byFile.values()].flatMap((jobs) => [
 		...limitsOf(jobs),

@@ -22,6 +22,8 @@ export interface JobTimeLimit {
 	/** Regular expression source matching the job name GitHub displays, whole. */
 	name: string;
 	minutes: number;
+	/** The job posts its tests to the fleet test store (hadoku-actions report-tests). */
+	reportsTests?: boolean;
 }
 
 export interface JobTimeLimits {
@@ -72,6 +74,13 @@ export async function writeJobTimeLimits(
 	} catch (err) {
 		return { ok: false, reason: err instanceof Error ? err.message : String(err) };
 	}
+}
+
+/** Does `repo`'s job named `jobName` post its tests to the fleet test store? */
+export function reportsTests(doc: JobTimeLimits, repo: string, jobName: string): boolean {
+	return (doc.repos[repo] ?? []).some(
+		(l) => l.reportsTests === true && new RegExp(`^(?:${l.name})$`).test(jobName)
+	);
 }
 
 /**

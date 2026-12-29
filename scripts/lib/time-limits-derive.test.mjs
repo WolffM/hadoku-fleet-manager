@@ -23,6 +23,12 @@ jobs:
   call:
     name: Gate
     uses: ./.github/workflows/_gate.yml
+  site-tests:
+    timeout-minutes: 30
+    steps:
+      - run: pnpm test
+      - uses: WolffM/hadoku-actions/report-tests@v1
+        with: { suite: site }
 `;
 const GATE = `on: workflow_call\njobs:\n  wait:\n    timeout-minutes: 50\n`;
 
@@ -41,4 +47,12 @@ test('job limits only: never a step’s, an expression’s, or an absent one', (
 	assert.deepEqual(of('open-ended'), []);
 	assert.deepEqual(of('computed'), []);
 	assert.deepEqual(of('pytest'), []);
+});
+
+test('a job posting to the test store is marked, and no other', () => {
+	const got = deriveTimeLimits([{ name: 'ci.yml', text: CI }]);
+	assert.deepEqual(
+		got.filter((l) => l.reportsTests).map((l) => l.name),
+		['site-tests']
+	);
 });

@@ -264,7 +264,11 @@ const BASELINE = {
 	// 118: nvenc-h264's and clamav's jobProof (2026-12-10) names
 	// `hadoku-watchparty`, whose ingest.yml canary is the proof for both, the
 	// same declared-repo pattern, spelled once in `watchpartyIngestProof`.
-	hadoku: 118,
+	// 119: time-limits-derive.mjs's REPORTS_TESTS (fleet-manager#205) matches
+	// a workflow step `uses: WolffM/hadoku-actions/report-tests@`, the action
+	// that posts a job's tests to the fleet test store. A workflow names that
+	// action by its full path, so the pattern must; spelled once.
+	hadoku: 119,
 };
 
 /**
