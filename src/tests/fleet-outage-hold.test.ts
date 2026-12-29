@@ -82,6 +82,43 @@ const verdict = (over: Partial<Parameters<typeof setFleetOutage>[0] & object> = 
 
 // ── the hold rule ────────────────────────────────────────────────────────────
 
+// hadoku_site#965, the 2026-12-26 episode as mgmt-api logged it: raised 11:40:52Z,
+// over 11:43:49.254Z; the lease follower's pass sshed during the outage and
+// posted 174 ms after the over.
+const RAISED = Date.parse('2026-12-26T11:40:52Z');
+const OVER = Date.parse('2026-12-26T11:43:49.254Z');
+const darkThenClear = (raised: boolean) => {
+	setFleetOutage(verdict({ at: new Date(RAISED).toISOString(), raised, dark: ['a', 'b', 'c'] }));
+	setFleetOutage(
+		verdict({ at: new Date(OVER).toISOString(), since: null, dark: [], outage: false })
+	);
+};
+
+void test('fleetOutageHold: a pass that began while the fleet was dark is held after the over', () => {
+	darkThenClear(true);
+	const judged = OVER + 174;
+	assert.match(
+		fleetOutageHold(judged, { since: OVER - 15_000 }) ?? '',
+		/this pass began while the fleet was dark \(3 of 3 in-service claws; outage over at 2026-12-26T11:43:49.254Z\)/
+	);
+	assert.equal(fleetOutageHold(judged), null, 'no since: the caller asked only about now');
+	assert.equal(
+		fleetOutageHold(OVER + 30_000, { since: OVER + 1 }),
+		null,
+		'a pass that began after the over is judged on its own'
+	);
+	assert.equal(
+		fleetOutageHold(OVER + OUTAGE_STALE_MS + 1, { since: OVER - 1 }),
+		null,
+		'bounded: a pass that ran on long after the over is not held'
+	);
+});
+
+void test('fleetOutageHold: a straddled pass is not held for an episode nobody saw raised', () => {
+	darkThenClear(false);
+	assert.equal(fleetOutageHold(OVER + 174, { since: OVER - 15_000 }), null);
+});
+
 void test('fleetOutageHold: nothing held in a process whose fast loop never started', () => {
 	assert.equal(getFleetOutage(), null);
 	assert.equal(fleetOutageHold(T0), null);

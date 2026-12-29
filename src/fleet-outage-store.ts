@@ -53,7 +53,16 @@ export const OUTAGE_STALE_MS = 5 * 60_000;
 /** The longest a started fast loop may go without a first pass before the alerters stop waiting on it. */
 export const BOOT_HOLD_MS = 5 * 60_000;
 
+/** The last outage episode that ended: the dark run's verdict and the pass that cleared it. */
+interface EndedEpisode {
+	endedAt: number;
+	raised: boolean;
+	dark: number;
+	total: number;
+}
+
 let last: FleetOutageVerdict | null = null;
+let lastEnded: EndedEpisode | null = null;
 let fastLoopStartedAt: number | null = null;
 
 export function getFleetOutage(): FleetOutageVerdict | null {
@@ -62,6 +71,13 @@ export function getFleetOutage(): FleetOutageVerdict | null {
 
 /** Writer: `fleet-outage.ts`, once per fast-loop pass. */
 export function setFleetOutage(v: FleetOutageVerdict | null): void {
+	if (last?.outage && v && !v.outage)
+		lastEnded = {
+			endedAt: Date.parse(v.at),
+			raised: last.raised,
+			dark: last.dark.length,
+			total: last.total,
+		};
 	last = v;
 }
 
@@ -73,22 +89,45 @@ export function noteFastLoopStarted(nowMs: number = Date.now()): void {
 /**
  * Why a per-node could-not-look post should go to the ledger instead of the
  * channel right now, or null to post it. Pure over the record and the clock.
+ *
+ * `since` is when the caller's own observation BEGAN (a pass's first probe, a
+ * run's start), never when its condition began. A pass that started while the
+ * fleet was dark and is judged after the outage ended is still the outage
+ * talking: on 2026-12-26 the lease follower's pass sshed to claws during the
+ * outage and posted "a host cannot be read" 174 ms after `FLEET OUTAGE over`
+ * (hadoku_site#965). Such a pass is held only when the episode was RAISED, so
+ * a person read the cause, and only for `OUTAGE_STALE_MS` after it ended. A
+ * held post is not marked paged, so a condition still wrong on the next pass
+ * (which began after the end) pages as usual.
  */
-export function fleetOutageHold(nowMs: number = Date.now()): string | null {
+export function fleetOutageHold(
+	nowMs: number = Date.now(),
+	opts: { since?: number } = {}
+): string | null {
 	if (!last) {
 		if (fastLoopStartedAt === null || nowMs - fastLoopStartedAt >= BOOT_HOLD_MS) return null;
 		return 'held: the fast loop has not probed the fleet since this process started';
 	}
 	if (nowMs - Date.parse(last.at) > OUTAGE_STALE_MS) return null;
-	if (!last.outage) return null;
+	if (!last.outage) return straddledEpisode(nowMs, opts.since);
 	return (
 		`held: fleet outage, ${last.dark.length} of ${last.total} in-service claws unreachable ` +
 		`in the same pass${last.raised ? '' : ' (not yet raised)'}`
 	);
 }
 
+function straddledEpisode(nowMs: number, since: number | undefined): string | null {
+	if (since === undefined || !lastEnded?.raised) return null;
+	if (since >= lastEnded.endedAt || nowMs - lastEnded.endedAt > OUTAGE_STALE_MS) return null;
+	return (
+		`held: this pass began while the fleet was dark (${lastEnded.dark} of ${lastEnded.total} ` +
+		`in-service claws; outage over at ${new Date(lastEnded.endedAt).toISOString()})`
+	);
+}
+
 /** Test seam. Not part of the supported API. */
 export function __resetFleetOutageStoreForTesting(): void {
 	last = null;
+	lastEnded = null;
 	fastLoopStartedAt = null;
 }

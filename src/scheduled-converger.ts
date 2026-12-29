@@ -345,7 +345,7 @@ export function createConverger<R extends ConvergeRow = ConvergeRow>(
 			// in its own words (hosting:cardtable "claw-1: did not answer", 12-21
 			// 01:37Z). The outage is posted once by fleet-outage.ts; these wait.
 			hold: {
-				reason: () => fleetOutageHold(),
+				reason: () => fleetOutageHold(Date.now(), { since: startedAt }),
 				record: recordAlertQuietly,
 				seen: heldSeen,
 			},
