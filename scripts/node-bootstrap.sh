@@ -227,11 +227,10 @@ write_file() {
 	printf '%s\n' "$content" >"$dest"
 }
 
-# The watchdog's CPU sensor, found BY TYPE at every daemon start. A zone's index
-# is not stable: saved once here, it named the CPU when claw-8 was set up and
-# the Wi-Fi chip after a later boot (found 2026-12-23). No such zone (AMD):
-# no line, no check, rather than a check on a sensor that cannot trip.
-# systemd reads $$ as $ and %% as %.
+# The watchdog's CPU sensor, found BY TYPE at every daemon start: a zone index
+# saved once named claw-8's CPU at set-up and its Wi-Fi chip later. No such zone
+# (AMD): no line and no check, never a sensor that cannot trip. systemd reads
+# $$ as $ and %% as %.
 watchdog_sensor_dropin() {
 	cat <<'EOF'
 [Service]
@@ -757,7 +756,7 @@ REQUIRED_PROFILE_KEYS="
 .power.chassis .power.lid
 .power.watchdog.device .power.watchdog.timeoutSec .power.watchdog.intervalSec
 .power.watchdog.minMemoryPages
-.power.watchdog.retryTimeoutSec .power.watchdog.maxTempMilliC
+.power.watchdog.retryTimeoutSec .power.watchdog.maxTempC
 .users.fleetUser .users.shell .users.sudo .users.homeMode
 .network.lanCidr .network.sshPort
 .network.sshd.maxAuthTries .network.sshd.permitRootLogin
@@ -1742,9 +1741,10 @@ PHYS_CORES="$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
 	# The profile's power.watchdog.$why has the history.
 	echo "min-memory = $(preq .power.watchdog.minMemoryPages)"
 	echo "retry-timeout = $(preq .power.watchdog.retryTimeoutSec)"
-	echo "max-temperature = $(preq .power.watchdog.maxTempMilliC)"
+	echo "max-temperature = $(preq .power.watchdog.maxTempC)"
 	# NO temperature-sensor line: the drop-in below adds it at every start.
 } | write_file /etc/watchdog.conf
+[ "$(preq .power.watchdog.maxTempC)" -le 150 ] 2>/dev/null || die "profile .power.watchdog.maxTempC must be whole degrees, 150 or under"
 watchdog_sensor_dropin | write_file /etc/systemd/system/watchdog.service.d/50-cpu-sensor.conf
 run systemctl daemon-reload
 

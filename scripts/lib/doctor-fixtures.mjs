@@ -44,6 +44,7 @@ D watchdog.enabled enabled
 D watchdog.keepalive inactive
 D watchdog.loadTrigger none
 D watchdog.sensorPath /sys/class/thermal/thermal_zone3/temp
+D watchdog.maxTemp 95
 D watchdog.sensorMilliC 62000
 D crashes 8
 D disk.root.fs ext4

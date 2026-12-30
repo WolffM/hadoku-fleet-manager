@@ -278,6 +278,7 @@ export function doctorProbe({
 		'if [ -r /etc/watchdog.conf ]; then',
 		'  WDL=$(grep -E "^[[:space:]]*max-load-(1|5|15)[[:space:]]*=" /etc/watchdog.conf | tr -d " " | paste -sd, -)',
 		'  say watchdog.loadTrigger "${WDL:-none}"',
+		'  say watchdog.maxTemp "$(grep -E "^[[:space:]]*max-temperature" /etc/watchdog.conf | tr -d " " | cut -d= -f2)"',
 		'  WDS=$(grep -E "^[[:space:]]*temperature-sensor" /etc/watchdog.conf | tr -d " " | cut -d= -f2)',
 		'  if [ -n "$WDS" ]; then say watchdog.sensorPath "$WDS"; say watchdog.sensorMilliC "$(cat "$WDS" 2>/dev/null)"; else unk watchdog.sensorPath "watchdog.conf names no temperature-sensor"; fi',
 		'else unk watchdog.conf "/etc/watchdog.conf is not readable"; fi',

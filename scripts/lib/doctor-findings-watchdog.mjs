@@ -14,6 +14,9 @@ import { ADVISORY, BLOCKING } from './preflight.mjs';
 import { f } from './doctor-findings-record.mjs';
 import { SENSOR_DISAGREE_C } from './doctor-findings-thresholds.mjs';
 
+/** Above this, max-temperature is a limit no CPU reaches (they shut themselves off near 100-105 °C). */
+const MAX_TEMP_C_CEILING = 125;
+
 /**
  * @param {ReturnType<import('./doctor-facet.mjs').healthFacet>} health
  * @returns {object[]}
@@ -57,6 +60,23 @@ export function watchdogFindings(health) {
 					'signal on a CI node, and an unset max-load-15 is half of max-load-1. Remove ' +
 					'every max-load-* line from /etc/watchdog.conf and restart watchdog.',
 				{ loadTrigger: w.loadTrigger }
+			)
+		);
+	}
+	// A LIMIT NO CPU REACHES. The daemon reads max-temperature in whole degrees;
+	// every node carried 95000 (millidegrees) until 2026-12-29, so none had a
+	// temperature check. ADVISORY while it is new, and because claw-1 is left on
+	// it by the operator until its cooling is looked at.
+	if (watchdogInstalled && w.sensorPath && w.maxTemp > MAX_TEMP_C_CEILING) {
+		out.push(
+			f(
+				health,
+				'watchdog',
+				ADVISORY,
+				'limit-unreachable',
+				`watchdog.conf's max-temperature is ${w.maxTemp}, read as ${w.maxTemp} °C: the ` +
+					'temperature check can never fire. The value is whole degrees (95, not 95000).',
+				{ maxTemp: w.maxTemp }
 			)
 		);
 	}

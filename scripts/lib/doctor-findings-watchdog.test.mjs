@@ -102,3 +102,22 @@ test('snapshotKey: thermal_zone1 is zone.1.*, never zone.10.*', () => {
 	assert.equal(snapshotKey('/sys/class/hwmon/hwmon1/temp1_input', sensors), null);
 	assert.equal(snapshotKey('/sys/class/thermal/thermal_zone1/temp', null), null);
 });
+
+test('a max-temperature in millidegrees is a limit no CPU reaches, ADVISORY; whole degrees are no finding', () => {
+	const [fd, ...rest] = watchdogFindings(claw4({ maxTemp: 95000 }));
+	assert.equal(rest.length, 0);
+	assert.equal(fd.class, 'advisory');
+	assert.equal(fd.status, 'limit-unreachable');
+	assert.match(fd.why, /95000/);
+	assert.deepEqual(watchdogFindings(claw4({ maxTemp: 95 })), []);
+	assert.deepEqual(
+		watchdogFindings(claw4({ maxTemp: null })),
+		[],
+		'unset is the daemon default, 90'
+	);
+	assert.deepEqual(
+		watchdogFindings(claw4({ maxTemp: 95000, sensorPath: null })),
+		[],
+		'no sensor line: no temperature check to judge'
+	);
+});

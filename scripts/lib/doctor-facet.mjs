@@ -340,6 +340,8 @@ export function healthFacet({
 			// `max-load-1=64,max-load-5=48`, `none`, or null when the conf was unreadable.
 			loadTrigger: facts['watchdog.loadTrigger'] ?? null,
 			sensorPath: facts['watchdog.sensorPath'] ?? null,
+			// max-temperature as written: whole degrees, or null when unset (the daemon's default, 90).
+			maxTemp: facts['watchdog.maxTemp'] ? Number(facts['watchdog.maxTemp']) : null,
 			sensorC:
 				facts['watchdog.sensorMilliC'] === undefined
 					? null

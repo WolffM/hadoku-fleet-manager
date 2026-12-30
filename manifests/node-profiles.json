@@ -57,7 +57,8 @@
           "intervalSec": 5,
           "minMemoryPages": 1,
           "retryTimeoutSec": 60,
-          "maxTempMilliC": 95000,
+          "maxTempC": 95,
+          "$why-maxTempC": "WHOLE DEGREES. The daemon compares the sensor in whole degrees against this number, so the 95000 written here until 2026-12-29 was a limit of 95,000 C: no node ever had a temperature check (reproduced with watchdog 5.16 against a fake sensor). At the limit the daemon powers the node off. claw-1 is left off it by hand: it read 95 C or more 207 times in the month before.",
           "systemd": {
             "RuntimeWatchdogSec": "30",
             "RebootWatchdogSec": "10min",
@@ -363,7 +364,8 @@
           "intervalSec": 5,
           "minMemoryPages": 1,
           "retryTimeoutSec": 60,
-          "maxTempMilliC": 95000,
+          "maxTempC": 95,
+          "$why-maxTempC": "WHOLE DEGREES. The daemon compares the sensor in whole degrees against this number, so the 95000 written here until 2026-12-29 was a limit of 95,000 C: no node ever had a temperature check (reproduced with watchdog 5.16 against a fake sensor). At the limit the daemon powers the node off. claw-1 is left off it by hand: it read 95 C or more 207 times in the month before.",
           "systemd": {
             "RuntimeWatchdogSec": "30",
             "RebootWatchdogSec": "10min",
