@@ -379,7 +379,7 @@ async function probe(node, phase = 'all') {
 	if (!r.ok && !r.stdout.includes('PROBE-END')) {
 		// SAID, not just counted: a timeout, a refused key and a dead box are
 		// three different jobs, and the finding below carries which one this was.
-		probeFailures[node] = reasonOf(r);
+		probeFailures[node] = probeFailureReason(r);
 		return null;
 	}
 	const caps = {};
@@ -388,6 +388,21 @@ async function probe(node, phase = 'all') {
 		if (tag === 'CAP') caps[cap] = { ok: ok === 'ok', detail: rest.join(' ') };
 	}
 	return { caps, load: parseLoad(r.stdout) };
+}
+
+/**
+ * Why a probe produced no verdict. A kill says so, with the last capability
+ * it reached: a probe killed at its timeout has a stdout full of CAP lines,
+ * and `reasonOf` alone read those back as the reason (fleet-manager#362,
+ * where the probe ran out its 180 s inside `trunk-linters`).
+ */
+function probeFailureReason(r) {
+	const reached = r.stdout
+		.split('\n')
+		.filter((l) => l.startsWith('CAP '))
+		.at(-1);
+	if (!r.error || !r.stdout.trim()) return reasonOf(r);
+	return `${r.error}; last capability reached: ${reached ? reached.slice(4, 120) : 'none'}`;
 }
 
 const manifest = loadManifest();
@@ -743,6 +758,12 @@ if (emitter.json)
 		})),
 		report,
 		unreachable,
+		// Why each unreachable node's probe produced nothing, deferred and
+		// known-down nodes included: the reboot cycle's re-prove runs against
+		// a node under its own reboot drain, which `unreadable` leaves out.
+		probeFailures: Object.fromEntries(
+			unreachable.map((n) => [n, probeFailures[n] ?? 'no reason captured'])
+		),
 		knownDown: _knownDown.map((n) => _down.get(n)),
 		tools: toolResults,
 		seeds: seedResultsByNode,

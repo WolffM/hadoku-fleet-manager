@@ -134,6 +134,7 @@ if (JSON_OUT) {
 		ok,
 		findings: ok ? [] : [`${MACHINE}: bootcamp --check-only found drift on re-probe`],
 		unreachable: bootcampDoc.unreachable ?? [],
+		probeFailures: bootcampDoc.probeFailures ?? {},
 		results: bootcampDoc.report ?? {},
 		aliasOf: 'bootcamp --check-only (re-probe for reboot-claws.mjs)',
 	});

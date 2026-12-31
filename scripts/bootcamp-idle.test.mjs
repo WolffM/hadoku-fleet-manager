@@ -770,3 +770,42 @@ test('a node with a live tenant under hosting.slice is NOT held: no drain, no me
 		rmSync(f.root, { recursive: true, force: true });
 	}
 });
+
+// fleet-manager#362: the reboot cycle re-proves a node under its own `reboot`
+// drain, so bootcamp DEFERS its unreachable (no finding, no `unreadable` row).
+// The probe's reason must still reach the document, or the re-prove can say
+// nothing but a bare "unreachable".
+test('a deferred node whose probe dies still names why, in probeFailures', () => {
+	const f = idleFixture({
+		drains: {
+			[CLAW]: {
+				kind: 'reboot',
+				since: new Date().toISOString(),
+				until: new Date(Date.now() + 30 * 60_000).toISOString(),
+				reason: 'fleet reboot-claws: kernel',
+			},
+		},
+		shimPre: ({ q, root }) => {
+			const dying = join(root, 'dying.sh');
+			writeFileSync(
+				dying,
+				'#!/bin/sh\necho "CAP ffmpeg ok 7.1.5"\necho "kex_exchange_identification: read: Connection reset" >&2\nexit 255\n'
+			);
+			chmodSync(dying, 0o755);
+			// Read the script once; the probe dies, anything else is handed on.
+			const held = join(root, 'stdin.txt');
+			return [
+				`case "$*" in *pgrep*) ;; *) s="$(cat)"; case "$s" in *"capability-probe — EXECUTE"*) exec ${q(dying)} ;; esac; printf '%s' "$s" >${q(held)}; exec <${q(held)} ;; esac`,
+			];
+		},
+	});
+	try {
+		const r = run(['--check-only', '--machine', CLAW, '--json'], f.env);
+		const doc = JSON.parse(r.out);
+		assert.ok(doc.unreachable.includes(CLAW), r.out);
+		assert.deepEqual(doc.unreadable, [], 'a deferred node is not "could not look"');
+		assert.match(doc.probeFailures[CLAW], /Connection reset/);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
+	}
+});

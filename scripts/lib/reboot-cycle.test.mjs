@@ -819,7 +819,21 @@ test('judgeReprove: exit 0, no findings, and the node actually in the results', 
 			0,
 			JSON.stringify({ findings: [], unreachable: ['claw-1'], results: { 'claw-1': {} } })
 		).reason,
-		/unreachable/
+		/unreachable: no reason given/
+	);
+	// fleet-manager#362: the probe's reason reaches the verdict.
+	assert.equal(
+		judgeReprove(
+			'claw-1',
+			0,
+			JSON.stringify({
+				findings: [],
+				unreachable: ['claw-1'],
+				probeFailures: { 'claw-1': 'no answer within 180s (killed by SIGTERM)' },
+				results: { 'claw-1': {} },
+			})
+		).reason,
+		'unreachable: no answer within 180s (killed by SIGTERM)'
 	);
 	assert.equal(judgeReprove('claw-1', 0, 'not json').ok, false);
 	assert.equal(judgeReprove('claw-1', 0, '').ok, false);

@@ -201,8 +201,10 @@ export function judgeReprove(node, status, stdout) {
 		const text = findings.map((f) => (typeof f === 'string' ? f : JSON.stringify(f))).join('; ');
 		return { ok: false, reason: text.slice(0, 400) };
 	}
+	// The probe's own reason rides along: a bare 'unreachable' could not tell
+	// a timeout from a refused key from a dead box (fleet-manager#362).
 	if ((doc.unreachable ?? []).some((u) => (u?.node ?? u) === node))
-		return { ok: false, reason: 'unreachable' };
+		return { ok: false, reason: `unreachable: ${doc.probeFailures?.[node] ?? 'no reason given'}` };
 	if (!doc.results || !(node in doc.results))
 		return { ok: false, reason: `${node} is not in the capability results` };
 	if (status !== 0) return { ok: false, reason: `capabilities exited ${status} with no finding` };

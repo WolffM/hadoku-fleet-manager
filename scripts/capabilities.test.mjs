@@ -101,6 +101,24 @@ test('MUTATION: bootcamp reporting drift (ok:false) reshapes to a real finding, 
 	);
 });
 
+// fleet-manager#362: the reboot cycle re-proves a node under its own reboot
+// drain, so bootcamp DEFERS its unreachable (no finding, ok:true) and the only
+// trace of why is `probeFailures`. It must reach judgeReprove's document.
+test("--machine: an unreachable node carries bootcamp's probe reason through", async () => {
+	const { judgeReprove } = await import('./lib/reboot-cycle.mjs');
+	const why = 'no answer within 180s (killed by SIGTERM); last capability reached: docker ok';
+	withFakeBootcamp(
+		{ ok: true, report: {}, unreachable: [NODE], probeFailures: { [NODE]: why } },
+		0,
+		(fake) => {
+			const { doc } = runMachine(fake);
+			assert.equal(doc.probeFailures[NODE], why);
+			const verdict = judgeReprove(NODE, 0, JSON.stringify(doc));
+			assert.deepEqual(verdict, { ok: false, reason: `unreachable: ${why}` });
+		}
+	);
+});
+
 test('a bootcamp that cannot even be read (no JSON) is "I could not look", never a pass', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'capabilities-reprove-'));
 	try {

@@ -100,6 +100,31 @@ test("an entry whose shebang names another user's home cannot execute: named, ne
 	assert.equal(line, 'CAP trunk-linters no bandit@1.9.4-041fcc7a-exit-126');
 });
 
+// fleet-manager#362: `checkov --version` imports the whole package, ~11 s per
+// venv from a cold cache, and ran a freshly booted claw-1's probe out of time.
+test('a python entry runs its #! interpreter, never the tool: an import is not the check', async () => {
+	const line = await probeTrunk((home, root) => {
+		// Answers `-c pass` at once; anything else (the tool's own run) hangs past the test.
+		script(
+			join(root, 'python3.12'),
+			'#!/bin/sh\n[ "$1" = -c ] && [ "$2" = pass ] && exit 0\nexec sleep 600\n'
+		);
+		const c = venv(home, 'checkov', '3.4.20-8bf6d949');
+		script(join(c, 'bin/checkov'), `#!${root}/python3.12\nfrom checkov.main import Checkov\n`);
+		// A binary entry (ruff) has no #! line and still runs itself.
+		script(join(venv(home, 'ruff', '0.17.8-86cfa6d8'), 'bin/ruff'), '\x7fELF\nexit 0\n');
+	});
+	assert.equal(line, 'CAP trunk-linters ok 2-venvs-ran');
+});
+
+test('a python entry whose #! interpreter is gone is named, not passed', async () => {
+	const line = await probeTrunk((home, root) => {
+		const b = venv(home, 'black', '26.12.0-b196543c');
+		script(join(b, 'bin/black'), `#!${root}/gone/bin/python\nimport sys\n`);
+	});
+	assert.equal(line, 'CAP trunk-linters no black@26.12.0-b196543c-exit-127');
+});
+
 test('a python3 re-pointed at the bare home is not an interpreter', async () => {
 	const line = await probeTrunk((home) => {
 		const isort = venv(home, 'isort', '9.0.2-13ea6341');

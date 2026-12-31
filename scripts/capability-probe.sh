@@ -1143,29 +1143,29 @@ ctypes.CFUNCTYPE(None)(ctypes.addressof(ctypes.c_char.from_buffer(m)))()
 say avx2 $(avx2_try)
 
 # --- trunk-linters: do trunk's cached Python linters EXECUTE as this user ----
-# vibeCheck's scan routes on it (2026-12-04). trunk keeps each Python linter
-# in a venv under ~/.cache/trunk/tools, and the venv names its interpreter by
-# absolute path. The ci-user cutover moved admin's cache into ci's home and
-# left bandit, black, isort and yamllint naming /home/<admin> (which ci cannot
-# enter) or a python3 re-pointed at the bare home: "execve failed: Permission
-# denied" on claw-1/3/4/5/6/8/9, on every scan, while the scans succeeded.
-# Each cached venv's own tool runs (`--version`), or its python3 when there is
-# no entry named for it; the first that cannot execute is named. An empty
-# cache is a pass: trunk builds a fresh venv correctly (claw-2's, 2026-12-02).
+# vibeCheck routes on it. The ci-user cutover left venv entries whose `#!`
+# named /home/<admin>: "execve failed: Permission denied" on 7 claws (12-04).
+# Each entry is launched as trunk launches it (a `#!` python runs `-c pass`, a
+# binary entry `--version`, no entry: its python3); the first failure is named,
+# an empty cache passes. The INTERPRETER, not the tool: `checkov --version`
+# imports the package, ~11 s per venv cold, and ran claw-1's fresh-boot probe
+# past bootcamp's 180 s on 2026-12-31 (fleet-manager#362).
 trunk_linters_try() {
-	tl_ran=0
-	tl_to=
+	tl_ran=0 tl_to=
 	command -v timeout >/dev/null 2>&1 && tl_to="timeout 60"
 	for tl_cfg in "$HOME"/.cache/trunk/tools/*/*/pyvenv.cfg; do
 		[ -f "$tl_cfg" ] || continue
 		tl_dir=${tl_cfg%/pyvenv.cfg}
 		tl_name=${tl_dir%/*}
 		tl_name=${tl_name##*/}
-		if [ -e "$tl_dir/bin/$tl_name" ]; then
-			$tl_to "$tl_dir/bin/$tl_name" --version >/dev/null 2>&1
-		else
-			$tl_to "$tl_dir/bin/python3" -c pass >/dev/null 2>&1
-		fi
+		tl_entry="$tl_dir/bin/$tl_name" tl_line=
+		[ -f "$tl_entry" ] && IFS= read -r tl_line <"$tl_entry" 2>/dev/null
+		tl_interp=${tl_line#??}
+		tl_interp=${tl_interp%% *}
+		case "$tl_line:${tl_interp##*/}" in
+		'#!/'*:python*) $tl_to "$tl_interp" -c pass >/dev/null 2>&1 ;;
+		*) if [ -e "$tl_entry" ]; then $tl_to "$tl_entry" --version; else $tl_to "$tl_dir/bin/python3" -c pass; fi >/dev/null 2>&1 ;;
+		esac
 		tl_rc=$?
 		if [ "$tl_rc" != 0 ]; then
 			printf 'no %s@%s-exit-%s' "$tl_name" "${tl_dir##*/}" "$tl_rc"
