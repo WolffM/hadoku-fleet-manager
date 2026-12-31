@@ -627,3 +627,57 @@ void test('finishTick: a job-run-store write failure is logged and never thrown,
 	assert.equal(jobResults.length, 1, 'the remote sink is a separate call and still ran');
 	assert.equal(jobResults[0].jobState, 'succeeded');
 });
+
+// fleet-manager#361, the 2026-12-30 replay: the fleet outage was raised at
+// 06:58:05Z and over at 07:08:02Z; hosting-converge could not look at 07:01Z
+// and 07:06Z, and the second paged `@here job failed`. Inside a raised outage
+// neither may fail or count; once the fleet answers, the streak starts at 1.
+void test('finishTick: could-not-look inside a fleet outage is held and NOT counted; after the over it counts from 1', async () => {
+	const { setFleetOutage, __resetFleetOutageStoreForTesting } =
+		await import('../fleet-outage-store.js');
+	const iso = (ms: number) => new Date(ms).toISOString();
+	const dark = { dark: ['claw-1', 'claw-2', 'claw-4'], total: 3, outage: true, raised: true };
+	const tickAt = (durationMs: number) =>
+		finishTick({
+			jobName: 'fleet:hosting-converge',
+			intervalMs: 300_000,
+			now: Date.now() - durationMs,
+			verdict: 'unavailable',
+			durationMs,
+			why: 'could not read claw-8 (hosting:cardtable): cannot be reached',
+		});
+	try {
+		setFleetOutage({ ...dark, at: iso(Date.now()), since: iso(Date.now() - 60_000) });
+		await tickAt(3_222);
+		await tickAt(3_124);
+		// The fleet answers. A pass that BEGAN in the dark and ends after the over is still held.
+		setFleetOutage({
+			...dark,
+			at: iso(Date.now() - 1_000),
+			since: null,
+			dark: [],
+			outage: false,
+			raised: false,
+		});
+		await tickAt(60_000);
+		// A pass that began after the over and still cannot look is judged on its own: 1, then 2.
+		await tickAt(5);
+		await tickAt(5);
+		assert.deepEqual(
+			jobResults.map((r) => r.jobState),
+			['skipped', 'skipped', 'skipped', 'skipped', 'failed']
+		);
+		for (const r of jobResults.slice(0, 2))
+			assert.match(String(r.opts?.error), /^held: fleet outage, 3 of 3 .*: could not read claw-8/);
+		assert.match(
+			String(jobResults[2].opts?.error),
+			/^held: this pass began while the fleet was dark/
+		);
+		for (const r of jobResults.slice(0, 3))
+			assert.equal((r.opts?.data as Record<string, unknown>).consecutive, undefined);
+		assert.match(String(jobResults[3].opts?.error), /held \(1\/2 in a row before this pages\)$/);
+		assert.equal((jobResults[4].opts?.data as Record<string, unknown>).consecutive, 2);
+	} finally {
+		__resetFleetOutageStoreForTesting();
+	}
+});

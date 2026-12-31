@@ -55,6 +55,7 @@ import { isStopping, registerLoopTimer, trackPass } from './loop-lifecycle.js';
 import { logger, recordJobResult, stateDir } from '../host.js';
 import { appendJobRun, buildRow, jobRunDir, type JobRunVerdict } from '../job-run-store.js';
 import { clearUnavailable, holdUnavailable } from './unavailable-streak.js';
+import { fleetOutageHold } from '../fleet-outage-store.js';
 
 /** A job registry entry's kind (plan §6.2): what reading its doc MEANS. */
 export type JobKind = 'converger' | 'gate' | 'recorder';
@@ -390,8 +391,23 @@ export async function finishTick(params: FinishTickParams): Promise<void> {
 	let why = params.why;
 	let held = false;
 	let consecutive: number | undefined;
+	// A could-not-look while the fleet is dark is the outage talking, not this
+	// job (fleet-manager#361: 12-30, hosting-converge paged @here at its 2nd
+	// dark pass while the converger's own per-node posts were held). Held,
+	// with the outage's reason, and NOT counted: the first pass after the
+	// fleet answers is judged on its own. `since` is the tick's wall-clock start
+	// (its own `now` may be a test clock), so a pass that began dark and ends
+	// just after the over is held too.
+	const wall = Date.now();
+	const outage =
+		params.verdict === 'unavailable'
+			? fleetOutageHold(wall, { since: wall - params.durationMs })
+			: null;
 	try {
-		if (params.verdict === 'unavailable') {
+		if (outage) {
+			why = `${outage}: ${why ?? 'could not look'}`;
+			held = true;
+		} else if (params.verdict === 'unavailable') {
 			const hold = holdUnavailable(params.jobName, why ?? 'could not look', stateDir());
 			why = hold.why;
 			held = hold.state === 'skipped';
